@@ -1,0 +1,780 @@
+//! One signed 64 m address per water column. The horizon is immutable.
+//! Each replacement is published only after its last aligned queue write.
+//! Queued commands retain the old wgpu buffers until the GPU is finished.
+use super::*;
+use std::{
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc, Mutex,
+    },
+    thread::{self, JoinHandle},
+};
+const SIDE: i32 = 32;
+const N: usize = 1024;
+const MIB: usize = 1 << 20;
+const TRANSFER: usize = 4 * MIB;
+const WORK: usize = 5;
+const GUARD: f32 = 26.;
+// A stationary viewer can need several full-detail tiles just outside
+// the swim guard. Do not evict one while ensure() is awaiting another.
+fn arrival_ring(low: bool) -> f32 {
+    if low {
+        GUARD
+    } else {
+        42.
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Address(usize);
+impl Address {
+    fn ij(self) -> (i32, i32) {
+        (self.0 as i32 % SIDE - 16, self.0 as i32 / SIDE - 16)
+    }
+    fn origin(self) -> Vec3 {
+        let (x, z) = self.ij();
+        vec3(x as f32 * 64., 0., z as f32 * 64.)
+    }
+    fn id(self) -> u32 {
+        self.0 as u32 + 1
+    }
+    fn dist(self, eye: Vec3) -> f32 {
+        let c = self.origin() + vec3(32., 0., 32.);
+        ((vec2(c.x - eye.x, c.z - eye.z).abs() - Vec2::splat(32.)).max(Vec2::ZERO)).length()
+    }
+    fn local(self, m: &mut Mesh) {
+        let o = self.origin();
+        for v in &mut m.vtx {
+            v.p = (Vec3::from(v.p) - o).into();
+        }
+    }
+}
+struct Horizon {
+    all: Draw,
+    slices: Vec<(Address, std::ops::Range<u32>)>,
+}
+impl Horizon {
+    fn build() -> (Mesh, Vec<(Address, std::ops::Range<u32>)>) {
+        let threads: Vec<_> = (0..4)
+            .map(|t| {
+                thread::spawn(move || {
+                    let mut sea = Mesh::default();
+                    let mut ranges = Vec::new();
+                    for id in t * N / 4..(t + 1) * N / 4 {
+                        let a = Address(id);
+                        let (i, j) = a.ij();
+                        let mut m = terrain::tile(i, j, false);
+                        if m.idx.is_empty() {
+                            continue;
+                        }
+                        botany::seabed_light(&mut m);
+                        super::super::coast::sand(&mut m);
+                        a.local(&mut m);
+                        let start = sea.idx.len() as u32;
+                        append(&mut sea, m);
+                        ranges.push((a, start..sea.idx.len() as u32));
+                    }
+                    (sea, ranges)
+                })
+            })
+            .collect();
+        let mut all = Mesh::default();
+        let mut slices = Vec::new();
+        for t in threads {
+            let (m, r) = t.join().expect("ocean horizon");
+            let base = all.idx.len() as u32;
+            slices.extend(
+                r.into_iter()
+                    .map(|(a, s)| (a, s.start + base..s.end + base)),
+            );
+            append(&mut all, m);
+        }
+        (all, slices)
+    }
+}
+fn append(m: &mut Mesh, mut extra: Mesh) {
+    let base = m.vtx.len() as u32;
+    m.idx.extend(extra.idx.into_iter().map(|n| base + n));
+    m.vtx.append(&mut extra.vtx);
+}
+#[derive(Copy, Clone, Debug)]
+struct Job {
+    a: Address,
+    fine: bool,
+    epoch: u64,
+}
+struct Product {
+    job: Job,
+    mesh: Mesh,
+    swimmers: Vec<shoal::Swimmer>,
+    shape: Option<clearance::Tile>,
+}
+fn produce(job: Job, epoch: &AtomicU64) -> Option<Product> {
+    if epoch.load(Ordering::Acquire) != job.epoch {
+        return None;
+    }
+    let (i, j) = job.a.ij();
+    let mut m = if job.fine {
+        let mut ground = terrain::tile(i, j, true);
+        botany::seabed_light(&mut ground);
+        super::super::coast::sand(&mut ground);
+        ground
+    } else {
+        Mesh::default()
+    };
+    if epoch.load(Ordering::Acquire) != job.epoch {
+        return None;
+    }
+    let mut flora = botany::tile(i, j, job.fine);
+    if job.fine {
+        discoveries::populate(&mut flora, i, j);
+        super::super::hollows::populate(&mut flora, i, j, super::super::world::active().seed);
+        super::super::driftbeds::populate(&mut flora, i, j, super::super::world::active().seed);
+    }
+    if epoch.load(Ordering::Acquire) != job.epoch {
+        return None;
+    }
+    let shape = job.fine.then(|| {
+        let mut t = clearance::build(&flora);
+        let mut colonies = Mesh::default();
+        mantle::fill(&mut colonies, i, j, &flora);
+        t.add_blocks(&colonies.blocks);
+        t.add_soft_blocks(&colonies.soft);
+        t.jets = std::mem::take(&mut colonies.jets);
+        t.features = std::mem::take(&mut colonies.features);
+        t.features.append(&mut flora.features);
+        super::super::hollows::foragers(&mut t, &flora);
+        botany::benthic::settle(&mut colonies, &mut t, &flora, i, j);
+        super::super::tidepool::settle(&mut colonies, &mut t, &flora, i, j);
+        append(&mut m, colonies);
+        t
+    });
+    let mut swimmers = shoal::take(&mut flora);
+    if job.fine {
+        shoal::visitors(&mut swimmers, i, j);
+    }
+    if job.fine {
+        super::super::terns::build(&mut m, i, j);
+    }
+    append(&mut m, flora);
+    job.a.local(&mut m);
+    Some(Product {
+        job,
+        mesh: m,
+        swimmers,
+        shape,
+    })
+}
+struct Transfer {
+    data: Product,
+    draw: Option<Draw>,
+    sent: usize,
+    total: usize,
+}
+impl Transfer {
+    fn new(d: &wgpu::Device, data: Product) -> Self {
+        let m = &data.mesh;
+        let alloc = |size: usize, usage| {
+            d.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Reef tile"),
+                size: size as u64,
+                usage: wgpu::BufferUsages::COPY_DST | usage,
+                mapped_at_creation: false,
+            })
+        };
+        let vb = m.vtx.len() * std::mem::size_of::<Vertex>();
+        let ib = m.idx.len() * 4;
+        let draw = (!m.idx.is_empty()).then(|| Draw {
+            batches: Vec::new(),
+            vb: alloc(vb, wgpu::BufferUsages::VERTEX),
+            ib: alloc(ib, wgpu::BufferUsages::INDEX),
+            count: m.idx.len() as u32,
+        });
+        let total = if draw.is_some() { vb + ib } else { 0 };
+        Self {
+            data,
+            draw,
+            sent: 0,
+            total,
+        }
+    }
+    fn write(&mut self, q: &wgpu::Queue, left: &mut usize) -> bool {
+        if let Some(gpu) = &self.draw {
+            let m = &self.data.mesh;
+            let mut base = 0;
+            for (buf, src) in [
+                (&gpu.vb, bytemuck::cast_slice::<_, u8>(&m.vtx)),
+                (&gpu.ib, bytemuck::cast_slice::<_, u8>(&m.idx)),
+            ] {
+                let from = self.sent - base;
+                if from < src.len() {
+                    let count = (src.len() - from).min(*left);
+                    if count > 0 {
+                        q.write_buffer(buf, from as u64, &src[from..from + count]);
+                    }
+                    self.sent += count;
+                    *left -= count;
+                    if *left == 0 {
+                        break;
+                    }
+                }
+                base += src.len();
+            }
+        }
+        self.sent == self.total
+    }
+}
+struct Live {
+    swimmers: Vec<shoal::Swimmer>,
+    draw: Option<Draw>,
+    fine: bool,
+    bytes: usize,
+}
+pub(super) struct Stream {
+    recycle: Option<mpsc::SyncSender<(Mesh, Option<clearance::Tile>)>>,
+    horizon: Horizon,
+    live: Vec<Option<Live>>,
+    waiting: [bool; N],
+    used: usize,
+    limit: usize,
+    partial: Option<Transfer>,
+    send: Option<mpsc::SyncSender<Job>>,
+    done: mpsc::Receiver<(Job, Result<Option<Product>, ()>)>,
+    pool: Vec<JoinHandle<()>>,
+    epoch: Arc<AtomicU64>,
+    queued: usize,
+    goal: Vec3,
+    safe: Vec3,
+    quota: usize,
+    peak: usize,
+    published: u64,
+    retired: u64,
+    aborted: u64,
+}
+impl Drop for Stream {
+    fn drop(&mut self) {
+        self.stop()
+    }
+}
+impl Stream {
+    fn new(horizon: Horizon, p: Vec3) -> Self {
+        let (send, rx) = mpsc::sync_channel::<Job>(WORK);
+        let (tx, done) = mpsc::channel();
+        let epoch = Arc::new(AtomicU64::new(1));
+        let rx = Arc::new(Mutex::new(rx));
+        let mut pool = Vec::new();
+        // A crossing can expose all four corners of a cell at once.
+        // Leave smaller CPUs with the original worker count.
+        let workers = if thread::available_parallelism().map_or(0, |n| n.get()) >= 12 {
+            4
+        } else {
+            3
+        };
+        for _ in 0..workers {
+            let (tx, rx, epoch) = (tx.clone(), rx.clone(), epoch.clone());
+            pool.push(thread::spawn(move || loop {
+                let job = { rx.lock().unwrap().recv() };
+                let Ok(job) = job else { break };
+                let res = std::panic::catch_unwind(|| produce(job, &epoch)).map_err(|_| ());
+                if tx.send((job, res)).is_err() {
+                    break;
+                }
+            }));
+        }
+        let (release, old) = mpsc::sync_channel::<(Mesh, Option<clearance::Tile>)>(12);
+        pool.push(thread::spawn(move || {
+            while let Ok(data) = old.recv() {
+                drop(data)
+            }
+        }));
+        Self {
+            recycle: Some(release),
+            horizon,
+            live: (0..N).map(|_| None).collect(),
+            waiting: [false; N],
+            used: 0,
+            limit: 580 * MIB,
+            partial: None,
+            send: Some(send),
+            done,
+            pool,
+            epoch,
+            queued: 0,
+            goal: p,
+            safe: p,
+            quota: TRANSFER,
+            peak: 0,
+            published: 0,
+            retired: 0,
+            aborted: 0,
+        }
+    }
+    pub(super) fn stop(&mut self) {
+        self.epoch.fetch_add(1, Ordering::AcqRel);
+        self.send.take();
+        self.recycle.take();
+        for h in self.pool.drain(..) {
+            let _ = h.join();
+        }
+    }
+    fn discard(&mut self, a: Address) {
+        if let Some(v) = self.live[a.0].take() {
+            self.used -= v.bytes;
+            if v.fine {
+                let (i, j) = a.ij();
+                let old = clearance::retire(i, j);
+                let _ = self
+                    .recycle
+                    .as_ref()
+                    .unwrap()
+                    .try_send((Mesh::default(), old));
+            }
+            self.retired += 1;
+        }
+    }
+    fn ready(&self, eye: Vec3, r: f32) -> bool {
+        (0..N).all(|k| Address(k).dist(eye) > r || self.live[k].as_ref().is_some_and(|t| t.fine))
+    }
+    fn advance(
+        &mut self,
+        d: &wgpu::Device,
+        q: &wgpu::Queue,
+        eye: Vec3,
+        vel: Vec3,
+    ) -> Result<bool, String> {
+        if eye.distance_squared(self.goal) > 96. * 96. {
+            self.epoch.fetch_add(1, Ordering::AcqRel);
+            if let Some(x) = self.partial.take() {
+                self.waiting[x.data.job.a.0] = false;
+                self.aborted += 1;
+            }
+        }
+        self.goal = eye;
+        let version = self.epoch.load(Ordering::Acquire);
+        // A reversal can invalidate an in-flight demotion. Keep the
+        // detailed terrain and collider until both locations are distant.
+        let low = self.limit < 220 * MIB;
+        let ahead = eye + vel.clamp_length_max(14.) * 3.6;
+        let near = if low {
+            32.
+        } else {
+            66. + (vel.y.abs() * 2.).min(22.)
+        };
+        let returning = |a: Address| a.dist(eye).min(a.dist(ahead) + 7.) <= near + 12.;
+        // The last 26 m are protected even when the player doubles back.
+        // Use the final MiB of headroom when that ring needs replenishing.
+        let limit = if eye.distance(self.safe) > 32. || !self.ready(eye, GUARD + 14.) {
+            self.quota
+        } else {
+            self.quota.min(3 * MIB)
+        };
+        let mut left = limit;
+        for _ in 0..WORK {
+            if self.partial.is_none() {
+                let Ok((job, res)) = self.done.try_recv() else {
+                    break;
+                };
+                self.queued -= 1;
+                if job.epoch != version {
+                    if let Ok(Some(product)) = res {
+                        let _ = self
+                            .recycle
+                            .as_ref()
+                            .unwrap()
+                            .try_send((product.mesh, product.shape));
+                    }
+                    self.waiting[job.a.0] = false;
+                    self.aborted += 1;
+                    continue;
+                }
+                let Some(data) = res.map_err(|_| format!("Reef tile {:?} stopped", job.a.ij()))?
+                else {
+                    self.waiting[job.a.0] = false;
+                    continue;
+                };
+                self.partial = Some(Transfer::new(d, data));
+            }
+            if !self.partial.as_mut().unwrap().write(q, &mut left) {
+                break;
+            }
+            let t = self.partial.take().unwrap();
+            let job = t.data.job;
+            let a = job.a;
+            let (i, j) = a.ij();
+            self.waiting[a.0] = false;
+            if !job.fine
+                && self.live[a.0].as_ref().is_some_and(|t| t.fine)
+                && (returning(a) || a.dist(self.safe) <= GUARD + 3.)
+            {
+                self.aborted += 1;
+                let _ = self.recycle.as_ref().unwrap().try_send((t.data.mesh, None));
+                continue;
+            }
+            self.discard(a);
+            let mut bytes = t.total + std::mem::size_of_val(t.data.swimmers.as_slice());
+            if let Some(shape) = t.data.shape {
+                bytes += shape.bytes();
+                clearance::publish(i, j, shape);
+            }
+            self.live[a.0] = Some(Live {
+                swimmers: t.data.swimmers,
+                draw: t.draw,
+                fine: job.fine,
+                bytes,
+            });
+            self.used += bytes;
+            self.published += 1;
+            let _ = self.recycle.as_ref().unwrap().try_send((t.data.mesh, None));
+            if left == 0 {
+                break;
+            }
+        }
+        self.peak = self.peak.max(limit - left);
+        let arrival = eye.distance(self.safe) > 28. && self.limit >= 220 * MIB;
+        let can_move = self.ready(eye, if arrival { arrival_ring(low) } else { GUARD });
+        if can_move {
+            self.safe = eye;
+        }
+        let forecast = ahead;
+        let far = if low { 74. } else { 152. };
+        // While the protected neighborhood is incomplete, distant scenery
+        // must not block one of the few outstanding uploads.
+        let urgent = !self.ready(eye, arrival_ring(low));
+        let mut candidates = Vec::with_capacity(70);
+        let mut evict = Vec::new();
+        for k in 0..N {
+            let a = Address(k);
+            let dist = a.dist(eye);
+            let score = dist.min(a.dist(forecast) + 7.);
+            let pin =
+                a.dist(self.safe) <= GUARD + 3. || dist <= (GUARD + 3.).max(arrival_ring(low));
+            let fine = score <= near;
+            if let Some(v) = &self.live[k] {
+                let detail = v.fine;
+                if !pin && score > far + 34. {
+                    self.discard(a);
+                    continue;
+                }
+                // Keep an already-resident fine neighbor through a turn.
+                // A directional prediction alone drops the rear diagonal
+                // whenever the swimmer slows or reverses at a corner.
+                // This extends eviction only, never the loading radius.
+                // Return to the small working set as soon as we stop.
+                let coasting = !low && detail && vel.length_squared() > 0.01 && dist < 64.;
+                if !pin && !coasting && self.used > self.limit {
+                    evict.push((score, a));
+                }
+                if detail == fine || (detail && (pin || score <= near + 23.)) || score > far {
+                    continue;
+                }
+            }
+            if (!urgent || pin)
+                && score <= far
+                && !self.waiting[k]
+                && (self.used < self.limit || pin || self.live[k].is_some())
+            {
+                candidates.push((if dist <= GUARD { dist - 100. } else { score }, a, fine));
+            }
+        }
+        evict.sort_unstable_by(|x, y| y.0.total_cmp(&x.0));
+        for (_, a) in evict {
+            if self.used <= self.limit {
+                break;
+            }
+            self.discard(a);
+        }
+        candidates.sort_unstable_by(|x, y| x.0.total_cmp(&y.0));
+        for (_, a, fine) in candidates {
+            if self.queued + usize::from(self.partial.is_some()) >= WORK {
+                break;
+            }
+            let job = Job {
+                a,
+                fine,
+                epoch: version,
+            };
+            self.send
+                .as_ref()
+                .unwrap()
+                .try_send(job)
+                .map_err(|_| "Ocean worker unavailable")?;
+            self.queued += 1;
+            self.waiting[a.0] = true;
+        }
+        Ok(can_move)
+    }
+    pub(super) fn shadow(&self, p: &mut wgpu::RenderPass<'_>, cam: Camera) {
+        let h = &self.horizon;
+        p.set_vertex_buffer(0, h.all.vb.slice(..));
+        p.set_index_buffer(h.all.ib.slice(..), wgpu::IndexFormat::Uint32);
+        for (a, r) in &h.slices {
+            if a.dist(cam.eye) < 420. && !self.live[a.0].as_ref().is_some_and(|t| t.fine) {
+                p.draw_indexed(r.clone(), 0, a.id()..a.id() + 1);
+            }
+        }
+        for (k, t) in self.live.iter().enumerate() {
+            let Some(g) = t.as_ref().and_then(|v| v.draw.as_ref()) else {
+                continue;
+            };
+            let a = Address(k);
+            p.set_vertex_buffer(0, g.vb.slice(..));
+            p.set_index_buffer(g.ib.slice(..), wgpu::IndexFormat::Uint32);
+            p.draw_indexed(0..g.count, 0, a.id()..a.id() + 1);
+        }
+    }
+    pub(super) fn swimmers(&self) -> impl Iterator<Item = &shoal::Swimmer> {
+        self.live.iter().flatten().flat_map(|t| t.swimmers.iter())
+    }
+    pub(super) fn draw(
+        &self,
+        p: &mut wgpu::RenderPass<'_>,
+        cam: Camera,
+        view: &sectors::View,
+        distant: bool,
+    ) {
+        let split = world::active().generator >= 5;
+        let dir = cam.dir();
+        let far = if cam.eye.y < -2. { 310. } else { 1090. };
+        let visible = |a: Address| {
+            let c = a.origin() + vec3(32., -42., 32.) - cam.eye;
+            dir.dot(c) > -113.
+                && a.dist(cam.eye) < far
+                && view.sees(
+                    a.origin() - vec3(18., 134., 18.),
+                    a.origin() + vec3(82., 80., 82.),
+                )
+        };
+        let h = &self.horizon;
+        p.set_vertex_buffer(0, h.all.vb.slice(..));
+        p.set_index_buffer(h.all.ib.slice(..), wgpu::IndexFormat::Uint32);
+        for (a, r) in &h.slices {
+            if (!split || (a.dist(cam.eye) >= 260.) == distant)
+                && visible(*a)
+                && !self.live[a.0].as_ref().is_some_and(|t| t.fine)
+            {
+                p.draw_indexed(r.clone(), 0, a.id()..a.id() + 1);
+            }
+        }
+        if distant {
+            return;
+        }
+        for (k, t) in self.live.iter().enumerate() {
+            let Some(g) = t.as_ref().and_then(|v| v.draw.as_ref()) else {
+                continue;
+            };
+            let a = Address(k);
+            if !visible(a) {
+                continue;
+            }
+            p.set_vertex_buffer(0, g.vb.slice(..));
+            p.set_index_buffer(g.ib.slice(..), wgpu::IndexFormat::Uint32);
+            p.draw_indexed(0..g.count, 0, a.id()..a.id() + 1);
+        }
+    }
+}
+
+pub(super) type Skyline = JoinHandle<(Mesh, Vec<(Address, std::ops::Range<u32>)>)>;
+pub(super) fn skyline() -> Option<Skyline> {
+    (world::active().generator >= 4).then(|| thread::spawn(Horizon::build))
+}
+impl Render {
+    pub fn stop_stream(&mut self) {
+        if let Some(s) = self.stream.as_mut() {
+            s.stop();
+        }
+    }
+    pub(super) fn start_stream(&mut self, cam: Camera, sky: Option<Skyline>) -> Result<(), String> {
+        self.stream = None;
+        self.waiting = false;
+        self.previous = cam;
+        if let Some(h) = sky {
+            let (m, slices) = h.join().map_err(|_| "Horizon build stopped")?;
+            eprintln!(
+                "Horizon: {} sectors, {} triangles",
+                slices.len(),
+                m.idx.len() / 3
+            );
+            let all = Draw::new(&self.gpu.device, &m.vtx, &m.idx);
+            self.stream = Some(Stream::new(Horizon { all, slices }, cam.eye));
+            complete(Step::Geometry);
+            self.ensure(cam)?;
+        }
+        Ok(())
+    }
+    pub fn advance(&mut self, cam: Camera, v: Vec3) -> Result<bool, String> {
+        let Some(stream) = self.stream.as_mut() else {
+            return Ok(true);
+        };
+        let ready = stream.advance(&self.gpu.device, &self.gpu.queue, cam.eye, v)?;
+        if ready {
+            if self.previous.eye.distance(cam.eye) > 56. {
+                self.shadow_day = -1.;
+            }
+            self.previous = cam;
+        }
+        Ok(ready)
+    }
+    pub fn ensure(&mut self, cam: Camera) -> Result<(), String> {
+        let start = Instant::now();
+        while self.stream.is_some() {
+            if self.advance(cam, Vec3::ZERO)? {
+                let live = self.stream.as_ref().unwrap();
+                if live.ready(cam.eye, arrival_ring(live.limit < 220 * MIB)) {
+                    break;
+                }
+            }
+            self.gpu.queue.submit(std::iter::empty());
+            if start.elapsed().as_secs() > 45 {
+                return Err("Ocean tile preparation timed out".into());
+            }
+            thread::sleep(std::time::Duration::from_millis(1));
+        }
+        Ok(())
+    }
+}
+
+impl Render {
+    // Run in the real renderer with an isolated save library. This deliberately
+    // starves queue writes, then changes destination with a half-written buffer.
+    pub fn crossings(&mut self, out: &wgpu::Texture) -> Result<(), String> {
+        if self.stream.is_none() {
+            return Err("Choose an ocean world".into());
+        }
+        let bookmark = self.previous;
+        let far = world::offshore()[0];
+        self.stream.as_mut().unwrap().quota = 4096;
+        let until = Instant::now();
+        loop {
+            if self.advance(far, Vec3::ZERO)? || self.previous.eye != bookmark.eye {
+                return Err("Exposed incomplete destination".into());
+            }
+            self.gpu.queue.submit(std::iter::empty());
+            if self.stream.as_ref().unwrap().partial.is_some() {
+                break;
+            }
+            if until.elapsed().as_secs() > 8 {
+                return Err("No test transfer".into());
+            }
+            thread::sleep(std::time::Duration::from_millis(3));
+        }
+        if !self.advance(bookmark, Vec3::ZERO)? {
+            return Err("Lost the last complete view".into());
+        }
+        let s = self.stream.as_mut().unwrap();
+        if s.aborted == 0 {
+            return Err("No cancellation".into());
+        }
+        s.limit = 168 * MIB;
+        s.quota = 2 * MIB;
+        eprintln!("Interrupted at 4 KiB and returned to start. Limiting stream cache to 168 MiB.");
+        for cam in world::offshore().into_iter().chain([bookmark]) {
+            self.ensure(cam)?;
+            if !world::can_swim(cam, &self.blocks) {
+                return Err(format!("Blocked location {:?}", cam.eye));
+            }
+            let cmd = self.draw(cam, &gfx::view(out), false);
+            self.gpu.queue.submit(Some(cmd.finish()));
+            self.gpu.device.poll(wgpu::Maintain::Wait);
+            self.check()?;
+            eprintln!(
+                "Restored {:?} with {} MiB in local geometry",
+                cam.eye,
+                self.stream.as_ref().unwrap().used / MIB
+            );
+        }
+        let s = self.stream.as_mut().unwrap();
+        s.limit = 480 * MIB;
+        s.quota = TRANSFER;
+        let mut samples = vec![];
+        let mut holds = 0;
+        let mut total = 0.;
+        for (x, z) in [
+            (0., 64.),
+            (256., 320.),
+            (-512., -576.),
+            (704., 640.),
+            (-832., 832.),
+        ] {
+            let mut cam = bookmark;
+            let mut line = None;
+            for dz in [0., 64., -64., 128., -128., 192., -192.] {
+                let center = vec3(x, if x == 0. { -1.5 } else { -0.38 }, z + dz);
+                let r = if x == 0. { 7 } else { 44 };
+                if (-r..=r).all(|i| {
+                    terrain::safe(center + vec3(i as f32, 0., i as f32))
+                        && terrain::rock_top(x + i as f32, z + dz + i as f32) < -4.5
+                }) {
+                    line = Some((center, r));
+                    break;
+                }
+            }
+            let Some((center, r)) = line else { continue };
+            let start = center - vec3(r as f32, 0., r as f32);
+            let end = center * 2. - start;
+            cam.eye = start;
+            self.ensure(cam)?;
+            let mut steps = 0;
+            for target in [end, start] {
+                while cam.eye.distance(target) > 0.01 {
+                    let delta = (target - cam.eye).clamp_length_max(0.65);
+                    cam.yaw = delta.x.atan2(-delta.z);
+                    let before = Instant::now();
+                    let ok = self.advance(cam, delta * 20.)?;
+                    samples.push(before.elapsed().as_secs_f64() * 1000.);
+                    if !ok {
+                        holds += 1;
+                    } else {
+                        let old = cam.eye;
+                        cam.swim(delta, &self.blocks);
+                        if !world::can_swim(cam, &self.blocks) {
+                            return Err(format!("Unsafe at {:?}", cam.eye));
+                        }
+                        if old.distance(cam.eye) < 0.01 {
+                            return Err(format!("Stalled at {:?}", cam.eye));
+                        }
+                        total += old.distance(cam.eye);
+                    }
+                    if steps % 6 == 0 {
+                        let cmd = self.draw(self.previous, &gfx::view(out), false);
+                        self.gpu.queue.submit(Some(cmd.finish()));
+                        self.gpu.device.poll(wgpu::Maintain::Wait);
+                    } else {
+                        self.gpu.queue.submit(std::iter::empty());
+                    }
+                    thread::sleep(std::time::Duration::from_millis(3));
+                    steps += 1;
+                    if steps > 1100 {
+                        return Err(format!(
+                            "Could not cross {center:?}, at {:?} aiming at {target:?}, {holds} cumulative waits, {total:.1} m",
+                            cam.eye
+                        ));
+                    }
+                }
+            }
+            eprintln!("Crossed {:?} both ways in {steps} samples", center);
+        }
+        if total < 400. {
+            return Err(format!("Insufficient distance {total}"));
+        }
+        samples.sort_by(f64::total_cmp);
+        let s = self.stream.as_ref().unwrap();
+        eprintln!("Swam {total:.1} m. {} probes, {holds} waits. CPU scheduler incl transfers (ms) p50 {:.3} p99 {:.3} max {:.3}. Published {}, retired {}, cancelled {}, peak {} bytes/pump.",samples.len(),samples[samples.len()/2],samples[samples.len()*99/100],samples.last().unwrap(),s.published,s.retired,s.aborted,s.peak);
+        if s.peak > TRANSFER || s.retired == 0 {
+            return Err("Streaming limits".into());
+        }
+        self.check()
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn signed_addresses() {
+        for k in 0..N {
+            let a = Address(k);
+            let (i, j) = a.ij();
+            assert_eq!(a.id(), ((i + 16) + 32 * (j + 16) + 1) as u32);
+            assert_eq!(a.dist(a.origin() + vec3(62., -60., 63.)), 0.);
+            assert_eq!(a.dist(a.origin() - vec3(3., 9., 4.)), 5.);
+        }
+    }
+}

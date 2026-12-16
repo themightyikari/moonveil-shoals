@@ -1,0 +1,17 @@
+# Moonveil Shoals
+
+Windows x64 development preview 17. Extract the whole ZIP to a folder you can write to and open Moonveil Shoals 17.exe. Keep the compiler folder with it. The preview is unsigned. There is no installer or startup task.
+
+Drag to look. Use WASD to swim, Space to rise and C to dive. Shift swims faster.
+F12 opens the Dives and wildlife panel. Choose Habitats to find the sites in the gallery.
+Page Down and Page Up change habitat. Insert shows field notes.
+Backspace saves a PNG and camera information to Pictures / Moonveil.
+N creates a world. F5 saves it. O opens your library. P pauses.
+
+Saves live under %LOCALAPPDATA%\Moonveil Island\Worlds\Shoals 17.
+The preview can open worlds previously created with Shoals 17. Keep a backup if you want to preserve a specific state.
+
+See EXPLORE.md for Xbox and keyboard controls. The game and Streamline bindings are distributed under GPL-3.0-or-later. See LICENSE-streamline.txt, LICENSE.txt, CREDITS.md, THIRD-PARTY.md and Dependencies.txt. NVIDIA runtimes are excluded. Microsoft DXC notices are in compiler.
+
+https://github.com/themightyikari/moonveil-shoals
+https://themightyikari.github.io/moonveil-shoals/

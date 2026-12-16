@@ -1,0 +1,12 @@
+#projects{margin:5rem auto 3rem;padding:2.1rem 0 0;border-top:1px solid #b3deeb3b;width:min(88%,1220px);color:#f1fbff;text-align:left;line-height:1.5}
+#projects>h2{font:normal 2.15rem/1.2 Georgia,serif;letter-spacing:-.04em;margin:0 0 1.3rem;color:inherit}
+#projects .trio{display:grid;gap:1em;grid-template-columns:repeat(3,minmax(0,1fr))}
+#projects .trio a{position:relative;display:block;text-decoration:none;border-radius:14px;overflow:hidden;border:1px solid #bbddeb30;background:#0b1d2a;color:inherit;transition:transform .3s,border-color .3s}
+#projects .trio a[aria-current]{border-color:#6bdecf}
+#projects .trio a:is(:hover,:focus-visible){border-color:#9effe5;transform:translateY(-4px)}
+#projects img{display:block;width:100%;height:auto;object-fit:cover;aspect-ratio:2.2}
+#projects strong{display:block;font:normal clamp(22px,2vw,31px)/1.2 Georgia,serif;letter-spacing:-.02em;margin:0 20px 8px}
+#projects span{display:block;margin:0 20px 22px;font:400 15px/1.45 system-ui;color:#c5d5e0}
+#projects small{display:block;font:600 11px/1.5 system-ui;text-transform:uppercase;letter-spacing:.10em;color:#79ebdb;margin:16px 20px 7px}
+@media(max-width:780px){#projects .trio{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){#projects .trio a{transition:none}}

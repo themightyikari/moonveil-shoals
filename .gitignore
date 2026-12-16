@@ -1,13 +1,8 @@
-/target
-# The built program is not committed; downloadable builds go to GitHub Releases.
+**/target/
 *.exe
-*.scr
+*.dll
 *.zip
-
-/Moonveil RTX/
-
-# Machine-local Studio artifacts
-/.moonveil-backups/
-*.exe.before-*
 *.log
 *.pdb
+*.mvisland
+*.local
