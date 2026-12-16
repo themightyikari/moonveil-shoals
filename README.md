@@ -1,23 +1,27 @@
-<p align="center"><a href="https://github.com/themightyikari/moonveil">Desktop aquarium ↗</a>　 ·　 <a href="https://github.com/themightyikari/moonveil-cove">3D wallpaper ↗</a>　 ·　 <strong>Exploration game</strong></p>
-
-<h1 align="center">Moonveil Shoals</h1>
-<p align="center">An underwater exploration game for Windows, in development by <a href="https://github.com/themightyikari">themightyikari</a>.</p>
-
-<p align="center"><a href="https://themightyikari.github.io/moonveil-shoals/"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/film/cover.jpg"><img alt="Swimming beneath violet shelves, through a shallow channel and past the submerged courtyard" width="100%" src="docs/film/shoals.webp"></picture></a></p>
-<p align="center"><strong><a href="https://github.com/themightyikari/moonveil-shoals/releases/download/v0.17.0-preview/Moonveil-Shoals-17-Windows-x64.zip">↓ Download the Windows x64 preview</a>　 ·　 <a href="https://themightyikari.github.io/moonveil-shoals/#atlas">Explore the seed gallery</a>　 ·　 <a href="https://themightyikari.github.io/moonveil-shoals/#film">Watch the swim</a></strong></p>
+<p align="center"><a href="https://github.com/themightyikari/moonveil">Moonveil Studio ↗</a>　 ·　 <a href="https://github.com/themightyikari/moonveil-cove">Moonveil Cove ↗</a>　 ·　 <strong>Moonveil Shoals</strong></p>
+<p align="center"><a href="https://themightyikari.github.io/moonveil-shoals/"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/art/title.jpg"><img width="100%" src="docs/art/title.webp" alt="Moonveil Shoals · Preview 17 · A dive from the island shore through the waterline on seed 693417."></picture></a></p>
+<p align="center"><a href="https://github.com/themightyikari/moonveil-shoals/releases/download/v0.17.0-preview/Moonveil-Shoals-17-Windows-x64.zip"><img src="docs/art/windows.svg" width="222" alt="Get preview ZIP"></a> &nbsp; <a href="https://themightyikari.github.io/moonveil-shoals/#atlas"><img src="docs/art/browse.svg" width="222" alt="Compare worlds"></a> &nbsp; <a href="https://themightyikari.github.io/moonveil-shoals/#film"><img src="docs/art/watch.svg" width="222" alt="Watch the swim"></a></p>
+<p align="center">Dive through the surf, explore a world grown from a seed and save your favorite coves.</p>
+<p align="center"><a href="https://github.com/themightyikari/moonveil-shoals/releases/tag/v0.17.0-preview">Preview 17 · Windows x64 · SHA-256</a>　 ·　 <a href="EXPLORE.md">Keyboard and Xbox</a></p>
 
 ## Your first dive
 
-Start in a pearl garden on seed **693417**. Follow the seafloor until the colors change, surface beside a palm-covered island, or follow a hunting dolphin out beyond the reef. Save the world to return to your last view. Animals remember recent encounters and familiar neighbors.
+Try the pearl gardens on seed **693417**. Follow the seafloor until the colors change, surface beside a palm-covered island, or follow a hunting dolphin out beyond the reef. Save the world to return to your last view. Animals remember recent encounters and familiar neighbors.
 
 1. Download [Shoals 17](https://github.com/themightyikari/moonveil-shoals/releases/tag/v0.17.0-preview) and extract the whole ZIP. Keep the **compiler** folder beside **Moonveil Shoals 17.exe**. The preview is unsigned. Windows may show an unknown publisher warning.
 2. Run **Moonveil Shoals 17.exe**. Swim with **WASD**, drag to look, hold **Space** to rise or **C** to dive. Xbox controllers work too.
 3. Press **F12 → Habitats** to choose a dive. Press **Page Down** for another habitat or select the same one again to look for a different site.
 4. **N** creates a world, **F5** saves, and **O** opens the library. Try seeds **405** and **2036**. [Controls and field notes](EXPLORE.md)
 
-[![Surface swim past the island followed by a dive through the waterline](docs/film/shore.webp)](https://themightyikari.github.io/moonveil-shoals/#surface)
+<p align="center"><a href="https://themightyikari.github.io/moonveil-shoals/#film"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/film/cover.jpg"><img width="100%" src="docs/film/shoals.webp" alt="Moonveil, Lagoon, Mid-Pacific and the underwater court on 693417"></picture></a></p>
 
-*The island on seed 693417. [Play the full waterline crossing](https://themightyikari.github.io/moonveil-shoals/#surface).*
+[Play the waterline crossing](https://themightyikari.github.io/moonveil-shoals/#surface) · [Watch the habitat film](https://themightyikari.github.io/moonveil-shoals/#film)
+
+## Where the twilight chambers form
+
+In world 693417 the approach starts nearly 40 metres below the surface. On seed 2036, sunlight still reaches the floor. Pick a view to open the gallery at that dive.
+
+<table><tr><td width="33%" valign="top"><a href="https://themightyikari.github.io/moonveil-shoals/#site/693417/4"><img src="docs/atlas/site-693417-4.webp" alt="Twilight chambers in world 693417" width="100%"><br><b>Seed 693417 ↗</b></a><br>38.3 m deep</td><td width="33%" valign="top"><a href="https://themightyikari.github.io/moonveil-shoals/#site/405/4"><img src="docs/atlas/site-405-4.webp" alt="Twilight chambers in world 405" width="100%"><br><b>Seed 405 ↗</b></a><br>15.9 m deep</td><td width="33%" valign="top"><a href="https://themightyikari.github.io/moonveil-shoals/#site/2036/4"><img src="docs/atlas/site-2036-4.webp" alt="Twilight chambers in world 2036" width="100%"><br><b>Seed 2036 ↗</b></a><br>8.5 m deep</td></tr></table>
 
 ## Explore by habitat
 

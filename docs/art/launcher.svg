@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Moonveil Shoals 17"><defs><clipPath id="curve"><rect x="3" y="3" width="94" height="94" rx="25"/></clipPath></defs><g clip-path="url(#curve)"><rect width="100" height="100" fill="url(#sky)"/><defs>
+<linearGradient id="sky" x1="0" x2=".1" y2="1"><stop stop-color="#17395c"/><stop offset=".6" stop-color="#138c91"/><stop offset="1" stop-color="#073342"/></linearGradient>
+<linearGradient id="edge" x1=".2" x2="1" y2="1"><stop stop-color="#e7ffac"/><stop offset=".5" stop-color="#62de94"/><stop offset="1" stop-color="#82efd1"/></linearGradient>
+<linearGradient id="disc" x1=".4" x2=".6" y2="1"><stop stop-color="#fff5aa"/><stop offset="1" stop-color="#ff916a"/></linearGradient></defs>
+<circle cx="62" cy="42" r="25" fill="url(#disc)"/>
+<path d="M-4 62Q33 65 108 57V103H-4Z" fill="#053844"/>
+<path d="M44 67Q41 52 36 34Q45 41 52 67Z" fill="#072e34"/>
+<path d="M38 37Q27 30 10 37Q14 23 32 28Q24 22 17 21Q29 15 37 25Q37 12 51 10Q45 18 45 25Q59 17 69 31Q51 27 43 35Q56 38 55 49Q48 41 39 39Q24 45 26 57Q15 43 30 36Z" fill="#063737"/>
+<path d="M35 33Q20 29 9 36Q17 20 34 27Q28 19 18 20Q32 12 38 24Q40 13 53 10Q45 17 45 25Q57 17 69 30Q53 23 42 32Q54 34 54 45Q42 32 35 38Q26 44 25 53Q18 39 35 33Z" fill="#d3ffa3"/>
+<path d="M6 70Q26 57 51 62L92 71Z" fill="#eaf3ad"/>
+<path d="M-3 74Q31 67 57 75T108 70Q83 88 51 80T-3 80Z" fill="#3fd5be"/><path d="M24 84Q36 82 54 86T86 86Q68 94 51 90Z" fill="#c0fdc6"/>
+<path d="M81 11l2 6 5 2-5 1-2 6-2-6-6-1 6-2Z" fill="#f5ffec"/></g><rect x="3" y="3" width="94" height="94" rx="25" fill="none" stroke="url(#edge)" stroke-width="2.6"/></svg>
