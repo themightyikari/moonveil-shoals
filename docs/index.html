@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Moonveil Shoals</title>
+<meta name="description" content="Explore a seeded ocean on Windows. Watch the wildlife, swim above the canopy and compare dive sites across three worlds.">
+<meta property="og:title" content="Moonveil Shoals">
+<meta property="og:description" content="Swim through the seeded worlds of Moonveil Shoals. Watch the films, compare habitats and download the Windows preview.">
+<meta property="og:image" content="https://themightyikari.github.io/moonveil-shoals/film/cover.jpg">
+<meta name="theme-color" content="#08141b">
+<link rel="icon" href="art/mark.svg"><link rel="stylesheet" href="ocean.css"><link rel="stylesheet" href="projects.css">
+<script defer src="explore.js"></script>
+</head>
+<body>
+<a class="skip" href="#atlas">Skip to the gallery</a>
+<header id="top">
+<video id="sea" muted playsinline loop preload="none" data-src="film/reel.mp4" poster="film/island.jpg" aria-hidden="true"></video>
+<div class="tint"></div>
+<div class="wrap mast"><a class="logo" href="#top"><img alt="" src="art/mark.svg" width="42" height="42">Moonveil</a>
+<nav aria-label="Main"><a href="#atlas">Seed gallery</a><a href="#film">Swim film</a><a href="#wildlife">Wildlife</a><a href="#play">Controls</a><a href="#projects">Other projects</a></nav>
+<a class="git" href="https://github.com/themightyikari/moonveil-shoals">GitHub ↗</a></div>
+<div class="wrap hero">
+<div class="kicker"><i></i> Development preview 17 &nbsp; / &nbsp; Windows x64</div>
+<h1>Moonveil<br><em>Shoals</em></h1>
+<p>Surface beside a forested island or follow a school of fish into the dark. Every world grows from a seed you can save and return to.</p>
+<div class="actions"><a class="down" href="https://github.com/themightyikari/moonveil-shoals/releases/download/v0.17.0-preview/Moonveil-Shoals-17-Windows-x64.zip">Download preview <span>↓</span></a><a href="#film" id="watch">▶ &nbsp; Watch the swim &nbsp; 1:11</a></div>
+</div>
+<div class="wrap strip"><div><small>World 693417</small><span id="place">Island shore</span></div>
+<div class="bar" aria-hidden="true"><div></div></div>
+<button id="quiet" hidden>Pause reel</button><a href="#atlas">Dive log ↓</a></div>
+</header>
+<main class="wrap">
+<section id="atlas">
+<div class="lead"><div><small>01 &nbsp; / &nbsp; Dive log</small><h2>Where the reefs grow</h2></div><p>Choose a habitat, then change the seed. The image, depth and position come from the game at each arrival. These are samples from worlds roughly two kilometres across.</p></div>
+<div class="chooser"><div id="seeds" aria-label="Choose a world" role="group"><button data-seed="693417">Seed 693417</button><button data-seed="405">Seed 405</button><button data-seed="2036">Seed 2036</button></div><button id="surprise">Random dive ↻</button></div>
+<div class="atlas">
+<div class="plate"><a id="full" href="atlas/site-693417-4.webp" target="_blank" rel="noopener"><img id="view" width="1440" height="810" src="atlas/site-693417-4.webp" alt="Moonveil twilight chambers"><span>Full size ↗</span></a></div>
+<div class="entry" aria-live="polite"><div><small id="reef">Moonveil</small><h3 id="name">Twilight chambers</h3><p id="story">Swim between the shelves and stop under the hanging lights. The glow follows small fish as they pass through the opening.</p></div>
+<div class="sound"><div id="map" aria-label="Relative positions of the sampled habitats" role="img"></div><div><small>Depth</small><strong id="depth">38.3 m</strong><div id="pos"></div></div></div>
+<a id="perma" href="#site/693417/4">Link to this dive ↗</a></div>
+</div>
+<div id="picks" role="group" aria-label="Choose a habitat"><button data-pick="0" title="Flood channels"><img loading="lazy" alt="" src="atlas/site-693417-0.webp"><span>Lagoon</span></button><button data-pick="1" title="Feeding fronts"><img loading="lazy" alt="" src="atlas/site-693417-1.webp"><span>Mid-Pacific</span></button><button data-pick="2" title="Raft edges"><img loading="lazy" alt="" src="atlas/site-693417-2.webp"><span>Kelp</span></button><button data-pick="3" title="Cold margins"><img loading="lazy" alt="" src="atlas/site-693417-3.webp"><span>Ember</span></button><button data-pick="4" title="Twilight chambers"><img loading="lazy" alt="" src="atlas/site-693417-4.webp"><span>Moonveil</span></button><button data-pick="5" title="Silted courtyards"><img loading="lazy" alt="" src="atlas/site-693417-5.webp"><span>Ruins</span></button><button data-pick="6" title="Whale falls"><img loading="lazy" alt="" src="atlas/site-693417-6.webp"><span>Abyss</span></button></div>
+<p class="foot">In Shoals, press <kbd>F12</kbd> and choose <b>Habitats</b>. Select a habitat again to try another location. Animal sightings change over time.</p>
+</section>
+<section id="surface">
+<div class="half"><div class="copy"><small>02 &nbsp; / &nbsp; The surface</small><h2>Off the beach</h2><p>The first sign of land can be a palm reflected in a wave. Hold <kbd>Space</kbd> to rise, then dive with <kbd>C</kbd> to see the coral growing just below the waterline.</p><a href="film/shore.mp4">Open the island film ↗</a></div>
+<video controls muted playsinline loop preload="none" src="film/shore.mp4" poster="film/island.jpg" aria-label="Crossing the waterline beside the island"></video></div>
+</section>
+<section id="film">
+<div class="lead"><div><small>03 &nbsp; / &nbsp; Seed 693417</small><h2>Into the deep</h2></div><p>Start in the grass channels and swim toward a whale skeleton 82 metres down. The film cuts between separate dives. Select a reef to begin there.</p></div>
+<video id="dive" controls muted playsinline preload="metadata" poster="atlas/site-693417-1.webp" src="film/dive.mp4" aria-label="71-second swim through seven habitats"></video>
+<div id="chapters"><button data-sec="0"><small>0:00</small>Lagoon</button><button data-sec="9"><small>0:09</small>Mid-Pacific</button><button data-sec="20"><small>0:20</small>Kelp</button><button data-sec="30"><small>0:30</small>Ember</button><button data-sec="39"><small>0:39</small>Moonveil</button><button data-sec="49"><small>0:49</small>Ruins</button><button data-sec="59"><small>0:59</small>Abyss</button></div>
+<p class="foot">Silent in-game footage at 30 frames per second. Recording speed is independent of live performance. <a href="film/dive.mp4">Open film ↗</a></p></section>
+<section id="wildlife">
+<div class="lead"><div><small>04 &nbsp; / &nbsp; Field notes</small><h2>Watch a little longer</h2></div><p>Press <kbd>Insert</kbd> to follow a nearby animal. Familiar partners, a good feeding spot or a recent scare can influence what it does next.</p></div>
+<div class="animals"><article><a href="atlas/animal3.webp"><img loading="lazy" src="atlas/animal3.webp" alt="Hawksbill in Shoals"></a><h3>Hawksbill</h3><p>Amber streaks run through the shell plates. Watch for a smaller fish following the turtle and picking at its skin.</p></article><article><a href="atlas/animal7.webp"><img loading="lazy" src="atlas/animal7.webp" alt="Seal in Shoals"></a><h3>Seal</h3><p>Look up as you move beneath the kelp. A school may split before you see the seal that sent it scattering.</p></article><article><a href="atlas/animal6.webp"><img loading="lazy" src="atlas/animal6.webp" alt="Anglerfish in Shoals"></a><h3>Anglerfish</h3><p>The lure is easier to spot than the fish. Keep an eye on the faint dots along the flank when it turns.</p></article><article><a href="atlas/animal4.webp"><img loading="lazy" src="atlas/animal4.webp" alt="Green turtle in Shoals"></a><h3>Green turtle</h3><p>Look down from above for a softly marbled shell with fine lines marking the edges of the plates.</p></article><article><a href="atlas/animal9.webp"><img loading="lazy" src="atlas/animal9.webp" alt="Sea otter in Shoals"></a><h3>Sea otter</h3><p>Watch the water behind an otter. Other animals can take advantage of a disturbed patch of seabed.</p></article><article><a href="atlas/animal5.webp"><img loading="lazy" src="atlas/animal5.webp" alt="Leatherback in Shoals"></a><h3>Leatherback</h3><p>Long, pale ridges run down its back. Compare it with the individual plates of the hawksbill.</p></article></div>
+</section>
+<section id="play"><div class="half"><div class="copy"><small>05 &nbsp; / &nbsp; Windows x64</small><h2>Play Shoals</h2><p>Extract the entire ZIP and run <b>Moonveil Shoals 17.exe</b>. Keep the compiler folder beside it. This unsigned preview may trigger a Windows publisher warning.</p><a class="down" href="https://github.com/themightyikari/moonveil-shoals/releases/download/v0.17.0-preview/Moonveil-Shoals-17-Windows-x64.zip">Download preview <span>↓</span></a><p class="foot"><a href="https://github.com/themightyikari/moonveil-shoals/releases/tag/v0.17.0-preview">Release notes, source and SHA-256 ↗</a></p></div>
+<div class="keys"><div><kbd>W A S D</kbd>Swim and drag to look</div><div><kbd>Shift</kbd>Swim faster</div><div><kbd>Space / C</kbd>Rise and dive</div><div><kbd>F12</kbd>Open habitats and wildlife</div><div><kbd>PgUp / PgDn</kbd>Change habitat</div><div><kbd>N / F5 / O</kbd>New world, save, open</div><div><kbd>Backspace</kbd>Save a screenshot</div><div><kbd>P</kbd>Pause</div><a href="https://github.com/themightyikari/moonveil-shoals/blob/main/EXPLORE.md">Keyboard and Xbox controls ↗</a></div></div>
+<p class="foot">The Windows preview runs without optional NVIDIA libraries. You may still see clipping, abrupt lighting changes or uneven frame times. <a href="https://github.com/themightyikari/moonveil-shoals/issues">Report an issue ↗</a></p></section>
+</main>
+<aside id="projects" aria-label="Related projects"><h2>Moonveil projects</h2><div class="trio"><a href="https://themightyikari.github.io/moonveil/"><img loading="lazy" alt="" src="projects/giants.webp"><small>Desktop aquarium</small><strong>Moonveil ↗</strong><span>Watch your apps turn into fish in a fixed view.</span></a><a href="https://themightyikari.github.io/moonveil-cove/"><img loading="lazy" alt="" src="projects/ruins.webp"><small>3D wallpaper</small><strong>Moonveil Cove ↗</strong><span>Swim a hand-built route and keep a favorite view.</span></a><a href="#top" aria-current="page"><img loading="lazy" alt="" src="projects/lagoon.webp"><small>Exploration game · Here</small><strong>Moonveil Shoals ↑</strong><span>Choose a seed, follow wildlife and return to a saved world.</span></a></div></aside>
+<footer class="wrap"><a class="logo" href="#top"><img alt="" src="art/mark.svg" width="40" height="40">Moonveil ↑</a><div>Created by <a href="https://github.com/themightyikari">themightyikari</a>. Shoals grew out of <a href="https://github.com/themightyikari/moonveil-cove">Cove</a> and the Moonveil fork of <a href="https://github.com/ahmtsahin/pc-aquarium">Ahmet Şahin’s PC Aquarium</a>. <a href="https://github.com/themightyikari/moonveil-shoals/blob/main/CREDITS.md">Credits ↗</a></div></footer>
+</body></html>
