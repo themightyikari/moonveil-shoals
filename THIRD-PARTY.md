@@ -62,7 +62,7 @@ This software contains source code provided by NVIDIA Corporation.
 
 ## DirectX Shader Compiler
 
-Moonveil Shoals 45.5 includes the x64 `dxcompiler.dll` and `dxil.dll` from [Microsoft.Direct3D.DXC 1.9.2602.17](https://www.nuget.org/packages/Microsoft.Direct3D.DXC/1.9.2602.17). The accompanying notices ship beside those files in `compiler/LICENSE-LLVM.txt` and `compiler/LICENSE-MS.txt`. [DirectX Shader Compiler source](https://github.com/microsoft/DirectXShaderCompiler)
+Moonveil Shoals 45.6 includes the x64 `dxcompiler.dll` and `dxil.dll` from [Microsoft.Direct3D.DXC 1.9.2602.17](https://www.nuget.org/packages/Microsoft.Direct3D.DXC/1.9.2602.17). The accompanying notices ship beside those files in `compiler/LICENSE-LLVM.txt` and `compiler/LICENSE-MS.txt`. [DirectX Shader Compiler source](https://github.com/microsoft/DirectXShaderCompiler)
 
 ## Rust dependencies
 

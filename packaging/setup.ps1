@@ -9,7 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $exe = Get-Item -LiteralPath $Game
-if ($exe.VersionInfo.FileVersion -ne '0.45.5') { throw 'Expected a Shoals 45.5 release executable.' }
+if ($exe.VersionInfo.FileVersion -ne '0.45.6') { throw 'Expected a Shoals 45.6 release executable.' }
 $dest = (New-Item -ItemType Directory -Force -Path $OutDir).FullName
 $dxc = (Resolve-Path -LiteralPath $CompilerDirectory).Path
 function Assert-ReleaseFile([string]$Base,[string]$Name,[string]$Expected) {

@@ -1,10 +1,12 @@
 # Moonveil Shoals
 
-Shoals 45.5 for Windows
+Shoals 45.6 for Windows
 
 The game shortcuts start at Gullwatch Castle on seed 693417 on first launch. F5 saves. When you return, the game loads your last Shoals 45 world from %LOCALAPPDATA%\Moonveil Island\Worlds\Shoals 45. This version uses its own saves. You can still open the earlier builds with their own saves.
 
 ## Quick controls
+
+Press Y for Gear and equip the Hammer, Hoe or Cultivator with A. Click the left stick to browse groups. Use B to reopen your tool menu (A on Classic). Press X at a workbench or forge, then Y to pin a recipe. On keyboard use 0, 4 or 6 to equip, Tab to reopen and E to interact.
 
 Press D-pad Up to draw or stow a weapon. Press 5 to equip it on keyboard. Press RS or L to lock on, then flick RS left or right to switch enemies within seven metres. Let it centre between switches. LB grips walls. View + Up or F1 changes camera.
 

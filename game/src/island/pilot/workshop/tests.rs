@@ -73,6 +73,8 @@ impl WindowState {
             }
             if !c.workshop.open{use_key(c,K::KeyB)}
             use_key(c, K::Digit0);
+            check(c.desk.sheet==Some(dashboard::Sheet::Plans),"Digit 0 did not open Build")?;
+            use_key(c,K::Escape);
             check(c.workshop.held_tool() == homestead::HAMMER, "Town hammer shortcut failed")?;
             use_key(c,K::F5);
             check(library::load(&c.book.current.id)?.settlement==c.workshop.save(),"Town F5 save failed")?;
@@ -104,6 +106,8 @@ impl WindowState {
                 "Selected floor bypassed hammer requirement",
             )?;
             use_key(c, K::Digit0);
+            check(c.desk.sheet==Some(dashboard::Sheet::Plans),"Digit 0 did not open Build")?;
+            use_key(c,K::Escape);
             check(c.workshop.held_tool() == homestead::HAMMER && c.workshop.tool == 5,
                 "Hammer shortcut lost the selected plan")?;
             use_key(c, K::Enter);
@@ -118,6 +122,7 @@ impl WindowState {
             check(construction::len() == 1 && c.notice.contains("hammer"),
                 "Quick removal bypassed the hammer")?;
             use_key(c, K::Digit0);
+            use_key(c,K::Escape);
             let axis = if dir.x.abs() > dir.z.abs() {
                 Vec3::X * dir.x.signum()
             } else {
@@ -143,6 +148,24 @@ impl WindowState {
                 construction::len() == 2,
                 &format!("Starting pier rejected   {}", c.notice),
             )?;
+            // A quick release or an early confirm must leave the pier intact.
+            let now = std::time::Instant::now();
+            let later = now + std::time::Duration::from_millis(740);
+            let timber = c.workshop.timber;
+            c.removal_input(false, true, false, now);
+            check(c.desk.tools.removing(), "No dismantle preview on new pier")?;
+            c.removal_input(false, false, true, now);
+            c.desk.tools.cancel_removal();
+            c.removal_input(false, false, true, later);
+            check(construction::len() == 2, "Dismantled after releasing")?;
+            c.removal_input(false, true, false, now);
+            c.removal_input(false, false, false, later);
+            check(construction::len() == 2, "Pier dismantled without confirmation")?;
+            c.removal_input(false, false, true, later);
+            check(construction::len() == 1 && c.workshop.timber > timber, "Pier refund missing")?;
+            use_key(c, K::Enter);
+            check(construction::len() == 2 && c.workshop.timber == timber, "Could not rebuild salvaged pier")?;
+            eprintln!("DISMANTLE PASS cancellation, confirmation, refund and rebuild");
             use_key(c, K::F5);
             check(
                 library::recent().as_deref() == Some(c.book.current.id.as_str()),
@@ -249,7 +272,7 @@ fn camp(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture, start: Camera) -> Re
     let logs = p.workshop.timber;
     check(p.workshop.bag.seeds == 1, "First tree missing seed")?;
     let seed = world::active().seed;
-    // Gather from generated patches using the real action. No inventory injection.
+    // Gather stone from generated patches using the real action.
     let mut positions = vec![start.eye];
     positions.extend(littoral::stops().into_iter().map(|(_, p)| p));
     for q in &positions {
@@ -340,9 +363,13 @@ fn camp(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture, start: Camera) -> Re
             check(p.workshop.bag.sitting.is_none(), "Could not stand")?;
             camp_life(p, r, out)?;
         } else {
+            use dashboard::Cmd;
+            // Stage two mined ores to isolate smelting from the mining trip.
+            p.workshop.progress.ore[1] = 2;
             p.build_action(Command::Interact);
             check(
-                p.desk.sheet == Some(dashboard::Sheet::Bag) && p.desk.tab == 1,
+                p.desk.sheet == Some(dashboard::Sheet::Bag) && p.desk.station.is_some()
+                    && p.desk.tab == 5 && p.desk.focus == 0,
                 &format!(
                     "Forge interaction failed: {} {:?} near {:?}",
                     p.notice,
@@ -350,17 +377,39 @@ fn camp(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture, start: Camera) -> Re
                     p.workshop.bag.near(p.cam, false)
                 ),
             )?;
-            p.produce(2);
-            p.produce(2);
-            p.produce(3);
+            p.desk.move_by(0,1);
+            shot(p, r, out, "19-forge-craft", true)?;
+            for _ in 0..3 { p.station_action(Cmd::Row(1)); }
             check(
-                p.workshop.bag.tempered
-                    && p.workshop.bag.stone == 0
-                    && p.workshop.timber == logs - 10,
-                "Smelting or pick upgrade failed",
+                p.workshop.bag.ingots == 2 && p.workshop.progress.ore[1] == 0
+                    && p.workshop.bag.coal == 0 && p.workshop.bag.stone == 6
+                    && p.workshop.timber == logs - 9,
+                "Smelting did not consume exactly two hematite and two charcoal",
             )?;
             p.sheet(None);
             shot(p, r, out, "19-forge", false)?;
+
+            // A bench in build range is not necessarily in craft range.
+            let at = construction::nearest_bench(p.cam.eye,16.).ok_or("Missing bench fixture")?;
+            check(!construction::bench(p.cam.eye),"Bench fixture too close to forge")?;
+            p.open_bag(5,6);
+            p.pin_recipe();
+            p.sheet(None);
+            // The iron pick requires both a learned tier and a bronze pick.
+            // The complete tier acquisition sequence is in frontier_review.
+            p.workshop.progress.level = 2;
+            p.workshop.progress.pick = 1;
+            p.workshop.progress.wood = 1;
+            p.cam = aim_from(p.cam, at + Vec3::Y * walking::EYE + Vec3::X * 2.1, at+Vec3::Y * 0.77);
+            p.interact();
+            check(p.desk.station.is_some() && p.desk.tab==6 && p.desk.focus==3,
+                "Pinned iron pick did not open on the workbench")?;
+            shot(p,r,out,"19-bench-upgrade",true)?;
+            p.station_action(Cmd::Row(3));
+            check(p.workshop.bag.tempered && p.workshop.progress.pick==2
+                && p.workshop.progress.pin.is_none() && p.workshop.progress.wood==0
+                && p.workshop.bag.ingots==0,"Iron pick upgrade did not settle")?;
+            p.sheet(None);
         }
     }
     p.write_current_world()?;
@@ -836,6 +885,7 @@ pub(in crate::island) fn review_site(r: &mut Render, out: &wgpu::Texture) -> Res
     }
     let mut p = Pilot::new();
     p.setup(true)?;
+    if std::env::args().any(|s|s=="--tool-review"){return tool_review(&mut p,r,out)}
     if std::env::args().any(|s|s=="--line-check"){return line_review(&mut p,r,out)}
     if std::env::args().any(|s|s=="--borough-check"){return borough_review(&mut p,r,out)}
     if std::env::args().any(|s|s=="--blueprint-check"){return blueprint_review(&mut p,r,out)}
@@ -1378,3 +1428,45 @@ include!("village_review.rs");
 include!("blueprint_review.rs");
 include!("borough_review.rs");
 include!("line_review.rs");
+
+fn tool_review(p:&mut Pilot,r:&mut Render,out:&wgpu::Texture)->Result<(),String>{
+    let original=p.cam;
+    if std::env::var_os("SHOALS_RESERVE_VIEWS").is_some(){
+        for (name,mut c) in r.specimen_views(){
+            if !matches!(name.as_str(),"reserve-autumn"|"reserve-broadleaf"|"reserve-snag"){continue}
+            weather::scene(&mut c,world::active(),1,23.,0.);
+            c.sky.clock=0;c.sky.locked=true;c.fov=76.;
+            p.workshop.camp.first=true;
+            p.cam=c;
+            shot(p,r,out,&name,false)?;
+            eprintln!("TREE CHECK {} {} {:?}", world::active().seed,name,c.eye);
+        }
+    }
+    p.cam=shore(original).unwrap_or(original);
+    p.workshop.camp.first=false;
+    weather::scene(&mut p.cam,world::active(),1,10.,0.);
+    p.cam.sky.clock=0;
+    p.pad.active=true;
+    p.equip_from_gear(homestead::HAMMER);
+    for (k,label) in [(5,"shelter"),(10,"walls"),(35,"terrain"),(garden::TILL,"planting"),(152,"taro"),(515,"roof")] {
+        if label=="walls"{p.desk.palette_tab(2)}else{p.desk.palette_open(k);}
+        shot(p,r,out,label,true)?;
+    }
+    p.desk.palette_groups();
+    shot(p,r,out,"groups",true)?;
+    p.open_bag(0,9);
+    shot(p,r,out,"gear",true)?;
+    p.cam.motion.foot=true;
+    review_bench(&mut p.workshop,p.cam,Vec3::X*2.1);
+    p.workshop.bag.sites.push((p.cam.eye+Vec3::Z*1.9-Vec3::Y*walking::EYE,true));
+    p.open_station(false);
+    check(p.desk.station.is_some() && p.desk.tab==7,"Workbench interaction failed")?;
+    shot(p,r,out,"bench",true)?;
+    p.desk.cycle(1);
+    shot(p,r,out,"craft",true)?;
+    p.open_station(true);
+    check(p.desk.station.is_some() && p.desk.tab==5,"Forge interaction failed")?;
+    shot(p,r,out,"forge",true)?;
+    eprintln!("TOOL REVIEW PASS seed {}",world::active().seed);
+    Ok(())
+}

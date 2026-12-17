@@ -539,9 +539,7 @@ fn ready_site(p: Vec3, tree: bool) -> Result<Vec3, &'static str> {
     }
     Ok(root)
 }
-pub(super) fn plant(p: Vec3, tree: bool) -> Result<(), &'static str> {
-    let at = ready_site(p, tree)?;
-    let mut s = GARDEN.write().unwrap();
+fn clearance(s: &Garden, at: Vec3, tree: bool) -> Result<(), &'static str> {
     if s.plants.len() >= CAP {
         return Err("Planting limit reached");
     }
@@ -555,12 +553,21 @@ pub(super) fn plant(p: Vec3, tree: bool) -> Result<(), &'static str> {
     }) {
         return Err("Leave a little more room");
     }
+    Ok(())
+}
+fn prepare_planting(p: Vec3, tree: bool) -> Result<Planting, &'static str> {
+    let at = ready_site(p, tree)?;
+    let harvest = {
+        let s = GARDEN.read().unwrap();
+        clearance(&s, at, tree)?;
+        s.harvest
+    };
     let seed = world::key(
         world::active().seed,
         0x67726f77,
         (at.x * 128.).round() as i32,
         (at.z * 128.).round() as i32,
-        s.harvest as u64,
+        harvest as u64,
     );
     let planting = Planting::new(at, tree, 0., 0, seed);
     if !tree && planting.blades.first().is_some_and(|b| b.on_road) {
@@ -569,6 +576,15 @@ pub(super) fn plant(p: Vec3, tree: bool) -> Result<(), &'static str> {
     if !tree && planting.blades.iter().filter(|b| !b.on_road).count() < 5 {
         return Err("Find a wider patch of soil");
     }
+    Ok(planting)
+}
+pub(super) fn preview(p: Vec3, tree: bool) -> Result<(), &'static str> {
+    prepare_planting(p, tree).map(|_| ())
+}
+pub(super) fn plant(p: Vec3, tree: bool) -> Result<(), &'static str> {
+    let planting = prepare_planting(p, tree)?;
+    let mut s = GARDEN.write().unwrap();
+    clearance(&s, planting.at, tree)?;
     s.plants.push(planting);
     if tree {
         changed(TIMBER)

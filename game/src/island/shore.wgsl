@@ -729,6 +729,10 @@ fn hearth_bounce(p:vec3<f32>,n:vec3<f32>,v:vec3<f32>,albedo:vec3<f32>,leaf:bool)
  // ulps. Quantize discrete animal materials, leaving mixed sediment,
  // flexible vegetation and fractional animation tags intact.
  let mat=select(i.info.x,round(i.info.x),i.info.x>69.5 || abs(i.info.x-13.)<.001 || abs(i.info.x-63.)<.001);
+ // Imported stands repurpose info.y for the signed screen-door fade.
+ // Restore their neutral ambient occlusion before shading the surface.
+ let standCoverage=i.info.y;
+ if mat==102. {i.info.y=1.;}
  let foliage=abs(mat-5.)<.4 || abs(mat-7.)<.4;
  let fish=mat>9.5 && mat<20.;
  let relic=mat>=29.5 && mat<70.;
@@ -1272,7 +1276,7 @@ fn hearth_bounce(p:vec3<f32>,n:vec3<f32>,v:vec3<f32>,albedo:vec3<f32>,leaf:bool)
     // Matching screen-door masks swap boughs without drawing translucent
     // halos or sorting large collections of cutout leaves every frame.
     let mask=fract(52.982*fract(dot(floor(i.clip.xy),vec2<f32>(.06711,.005837))));
-    if select(mask>=i.lum,mask< -i.lum,i.lum<0.){discard;}
+    if select(mask>=standCoverage,mask< -standCoverage,standCoverage<0.){discard;}
     if id>=128{
        let skinData=reserve_skin(i,id,n,s,atlasDx,atlasDy,dx,dy,rain);
        base=skinData.pigment;n=skinData.up;rough=skinData.specularPower;gloss=skinData.gloss;

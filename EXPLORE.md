@@ -1,4 +1,6 @@
-# Moonveil Shoals 45.5
+# Moonveil Shoals 45.6
+
+Press **Y** for Gear and equip the Hammer, Hoe or Cultivator with **A**. Click the left stick to browse groups. Use **B** to reopen your tool menu (**A** on Classic). Press **X** at a workbench or forge, then **Y** to pin a recipe. On keyboard use **0**, **4** or **6** to equip, **Tab** to reopen and **E** to interact. [Building guide](game/Building%20guide.md)
 
 ## Quick controls
 

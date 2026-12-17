@@ -4,13 +4,15 @@
 
 <p align="center"><a href="https://themightyikari.github.io/moonveil-shoals/#town"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gullwatch/vista-castle.png"><img src="docs/gullwatch/castle.webp" alt="Flying over the tiled roofs of Gullwatch Castle toward the sea. Watch the town film." width="100%"></picture></a></p>
 
-**[Download Shoals 45.5 for Windows x64](https://github.com/themightyikari/moonveil-shoals/releases/download/v0.45.5/Moonveil-Shoals-45-Setup-x64.exe)**　 ·　 **[Setup with optional DLSS](https://github.com/themightyikari/moonveil-shoals/releases/download/v0.45.5/Moonveil-Shoals-45-Setup-x64-with-DLSS.exe)**　 ·　 [Release notes and checksums](https://github.com/themightyikari/moonveil-shoals/releases/tag/v0.45.5)
+**[Download Shoals 45.6 for Windows x64](https://github.com/themightyikari/moonveil-shoals/releases/download/v0.45.6/Moonveil-Shoals-45-Setup-x64.exe)**　 ·　 **[Setup with optional DLSS](https://github.com/themightyikari/moonveil-shoals/releases/download/v0.45.6/Moonveil-Shoals-45-Setup-x64-with-DLSS.exe)**　 ·　 [Release notes and checksums](https://github.com/themightyikari/moonveil-shoals/releases/tag/v0.45.6)
 
 You wake up in Gullwatch Castle with a chest under the window and a view of the town. Follow the lane to the smithy, take a boat out through the channel or head down to the beach. The first stone you pick up can go into a campfire. The first fish you catch can help you improve a workbench.
 
 Both installers contain the complete game. Choose **Standard** or **optional DLSS** if you want the extra NVIDIA runtime for a compatible RTX card. Setup asks before installing DLSS. Windows may show an unknown publisher warning because the installers are unsigned. Open **Moonveil Shoals** from Start. No compiler or separate content download is needed to play.
 
-## Playing 45.5
+## Playing 45.6
+
+Press **Y** for Gear and equip the Hammer, Hoe or Cultivator with **A**. Click the left stick to browse groups. Use **B** to reopen your tool menu (**A** on Classic). Press **X** at a workbench or forge, then **Y** to pin a recipe. On keyboard use **0**, **4** or **6** to equip, **Tab** to reopen and **E** to interact. [Building guide](game/Building%20guide.md)
 
 Use **D-pad Up** to draw or stow your weapon. Press the right stick to lock on. Flick it left or right to switch to another enemy within seven metres. Release the stick between switches.
 

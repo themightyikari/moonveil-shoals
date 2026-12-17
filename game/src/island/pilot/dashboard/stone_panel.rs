@@ -23,7 +23,7 @@ impl Pilot {
                 }
                 if self.workshop.open {
                     self.sheet(Some(Sheet::Plans));
-                    self.desk.tab = [34, 33, 28, 30][i];
+                    self.desk.palette_tab([34, 33, 28, 30][i]);
                     self.desk.focus = 0;
                 }
             }

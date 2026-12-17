@@ -84,7 +84,8 @@ fn slab_grade(tag:f32)->vec2<f32>{
    n=swing_stand(v,n,p.y-v.split.y);
    p=bend_stand(v,p);
  }
- return Surface(g.vp*vec4<f32>(p,1.),p-g.eye.xyz,n,tint*value,vec2<f32>(102.,1.),v.spin.w,v.chart.xyz);
+ // Stand coverage is a signed LOD mask. These meshes never emit light.
+ return Surface(g.vp*vec4<f32>(p,1.),p-g.eye.xyz,n,tint*value,vec2<f32>(102.,v.spin.w),0.,v.chart.xyz);
 }
 struct StandCast {
  @builtin(position) clip:vec4<f32>, @location(0) chart:vec3<f32>,

@@ -7,6 +7,9 @@ const LIGHT: u32 = 0xfff1d7;
 const MUTED: u32 = 0xdfbf95;
 const GOLD: u32 = 0xffce86;
 mod drawings;
+mod catalogue;
+mod stations;
+mod tools;
 mod feedback;
 pub(super) mod inventory;
 use inventory::{FOOD, FOOD_TAB, BAG_TABS};
@@ -162,7 +165,7 @@ const GARDEN: &[&str] = &[
     "Use a bandage",
     "Save planting seeds",
 ];
-const PACK: &[usize] = &[0, 1, 34, 35, 36, 37, 38, homestead::HAMMER, 41];
+const PACK: &[usize] = &homestead::HOT;
 const PACK_COLUMNS: usize = 5;
 const PANELS: [&str; 4] = ["Game", "Controller", "Graphics", "Field guide"];
 const PRESETS: [&str; 3] = ["Console 1", "Console 2", "Classic"];
@@ -205,7 +208,7 @@ pub(super) struct Bindings {
 }
 pub(super) fn bindings(layout: usize) -> Bindings {
     if layout == 2 {
-        Bindings{plans:"A",jump:"B",use_key:"A",place:"RT",rotate:"LT + right stick",remove:"RB",primary:"RT",heavy:"RB",sprint:"LS",
+        Bindings{plans:"A",jump:"B",use_key:"X",place:"RT",rotate:"LT + right stick",remove:"RB",primary:"RT",heavy:"RB",sprint:"LS",
         hint:"A   Plans      RT   Use / place      LT + right stick   Rotate      RB   Remove      LS / RS   Snap      B   Jump"}
     } else {
         Bindings {
@@ -228,6 +231,8 @@ pub(super) fn bindings(layout: usize) -> Bindings {
 }
 #[derive(Clone, Copy)]
 pub(super) enum Cmd {
+    PinRecipe,
+    Palette(catalogue::Event),
     Letter(usize),
     Inventory,
     Plans,
@@ -246,6 +251,9 @@ pub(super) enum Sheet {
     Quit,
 }
 pub(super) struct Desk {
+    catalogue: catalogue::Catalogue,
+    pub(super) station: Option<stations::View>,
+    pub(super) tools: tools::ToolState,
     pub(super) lettering:Option<drawings::Lettering>,
     pub(super) draft_notice:String,
     confirm_action:Option<(usize,usize)>,
@@ -270,11 +278,14 @@ impl Default for Desk {
             .unwrap_or_default();
         let mut it = saved.split_whitespace().map(|v| v.parse::<usize>().ok());
         Self {
+            catalogue: catalogue::Catalogue::load(),
             layout: it.next().flatten().unwrap_or(0).min(2),
             sensitivity: it.next().flatten().unwrap_or(2).min(4),
             invert: it.next().flatten() == Some(1),
             auto_pickup: it.next().flatten() == Some(1),
             sheet: None,
+            station: None,
+            tools: Default::default(),
             lettering:None,
             draft_notice:String::new(),
             confirm_action:None,
@@ -301,9 +312,10 @@ impl Desk {
         )
     }
     pub(super) fn plan(&self) -> usize {
-        GROUPS[self.tab][self.focus]
+        self.palette_plan()
     }
     fn size(&self) -> usize {
+        if self.station.is_some() { return self.station_size() }
         if self.sheet == Some(Sheet::Store) {
             return camp::STOCK.len();
         }
@@ -316,7 +328,7 @@ impl Desk {
                 }
             }
             Some(Sheet::Plans) if self.variant.is_some()=>6,
-            Some(Sheet::Plans) => GROUPS[self.tab].len(),
+            Some(Sheet::Plans) => self.palette_size(),
             Some(Sheet::Bag) => match self.tab {
                 0 => PACK.len(),
                 1 => homestead::RECIPES.len(),
@@ -335,6 +347,10 @@ impl Desk {
         }
     }
     pub fn move_by(&mut self, dx: i32, dy: i32) {
+        if self.sheet == Some(Sheet::Plans) && self.variant.is_none() {
+            self.palette_move(dx, dy);
+            return;
+        }
         let n = self.size() as i32;
         let width = match self.sheet {
             Some(Sheet::Plans) => 2,
@@ -363,6 +379,7 @@ impl Desk {
         } as usize;
     }
     pub fn cycle(&mut self, amount: i32) {
+        if self.station.is_some() { self.station_cycle(amount); return }
         self.variant=None;
         self.confirm_action=None;
         self.draft_notice.clear();
@@ -370,9 +387,11 @@ impl Desk {
         if self.sheet == Some(Sheet::Quit) {
             return;
         }
-        let n = if self.sheet == Some(Sheet::Plans) {
-            GROUPS.len() as i32
-        } else if self.sheet == Some(Sheet::Cargo) {
+        if self.sheet == Some(Sheet::Plans) {
+            self.palette_step(amount);
+            return;
+        }
+        let n = if self.sheet == Some(Sheet::Cargo) {
             3
         } else if self.sheet == Some(Sheet::Bag) {
             BAG_TABS.len() as i32
@@ -402,6 +421,11 @@ impl Pilot {
     }
     pub(super) fn produce(&mut self, i: usize) {
         let w = &mut self.workshop;
+        if let Some(id) = stations::craft_recipe(i,w) {
+            w.bag.notice = w.metal(id,self.cam.eye).into();
+            w.save_at = Some(self.clock + 0.35);
+            return;
+        }
         let res = match i {
             9 if w.tides[0] < 1 => Err("Cut and collect kelp first"),
             9 if w.controls.stamina >= 99.9 => Err("Stamina is full"),
@@ -428,22 +452,6 @@ impl Pilot {
                     Ok("Meal eaten")
                 }
             }
-            8 if w.camp.mantle => Err("Already wearing a hide mantle"),
-            8 if !w.bag.stations(self.cam.eye)[1] => Err("Stand beside a workbench"),
-            8 if w.herd.hide < 2 => Err("Gather two hides first"),
-            8 => {
-                w.herd.hide -= 2;
-                w.camp.mantle = true;
-                Ok("Hide mantle equipped")
-            }
-            6 if !w.bag.stations(self.cam.eye)[1] => Err("Stand beside a placed workbench"),
-            6 if w.herd.hide == 0 => Err("Gather hide first"),
-            6 if w.herd.hp >= 100 => Err("Already at full health"),
-            6 => {
-                w.herd.hide -= 1;
-                w.herd.hp = (w.herd.hp + 20).min(100);
-                Ok("Bound a wound with a hide dressing")
-            }
             _ => w.bag.craft(i, self.cam.eye, &mut w.timber),
         };
         w.bag.notice = match res {
@@ -458,6 +466,9 @@ impl Pilot {
     pub(super) fn sheet(&mut self, which: Option<Sheet>) {
         let moving = (which == Some(Sheet::Plans) && !self.paused)
             || (which.is_none() && self.desk.sheet == Some(Sheet::Plans));
+        self.pad.boundary(self.paused);
+        self.desk.station = None;
+        self.desk.tools.cancel_removal();
         self.desk.sheet = which;
         self.desk.lettering=None;
         self.desk.variant=None;
@@ -488,26 +499,20 @@ impl Pilot {
         self.desk.tab = 0;
         self.desk.focus = 0;
         if which == Some(Sheet::Plans) {
-            if homestead::hand(self.workshop.tool) {
-                self.desk.tab = 1;
-                return;
-            }
-            for (tab, group) in GROUPS.iter().enumerate() {
-                if let Some(k) = group.iter().position(|x| *x == self.workshop.tool) {
-                    self.desk.tab = tab;
-                    self.desk.focus = k;
-                    break;
-                }
-            }
+            self.desk.tools.entry_turn = self.workshop.turn;
+            self.desk.palette_open(self.workshop.tool);
         }
     }
     pub(super) fn desk_action(&mut self, action: Cmd, w: &Window) {
+        if self.desk.station.is_some() && self.station_action(action) { return }
         match action {
+            Cmd::PinRecipe => {self.pin_recipe();}
+            Cmd::Palette(event) => self.desk.palette_event(event),
             Cmd::Letter(i)=>self.letter_action(i),
             Cmd::Inventory => self.open_bag(
                 0,
                 PACK.iter()
-                    .position(|&k| k == self.workshop.held_tool())
+                    .position(|&k| k == self.quick_slot())
                     .unwrap_or(0),
             ),
             Cmd::Back if self.desk.variant.take().is_some() => {
@@ -515,7 +520,9 @@ impl Pilot {
                 self.desk.draft_notice.clear();
                 self.desk.focus=7
             }
+            Cmd::Back if self.desk.sheet == Some(Sheet::Plans) && self.desk.palette_back() => {}
             Cmd::Back => {
+                if self.desk.sheet == Some(Sheet::Plans) { self.workshop.turn = self.desk.tools.entry_turn; }
                 let back = if self.desk.sheet == Some(Sheet::Quit) {
                     Some(Sheet::Pause)
                 } else {
@@ -523,18 +530,14 @@ impl Pilot {
                 };
                 self.sheet(back)
             }
-            Cmd::Plans => {
-                if !self.workshop.open {
-                    self.sheet(None);
-                    self.build_action(Build::Toggle)
-                }
-                if self.workshop.open {
-                    self.sheet(Some(Sheet::Plans))
-                }
-            }
+            Cmd::Plans => self.field_menu(),
             Cmd::Tab(i) => {
                 self.workshop.bp_discard();
                 self.desk.variant=None;
+                if self.desk.sheet == Some(Sheet::Plans) {
+                    self.desk.palette_tab(i);
+                    return;
+                }
                 self.desk.tab = i;
                 self.desk.food_notice.clear();
                 self.desk.confirm_action=None;
@@ -546,12 +549,26 @@ impl Pilot {
                 };
             }
             Cmd::Inspect(i) => {
+                if self.desk.sheet == Some(Sheet::Bag) && matches!(self.desk.tab,1|5) && i < self.desk.size() {
+                    self.desk.focus=i;
+                    self.workshop.bag.notice.clear();
+                }
                 if self.desk.sheet == Some(Sheet::Bag) && self.desk.tab == FOOD_TAB && i < FOOD.len() {
                     self.desk.food_notice.clear();
                     self.desk.focus=i;
                 }
             }
             Cmd::Row(i) => {
+                if self.desk.sheet == Some(Sheet::Plans) {
+                    if self.desk.variant.is_some() {
+                        if i < self.desk.size() { self.drawing_action(i); }
+                        return;
+                    }
+                    let Some(k) = self.desk.palette_accept(i) else { return };
+                    if (workshop::BOOK..workshop::BOOK+10).contains(&k) && self.drawing_action(k - workshop::BOOK) { return }
+                    self.accept_operation(k);
+                    return;
+                }
                 if i >= self.desk.size() {
                     return;
                 }
@@ -606,17 +623,18 @@ impl Pilot {
                                 self.workshop.save_at=Some(self.clock+0.35);
                                 if equip{self.sheet(None);self.tell(msg)}else{self.workshop.bag.notice=msg;}
                             }
-                        }else if self.desk.tab>=5 && !self.workshop.sea.sailing(){
+                        }else if self.desk.tab==5 && !self.workshop.sea.sailing(){
+                            self.browse_station(i);
+                        }else if self.desk.tab==6 && !self.workshop.sea.sailing(){
                             let w=&mut self.workshop;
-                            let msg=if self.desk.tab==5 {w.metal(i,self.cam.eye).into()}else{w.market(i,self.cam.eye)};
-                            w.bag.notice=msg; w.save_at=Some(self.clock+0.3);
+                            w.bag.notice=w.market(i,self.cam.eye); w.save_at=Some(self.clock+0.3);
                         } else if self.desk.tab == 4 {
                             self.sailing_choice(i);
                         } else if self.workshop.sea.sailing() {
                             self.workshop.bag.notice = "Leave the helm to use equipment".into();
                         } else if self.desk.tab == 0 {
                             self.sheet(None);
-                            self.build_action(Build::Tool(PACK[i]))
+                            self.equip_from_gear(PACK[i])
                         } else if self.desk.tab == 3 {
                             self.stone_choice(i);
                         } else if self.desk.tab == 2 {
@@ -624,8 +642,7 @@ impl Pilot {
                                 self.sheet(None);
                                 self.desk_action(Cmd::Plans, w);
                                 if self.desk.sheet == Some(Sheet::Plans) {
-                                    self.desk.tab = 21;
-                                    self.desk.focus = 0
+                                    self.desk.palette_open(151);
                                 }
                             } else {
                                 let v = &mut self.workshop;
@@ -639,18 +656,11 @@ impl Pilot {
                                 v.save_at = Some(self.clock + 0.3);
                             }
                         } else {
-                            if i==2||i==3 {self.open_bag(5,if i==2{4}else if self.workshop.progress.pick==0{2}else{6})}
+                            if let Some(id)=stations::craft_recipe(i,&self.workshop) {self.browse_station(id)}
                             else {self.produce(i)}
                         }
                     }
-                    Some(Sheet::Plans) => {
-                        let k = GROUPS[self.desk.tab][i];
-                        if k>=workshop::BOOK && self.drawing_action(i){return}
-                        let turn = self.workshop.turn;
-                        self.sheet(None);
-                        self.build_action(Build::Tool(k));
-                        self.workshop.turn = turn;
-                    }
+                    Some(Sheet::Plans) => unreachable!(),
                     Some(Sheet::Quit) => {
                         if i == 1 {
                             if let Err(e) = self.persist() {
@@ -722,6 +732,15 @@ impl Pilot {
         }
     }
     pub(super) fn desk_key(&mut self, k: K, w: &Window) {
+        if self.desk.sheet == Some(Sheet::Plans) && self.desk.variant.is_none() {
+            match k {
+                K::KeyG => return self.desk.palette_groups(),
+                K::KeyF => return self.desk.palette_pin(),
+                K::KeyV => return self.desk.palette_filter(),
+                _ => {}
+            }
+        }
+        if k == K::KeyY && self.pin_recipe() { return }
         if self.desk.sheet == Some(Sheet::Plans) && k == K::Digit0 {
             self.build_action(Build::Tool(homestead::HAMMER));
             return;
@@ -998,6 +1017,7 @@ fn equipment(ui: &mut Controls, x: f32, y: f32, k: usize) {
 }
 
 pub(super) fn glyph(ui: &mut Controls, x: f32, y: f32, k: usize, col: u32) {
+    let k = match k {garden::TILL=>37, garden::PATH|garden::GRADE=>35, _=>k};
     if matches!(k, 0 | 1 | 34..=39 | 41 | homestead::HAMMER) {
         equipment(ui, x, y, k);
         return;
@@ -1219,6 +1239,7 @@ impl Desk {
             return;
         }
         let bag = self.sheet == Some(Sheet::Bag);
+        if self.station.is_some() { self.station_draw(ui,x,y,work,eye,pad);return }
         self.frame(ui, x, y, work, pad);
         if bag && self.tab == FOOD_TAB {
             self.food(ui, x, y, work, pad);
@@ -1307,19 +1328,11 @@ impl Desk {
             let label=|ui:&mut Controls,y0:f32,t:&str|ui.label(right,y+y0,16.,false,LIGHT,t);
             let shop = if self.tab==6 {work.trade_info(eye,self.focus)}else{None};
             for i in 0..self.size(){
-                let text=if self.tab==5 {PLANS[i].0}else{shop.as_ref().map_or(GOODS[i],|s|s.rows[i].as_str())};
-                inventory::row(ui, x+23.,y+113.+i as f32*33.,263.,30.,text,cmd(Cmd::Row(i)),self.focus==i)
+                let text=if self.tab==5 {PLANS[i].name}else{shop.as_ref().map_or(GOODS[i],|s|s.rows[i].as_str())};
+                inventory::row(ui, x+23.,y+113.+i as f32*33.,263.,30.,text,cmd(if self.tab==5 {Cmd::Inspect(i)} else {Cmd::Row(i)}),self.focus==i)
             }
             if self.tab==5{
-                let (title,needs,desc)=PLANS[self.focus];
-                ui.label(right,y+126.,23.,true,SEA,title);
-                label(ui,171.,needs);label(ui,198.,desc);
-                label(ui,250.,&format!("Bench {}     Pick {}     Axe {}",p.level+1,["Stone","Bronze","Iron"][p.pick as usize],["Wood","Bronze","Iron"][p.axe as usize]));
-                label(ui,281.,&format!("Malachite {}    Hematite {}    Silver {}",p.ore[0],p.ore[1],p.ore[2]));
-                label(ui,312.,&format!("Copper {}    Hardwood {}    Hide {}    Fangs {}",p.copper,p.wood,work.herd.hide,p.fang));
-                label(ui,344.,&format!("Comfort {}    Rested {} seconds",work.comfort(eye),p.rested as u32));
-                label(ui,381.,"Field guide   /   Mining");
-                label(ui,409.,"Green first. Dig under the outcrop for more.");
+                self.bench_preview(ui,right,y+114.,work,eye,pad);
             }else{
                 let night=crate::island::borough::life::night();
                 let intro=if night{"Shops are closed"}else{"Find a trader"};
@@ -1444,15 +1457,22 @@ impl Desk {
             ui.label(x + 29., y + 440., 16., true, SEA, &work.bag.notice);
         } else if bag && self.tab == 1 {
             for (i, (item, _, _)) in homestead::RECIPES.iter().enumerate() {
+                let plan = stations::craft_recipe(i,work).and_then(workshop::progress::recipe);
                 inventory::row(ui,
                     x + 25.,
                     y + 116. + i as f32 * 29.,
                     265.,
                     27.,
-                    item,
-                    cmd(Cmd::Row(i)),
+                    plan.map_or(*item,|p|p.name),
+                    cmd(if plan.is_some() { Cmd::Inspect(i) } else { Cmd::Row(i) }),
                     self.focus == i,
                 )
+            }
+            if stations::craft_recipe(self.focus,work).is_some() {
+                self.bench_preview(ui,x+315.,y+114.,work,eye,pad);
+                ui.label(x+25.,y+452.,15.,true,SEA,&work.bag.notice);
+                self.footer(ui,x,y,pad);
+                return;
             }
             let (item, need, why) = homestead::RECIPES[self.focus];
             let pos = x + 323.;
@@ -1650,9 +1670,9 @@ impl Desk {
                     ("01   Timber", "Use the axe to strike a tree."),
                     ("", "Cut trunk, split logs, pick up wood."),
                     ("02   Soil", "Dig away plants or level a clear spot."),
-                    ("03   Hammer", "In Plans, press 0 or Y to equip."),
+                    ("03   Hammer", "Choose Gear > Hammer or press 0."),
                     ("04   Floor", "Spend 3 logs on a full floor or pier."),
-                    ("05   Workbench", "Choose Camp in Plans. Place the"),
+                    ("05   Workbench", "Open First camp. Place the"),
                     ("", "workbench on your floor for 4 logs."),
                     ("", "Build within 16 m of a workbench."),
                     ("06   Walls", "Aim at a floor edge. Rotate to turn."),
@@ -1667,7 +1687,7 @@ impl Desk {
                     ("Climb / dive", "Hold LB / LT    or    Ctrl / C"),
                     ("Run", b.sprint),
                     ("Jump / rise", b.jump),
-                    ("Building plans", if info == 2 { "A or Tab    then Y or 0 for hammer" } else { "B or Tab    then Y or 0 for hammer" }),
+                    ("Building plans", if info == 2 { "A or Tab    Equip Hammer in Gear" } else { "B or Tab    Equip Hammer in Gear" }),
                     ("Place / remove", &tools),
                     ("Weapon", "D-pad Up to draw or stow"),
                     ("Map", "View or M. Double-tap A or double-click."),
@@ -1716,164 +1736,6 @@ mod tests {
 }
 
 impl Desk {
-    fn plans(
-        &self,
-        ui: &mut Controls,
-        w: f32,
-        h: f32,
-        work: &workshop::Workshop,
-        pad: bool,
-        eye: Vec3,
-    ) {
-        let a = w - 366.;
-        let b = (h - 552.) * 0.5;
-        let cmd = |c| Action::Desk(c);
-        let n = TABS.len();
-        if self.tab==BOOK_TAB{
-            self.drawings(ui,w,h,work,pad);
-            return
-        }
-        let s = ui.s;
-        ui.panel(a, b, 351., 552.);
-        ui.button(
-            a + 11.,
-            b + 11.,
-            55.,
-            36.,
-            if pad { "LB" } else { "Q" },
-            cmd(Cmd::Tab((self.tab + n - 1) % n)),
-            false,
-        );
-        ui.button(
-            a + 285.,
-            b + 11.,
-            55.,
-            36.,
-            if pad { "RB" } else { "E" },
-            cmd(Cmd::Tab((self.tab + 1) % n)),
-            false,
-        );
-        let title = format!("{}  {}/{}", TABS[self.tab], self.tab + 1, n);
-        let fs=(18.0f32).min(18.*198.*s/ui.p.measure(18.*s,true,&title));
-        let tw=ui.p.measure(fs*s,true,&title)/s;
-        ui.label(a+175.-tw*0.5,b+18.,fs,true,GOLD,&title);
-        for (i, &k) in GROUPS[self.tab].iter().enumerate() {
-            let x = a + 11. + 166. * (i % 2) as f32;
-            let y = b + 58. + 57. * (i / 2) as f32;
-            let on = i == self.focus;
-            ui.button(x, y, 162., 53., "", cmd(Cmd::Row(i)), on);
-            let price = if k >= 254 {
-                seafaring::bill(seafaring::price_here(k, eye))
-            } else {
-                homestead::charge(k)
-            };
-            for (j, label) in [workshop::name(k), &price].iter().enumerate() {
-                let mut size = if j == 0 { 14.5 } else { 12.5 };
-                let mut tw = ui.p.measure(size * s, j == 0, label) / s;
-                if tw > 154. {
-                    size *= 154. / tw;
-                    tw = 154.
-                }
-                ui.label(
-                    x + 81. - tw * 0.5,
-                    y + 6. + 22. * j as f32,
-                    size,
-                    j == 0,
-                    if on {
-                        INK
-                    } else if j == 0 {
-                        LIGHT
-                    } else {
-                        MUTED
-                    },
-                    label,
-                )
-            }
-        }
-        let id = self.plan();
-        ui.label(a + 15., b + 351., 18., true, SEA, workshop::name(id));
-        let mut line = String::new();
-        let mut y = b + 378.;
-        for word in workshop::help(id).split_whitespace() {
-            if ui.p.measure(14. * s, false, &format!("{line} {word}")) > s * 320. {
-                ui.label(a + 15., y, 14., false, LIGHT, &line);
-                line.clear();
-                y += 19.
-            }
-            if !line.is_empty() {
-                line.push(' ')
-            }
-            line.push_str(word);
-        }
-        ui.label(a + 15., y, 14., false, LIGHT, &line);
-        ui.label(
-            a + 15.,
-            b + 438.,
-            14.,
-            true,
-            GOLD,
-            &if id >= 254 {
-                format!(
-                    "Wood {}    Stone {}    Fibre {}    Iron {}",
-                    work.timber, work.bag.stone, work.camp.meals[2], work.bag.ingots
-                )
-            } else if id >= 205 {
-                work.stone.status()
-            } else if id >= 151 {
-                format!(
-                    "Seeds {}    Logs {}    Stone {}    Water {}",
-                    work.garden.seeds, work.timber, work.bag.stone, work.garden.flask
-                )
-            } else {
-                format!(
-                    "Logs {}    Stone {}    Fibre {}    Resin {}",
-                    work.timber, work.bag.stone, work.camp.meals[2], work.camp.meals[3]
-                )
-            },
-        );
-        ui.label(
-            a + 15.,
-            b + 470.,
-            14.,
-            true,
-            MUTED,
-            if pad {
-                "D-pad   Select     •     Both sticks   Move / look"
-            } else {
-                "Arrows   Select      WASD   Move"
-            },
-        );
-        ui.label(
-            a + 15.,
-            b + 491.,
-            14.,
-            true,
-            MUTED,
-            if pad {
-                "A   Equip      B   Back      Triggers   Rotate"
-            } else {
-                "Enter   Equip      Esc   Back      R   Rotate"
-            },
-        );
-        ui.button(a+14.,b+514.,127.,30.,if pad{"X   Blueprints"}else{"P   Blueprints"},cmd(Cmd::Tab(BOOK_TAB)),false);
-        ui.button(a+146.,b+514.,110.,30.,if pad{"Y   Hammer"}else{"0   Hammer"},
-            Action::Build(Build::Tool(homestead::HAMMER)), work.held_tool() == homestead::HAMMER);
-        ui.button(a+261.,b+514.,72.,30.,"Back",cmd(Cmd::Back),false);
-        let x = ((a - 15.) * 0.5).max(10.);
-        ui.p.rect(
-            (w * 0.5 - 2.) * s,
-            (h * 0.5 - 2.) * s,
-            4. * s,
-            4. * s,
-            s,
-            rgba(LIGHT, 1.),
-        );
-        let msg = &work.hint;
-        let width = ui.p.measure(14. * s, true, msg) / s;
-        let t = width.min((a - 52.).max(1.));
-        ui.panel(x - t * 0.5 - 15., h - 63., t + 30., 37.);
-        ui.label(x - t * 0.5, h - 54., 14. * t / width.max(1.), true, LIGHT, msg)
-    }
     fn store(&self, ui: &mut Controls, x: f32, y: f32, w: &workshop::Workshop, pad: bool) {
         let Some((id, k)) = w.camp.chest else { return };
         let stock = w.stock();

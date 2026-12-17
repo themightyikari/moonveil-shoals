@@ -19,7 +19,7 @@ fn bench_reach(distance: Option<f32>) -> Result<Option<f32>, String> {
             "Workbench {d:.1} m away   /   Move within {RANGE} m"
         )),
         None => Err(format!(
-            "Need a workbench within {RANGE} m   /   Place a floor then use Plans > Camp"
+            "Need a workbench within {RANGE} m   /   Place a floor then open First camp"
         )),
     }
 }
@@ -29,7 +29,7 @@ impl Workshop {
         if self.hammer && !homestead::hand(self.tool) {
             homestead::HAMMER
         } else {
-            self.tool
+            homestead::equipment_for(self.tool)
         }
     }
 
@@ -71,7 +71,7 @@ impl Workshop {
             Ok(None) => {
                 let note = match self.tool {
                     4 | 5 if construction::bench_distance(eye, RANGE).is_none() => {
-                        "Hammer   /   Next, Plans > Camp > Workbench"
+                        "Hammer   /   Next, First camp > Workbench"
                     }
                     26 => "Hammer   /   Build radius 16 m",
                     _ => "Hammer",
@@ -87,6 +87,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fieldwork_holds_an_implement_and_preserves_the_previous_structure() {
+        let mut w = Workshop::default();
+        let c = Camera::new();
+        w.open = true;
+        w.equip_hammer(c);
+        w.choose(26,c);
+        for (action, expected) in [
+            (1,1), (2,35), (3,35), (35,35),
+            (garden::PATH,35), (garden::GRADE,35),
+            (garden::TILL,37), (152,37), (162,37), (37,37), (38,38),
+        ] {
+            w.choose(action,c);
+            assert_eq!(w.tool,action);
+            assert_eq!(w.held_tool(),expected);
+            assert_eq!(w.build_check(action,c.eye),Ok(None));
+            assert!(!w.hammer);
+        }
+        w.equip_hammer(c);
+        assert_eq!(w.held_tool(),homestead::HAMMER);
+        assert_eq!(w.tool,26);
+    }
+
+    #[test]
     fn picking_a_recipe_never_equips_the_hammer() {
         let mut w = Workshop::default();
         let c = Camera::new();
@@ -100,7 +123,7 @@ mod tests {
             40,
             60,
             120,
-            151,
+            163,
             205,
             261,
             furnish::FIRST,
@@ -147,10 +170,10 @@ mod tests {
             assert_eq!(w.build_check(k, c.eye), Ok(None));
         }
         assert!(homestead::cost(5).0 + homestead::cost(26).0 <= w.timber);
-        for k in [6, 8, 11, 40, 42, 80, 152, 205, 261, furnish::FIRST, BOOK] {
+        for k in [6, 8, 11, 40, 42, 80, 163, 205, 261, furnish::FIRST, BOOK] {
             assert!(uses_hammer(k) && needs_bench(k));
         }
-        for k in [0, 1, 2, 3, 34, 35, 36, 37, 38, 41, CAPTURE] {
+        for k in [0, 1, 2, 3, 34, 35, 36, 37, 38, 41, 151, 162, garden::TILL, garden::PATH, garden::GRADE, CAPTURE] {
             assert!(!uses_hammer(k));
         }
         assert!(bench_reach(None).is_err());

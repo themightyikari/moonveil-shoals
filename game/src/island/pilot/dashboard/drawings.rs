@@ -181,8 +181,7 @@ impl Pilot {
                     self.sheet(None)
                 } else {
                     self.sheet(Some(Sheet::Plans));
-                    self.desk.tab = BOOK_TAB;
-                    self.desk.focus = 0
+                    self.desk.palette_tab(BOOK_TAB)
                 }
             }
             _ => {}
@@ -301,8 +300,7 @@ impl Pilot {
                 }
             }
             8..=9 => {
-                desk.tab = [48, 56][i - 8];
-                desk.focus = 0
+                desk.palette_tab([48, 56][i - 8])
             }
             _ => desk.draft_notice = "Select a saved plan first".into(),
         }
@@ -338,7 +336,7 @@ impl Desk {
             53.,
             34.,
             if pad { "LB" } else { "Q" },
-            Action::Desk(Cmd::Tab(BOOK_TAB - 1)),
+            Action::Desk(Cmd::Palette(catalogue::Event::Step(-1))),
             false,
         );
         ui.button(
@@ -347,7 +345,7 @@ impl Desk {
             53.,
             34.,
             if pad { "RB" } else { "E" },
-            Action::Desk(Cmd::Tab(0)),
+            Action::Desk(Cmd::Palette(catalogue::Event::Step(1))),
             false,
         );
         ui.label(
@@ -518,8 +516,8 @@ impl Desk {
         );
         let editing = self.variant.is_some();
         if !editing {
-            ui.button(x + 210., y + 526., 184., 32., if pad { "Y   Hammer" } else { "0   Hammer" },
-                Action::Build(Build::Tool(homestead::HAMMER)), work.held_tool() == homestead::HAMMER);
+            ui.button(x + 210., y + 526., 184., 32., if pad { "LS   Groups" } else { "G   Groups" },
+                Action::Desk(Cmd::Palette(catalogue::Event::Groups)), false);
         }
         ui.button(
             x + 14.,

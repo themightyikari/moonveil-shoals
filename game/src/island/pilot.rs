@@ -303,6 +303,7 @@ impl Pilot {
         }
         match a {
             Action::Desk(a)=>self.desk_action(a,window),
+            Action::Build(Build::Tool(k)) if self.desk.sheet.is_none()=>self.equip_from_gear(k),
             Action::Build(a) => self.build_action(a),
             Action::Book(c) => {
                 if matches!(c, Cmd::Tab(_)) && self.menu != Menu::World {
@@ -851,11 +852,13 @@ impl Pilot {
             if k==KeyQ&&self.workshop.tool==36&&self.workshop.open{self.parry();return}
             if k==KeyR&&self.workshop.tool==36&&self.workshop.open&&!self.paused{self.strike_input(true);return}
             if k==Space {self.workshop.controls.jump_queue=0.15;}
+            if k==Enter && self.desk.tools.mouse_hold(){self.removal_input(true,false,true,Instant::now());return}
+            if k==Enter && self.workshop.open && self.workshop.tool==9 { self.tell("Hold middle mouse to remove".into());return }
             if k==KeyI{self.desk_action(dashboard::Cmd::Inventory,w);return}
             if k==Tab{self.desk_action(dashboard::Cmd::Plans,w);return}
             if k==KeyX||k==KeyE{self.build_action(Build::Interact);return}
             if let Some(i)=[Digit1,Digit2,Digit3,Digit4,Digit5,Digit6,Digit7,Digit8,Digit9,Digit0].iter().position(|key|*key==k){
-                self.build_action(Build::Tool(homestead::HOT[i]));return
+                self.equip_from_gear(homestead::HOT[i]);return
             }
         }
         if self.workshop.open && self.menu == Menu::None {
@@ -1011,6 +1014,7 @@ impl Pilot {
         }
         if self.desk.sheet.is_some()&&self.desk.sheet!=Some(dashboard::Sheet::Plans){return}
         self.clock += dt;
+        if self.desk.tools.mouse_hold(){self.removal_input(true,false,false,Instant::now())}
         if self.book.busy() || matches!(self.menu, Menu::World | Menu::Map) {
             return;
         }
@@ -1344,8 +1348,10 @@ impl Pilot {
                 h,
                 (self.clock < self.expiry).then_some(self.notice.as_str()),
                 self.pad.active,self.desk.layout,
-                self.book.transient,prompt.as_deref(),self.cam,
+                self.book.transient,prompt.as_deref(),self.cam,self.desk.tools.cursor,
             );
+            self.desk.recipe_hud(&mut ui,w,h,&self.workshop);
+            self.desk.removal_hud(&mut ui,w,h);
             return;
         }
         let depth = (self.cam.sea() - self.cam.eye.y).max(0.);
@@ -2978,6 +2984,7 @@ impl WindowState {
                 }
             }
             WindowEvent::Focused(hit) => {
+                c.desk.tools.cancel_removal();
                 if hit {
                     self.covered = false;
                     self.render.history_reset();
@@ -3025,7 +3032,10 @@ impl WindowState {
                     CursorIcon::Default
                 });
             }
-            WindowEvent::MouseInput{state:ElementState::Pressed,button:MouseButton::Middle,..} if c.workshop.open&&!c.paused&&c.menu==Menu::None&&!self.render.waiting=>c.build_action(Build::Clear),
+            WindowEvent::MouseInput{state,button:MouseButton::Middle,..}=>{
+                if state==ElementState::Pressed && !self.render.waiting { c.removal_input(true,true,false,Instant::now()); }
+                else {c.desk.tools.cancel_removal()}
+            }
             WindowEvent::MouseInput {
                 state,
                 button: button @ (MouseButton::Left | MouseButton::Right),
@@ -3053,7 +3063,8 @@ impl WindowState {
                         && !self.render.waiting
                         && !c.paused
                     {
-                        c.build_action(Build::Use);
+                        if c.workshop.tool==9 {c.tell("Hold middle mouse to remove".into())}
+                        else if !c.desk.tools.removing() {c.build_action(Build::Use);}
                     } else {
                         c.stop_replay();
                         c.menu = Menu::None;

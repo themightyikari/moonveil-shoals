@@ -459,3 +459,8 @@ impl Workshop {
         "Project cancelled. Deposits returned.".into()
     }
 }
+
+pub(in crate::island::pilot) fn town_refund(t:&borough::Target)->String {
+    let s=t.item.s;
+    Design{name:String::new(),parts:vec![Part::new(s.k,s.p,s.rot)]}.cost().describe()
+}

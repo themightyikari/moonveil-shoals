@@ -9,6 +9,7 @@ mod angling;
 mod recovery;
 mod masonry;
 mod hammer;
+mod fieldwork;
 mod awakening_use;
 
 fn station_near(k:usize,eye:Vec3)->bool {
@@ -54,6 +55,9 @@ fn blueprint(k: usize) -> usize {
     }
 }
 pub(super) fn name(k: usize) -> &'static str {
+    if k == garden::TILL { return "Till soil" }
+    if k == garden::PATH { return "Dirt path" }
+    if k == garden::GRADE { return "Level at aim" }
     if k == homestead::HAMMER { return "Hammer" }
     if k>=BOOK{return ACTIONS[k-BOOK]}
     if k>=furnish::FIRST{return furnish::spec(k).name}
@@ -81,7 +85,10 @@ pub(super) fn name(k: usize) -> &'static str {
 }
 
 pub(super) fn help(k: usize) -> &'static str {
-    if k == homestead::HAMMER { return "Equip to build or dismantle. Start with a floor, then place a workbench from Camp." }
+    if k == garden::TILL { return "Prepare a strip of dry soil. Plant root crops, pineapple or herbs here." }
+    if k == garden::PATH { return "Press a dirt trail into dry ground. Sow grass to reclaim it." }
+    if k == garden::GRADE { return "Sample the height under your aim. Re-select to set a new grade." }
+    if k == homestead::HAMMER { return "Open Build. Place a floor or pier, then a workbench. Hold remove to salvage a piece." }
     if k == 26 { return "Place on a full floor or pier. Build within 16 m. Stand beside it to craft." }
     if k == 5 { return "Build with the hammer. Set a workbench on this floor to unlock nearby plans." }
     if k>=BOOK{return DESCRIPTIONS[k-BOOK]}
@@ -167,8 +174,9 @@ pub(super) struct Workshop {
     pub(super) sea: seafaring::Sea,
     pub(super) stone: stone::Stone,
     pub(super) garden: garden::Garden,
+    pub(super) row_count: u8,
     pub(super) herd: foragers::Herd,
-    datum: Option<f32>,
+    pub(super) datum: Option<f32>,
     pub(super) hint: String,
     pub(super) rebuild: bool,
     pub(super) save_at: Option<f32>,
@@ -200,6 +208,7 @@ impl Default for Workshop {
             sea: Default::default(),
             stone: Default::default(),
             garden: Default::default(),
+            row_count: 1,
             herd: Default::default(),
             datum: None,
             hint: String::new(),
@@ -267,17 +276,22 @@ impl Workshop {
         self.hammer = v["hammer"].as_bool().unwrap_or(false);
         self.choose(
             {
-                let k=v["selected"].as_u64().unwrap_or(0).min(CAPTURE as u64) as usize;
+                let raw=v["selected"].as_u64().unwrap_or(0);
+                let k=if (garden::TILL as u64..=garden::GRADE as u64).contains(&raw) {
+                    raw as usize
+                } else { raw.min(CAPTURE as u64) as usize };
                 let version=v["v"].as_u64().unwrap_or(0);
                 let k=if version<15 && k>=furnish::BREW {k+3}else{k};
                 if version<16 && k>=548 {k+1}else{k}
             },
             Camera::new(),
         );
+        self.restore_fieldwork(&v["fieldwork"]);
     }
     pub(super) fn save(&self) -> Value {
         let mut data=json!({"v":16,"hammer":self.hammer,"hammer_plan":self.last_plan,"recovery45":self.recovery.save(),"fish_bones":self.bones,"harpoon":self.harpoon.save(),"skills44":self.skills.save(),"brew":self.brew.save(),"gems":self.gems.save(),"borough":borough::save(),"furniture42":furnish::save(),"blueprints":self.blueprints.save(),"plan_index":self.plan_index,"equipment41":self.arms.save(),"frontier":self.progress.save(),"forts":garrison::save(),"caches":garrison::sites::save(),"settlement":settlement::save(),"quarry":quarry::save(),"spiders":spider::save(),"seafaring":self.sea.save(),"stonework":self.stone.save(),"cultivation":self.garden.save(),"tides":self.tides,"reef":salvage::save(),"village":self.camp.save(),"selected":self.tool,"gardens":husbandry::save(),"camp":self.bag.encode(),"foragers":self.herd.save(),"wood":self.timber,"trees":logging::save(),"earth":dig::save(),"structures":construction::save()});
         if awakening::active(){data["awakening"]=awakening::save();}
+        data["fieldwork"]=self.save_fieldwork();
         data
     }
     pub(super) fn choose(&mut self, k: usize, c: Camera) {
@@ -287,7 +301,7 @@ impl Workshop {
         }
         self.controls.cancel();
         if k != 36 { self.controls.release(); }
-        self.tool = k.min(CAPTURE);
+        self.tool = if (garden::TILL..=garden::GRADE).contains(&k) { k } else { k.min(CAPTURE) };
         if homestead::hand(self.tool) {
             self.hammer = false;
         } else if hammer::uses_hammer(self.tool) {
@@ -300,8 +314,17 @@ impl Workshop {
         } else {
             None
         };
+        if self.tool == garden::GRADE { self.sample_grade(c); }
     }
     fn earth(&self, c: Camera) -> Result<Vec3, &'static str> {
+        if !c.motion.foot && self.tool!=34 {return Err("Stand on land to shape the ground")}
+
+        if !c.motion.foot && self.tool != 34 {
+            return Err("Stand on land to shape the ground");
+        }
+        if self.sea.holder(homestead::equipment_for(self.tool)).is_some() {
+            return Err("Retrieve the tool from your boat");
+        }
         let p = if self.tool == 34 {
             dig::pick_target(c.eye, c.dir())?
         } else {
@@ -322,6 +345,9 @@ impl Workshop {
         }
         if self.tool == 3 && self.datum.is_none() {
             return Err("Stand on land and select Level again");
+        }
+        if self.tool == garden::GRADE && self.datum.is_none() {
+            return Err("Aim at open soil and select Level at aim again");
         }
         Ok(p)
     }
@@ -362,8 +388,14 @@ impl Workshop {
         }
         if self.tool < BOOK { self.build_check(self.tool, c.eye)?; }
         if let Some(msg)=self.plan_lock(){return Err(msg.into())}
-        if self.tool>=BOOK{return self.use_draft(c)}
-        if self.tool>=furnish::FIRST{return self.use_furnishing(c)}
+        match self.tool {
+            garden::TILL | garden::PATH => return self.prepare_surface(c),
+            garden::GRADE => (),
+            151..=162 => return self.plant_row(c),
+            BOOK.. => return self.use_draft(c),
+            furnish::FIRST..BOOK => return self.use_furnishing(c),
+            _ => (),
+        }
         if self.tool==9{
             if let Some(item)=furnish::hit(c,5.8){
                 let cost=furnish::spec(item.s.k).cost;
@@ -377,15 +409,15 @@ impl Workshop {
             }
             if let Some(t)=borough::hit(c,5.8){return self.recover_town_piece(t)}
         }
-        if self.tool >= 254 {
+        if (254..=343).contains(&self.tool) {
             let note = self.marine_build(c)?;
             self.rebuild = true;
             return Ok(note);
         }
-        if self.tool >= 205 {
+        if (205..=253).contains(&self.tool) {
             return self.start_masonry(c);
         }
-        if self.tool >= 151 {
+        if (163..=204).contains(&self.tool) {
             let mut stock = self.stock();
             let (b, check) = self.garden.preview(
                 c,
@@ -540,38 +572,7 @@ impl Workshop {
                 Ok(note)
             }
             35 | 36 => self.trim(c, self.tool == 36),
-            37 | 38 => {
-                let tree = self.tool == 38;
-                let stock = if tree { self.bag.seeds } else { self.bag.grass };
-                if stock == 0 {
-                    return Err(if tree {
-                        "Fell trees to find seeds"
-                    } else {
-                        "Cut grass with the machete or axe"
-                    }
-                    .into());
-                }
-                let p = dig::aim(c.eye, c.dir())?;
-                if self.bag.protects(p, 0.85)
-                    || self.camp.protected(p, 0.85)
-                    || garden::protects(p, 0.45)
-                    || construction::plot(p, 0.4)
-                {
-                    return Err("Leave space beside your camp".into());
-                }
-                husbandry::plant(p, tree)?;
-                if tree {
-                    self.bag.seeds -= 1
-                } else {
-                    self.bag.grass -= 1
-                }
-                Ok(if tree {
-                    "Planted a sapling"
-                } else {
-                    "Sowed grass"
-                }
-                .into())
-            }
+            37 | 38 => self.sow(c),
             41 => Ok("The torch stays lit while equipped above water".into()),
             42..=79 => {
                 let mut stock = self.stock();
@@ -590,7 +591,7 @@ impl Workshop {
                 }
                 self.bag.build(c, self.tool, &mut self.timber)
             }
-            1..=3 | 34 => {
+            1..=3 | 34 | garden::GRADE => {
                 let p = self.earth(c)?;
                 let (tool, msg) = match self.tool {
                     34 => (dig::Tool::Pick, "Chipped stone"),
@@ -602,6 +603,7 @@ impl Workshop {
                     ),
                 };
                 let yield_count = dig::apply(p, tool)?;
+                self.garden.erase_surface(p, dig::RADIUS + 1.12);
                 self.bag.invalidate();
                 husbandry::disturb(p, dig::RADIUS * 0.86);
                 if self.tool == 34 {
@@ -677,7 +679,8 @@ impl Workshop {
             return;
         }
         self.hint = match self.tool {
-            BOOK.. => self.draft_preview(c),
+            garden::TILL | garden::PATH => self.surface_preview(c),
+            BOOK..=homestead::HAMMER => self.draft_preview(c),
             furnish::FIRST..BOOK => self.furnishing_preview(c),
             9 if furnish::hit(c,5.8).is_some() => {
                 let item=furnish::hit(c,5.8).unwrap();
@@ -712,7 +715,8 @@ impl Workshop {
                     stone::charge(s.k)
                 )
             }
-            k @ 151..=204 => {
+            151..=162 => self.crop_preview(c),
+            k @ 163..=204 => {
                 let (mut b, result) = self.garden.preview(
                     c,
                     k,
@@ -764,7 +768,8 @@ impl Workshop {
             }
             36 if !c.motion.foot => "Dive    /    Aim at a kelp stem or lock onto a crab".into(),
             36 => "Time your next strike during recovery".into(),
-            35 | 37 | 38 => match dig::aim(c.eye, c.dir()) {
+            37 | 38 => self.seed_preview(c),
+            35 => match dig::aim(c.eye, c.dir()) {
                 Ok(p) => {
                     hearth::guide(&mut self.guide, p, p.y > 0.3, false);
                     help(self.tool).into()
@@ -783,7 +788,7 @@ impl Workshop {
                 hearth::guide(&mut self.guide, p, false, f);
                 "Dismantle and recover stone and logs".into()
             }
-            1..=3 | 34 => {
+            1..=3 | 34 | garden::GRADE => {
                 let check = self.earth(c);
                 if let Some(at) = check.ok().or_else(|| dig::target(c.eye, c.dir())) {
                     let col = if check.is_ok() {
@@ -811,7 +816,7 @@ impl Workshop {
                     }
                 }
                 match check {
-                    Ok(p) if self.tool == 3 => format!(
+                    Ok(p) if matches!(self.tool, 3 | garden::GRADE) => format!(
                         "Level to {:.2} m     Ground {:.2} m",
                         self.datum.unwrap_or(p.y),
                         p.y
@@ -855,6 +860,22 @@ impl Workshop {
             }
         };
         self.hammer_preview(c.eye);
+        if hammer::uses_hammer(self.tool) && !matches!(self.tool,9|BOOK..) {
+            if let Some(base)=construction::nearest_bench(c.eye,19.) {
+                let mesh=&mut self.guide;
+                let color=if (c.eye-Vec3::Y*walking::EYE).distance(base)<=16. {vec3(0.36,0.82,0.52)}else{vec3(1.,0.42,0.13)};
+                let first=mesh.vtx.len() as u32;
+                for j in 0..96 {
+                    let a=(std::f32::consts::TAU/96.)*j as f32;
+                    let axis=vec3(a.sin(),0.,a.cos());
+                    let p=base+axis*16.;
+                    let point=p.with_y(terrain::floor(p.x,p.z).max(0.)+0.07);
+                    for side in [-0.045,0.045] {mesh.v(point+axis*side,Vec3::Y,color,2.,0.);}
+                    let a=first+2*j;let b=first+2*((j+1)%96);
+                    mesh.quad(a,b,b+1,a+1);mesh.quad(a+1,b+1,b,a);
+                }
+            }
+        }
     }
 }
 fn aim_from(mut c: Camera, eye: Vec3, target: Vec3) -> Camera {
@@ -978,7 +999,7 @@ impl Pilot {
             Command::Use => Some(self.workshop.tool),
             _ => None,
         };
-        if let Some(b) = equipped.and_then(|k| self.workshop.sea.holder(k)) {
+        if let Some(b) = equipped.and_then(|k| self.workshop.sea.holder(k).or_else(|| self.workshop.sea.holder(homestead::equipment_for(k)))) {
             self.tell(format!("Retrieve the tool from {} #{}", name(b.k), b.id));
             return;
         }
@@ -1012,6 +1033,10 @@ impl Pilot {
                 }
                 self.workshop.open = true;
                 self.workshop.choose(i, self.cam)
+            }
+            Command::Snap(next) if (151..=162).contains(&self.workshop.tool) => {
+                let n = self.workshop.row_count.clamp(1,3);
+                self.workshop.row_count = 1 + (n - 1 + if next {1} else {2}) % 3;
             }
             Command::Turn | Command::Reverse | Command::Snap(_) if self.workshop.tool==CAPTURE => {
                 self.workshop.survey_size=(self.workshop.survey_size+if matches!(a,Command::Turn|Command::Snap(true)){1}else{4})%5;
@@ -1096,7 +1121,7 @@ impl Pilot {
                     self.queue_strike();
                     return;
                 }
-                if matches!(self.workshop.tool,1..=3|34..=38) {
+                if matches!(self.workshop.tool,1..=3|34..=38|151..=162|garden::TILL|garden::PATH|garden::GRADE) {
                     self.workshop.actor.swing()
                 }
                 let hammer_strike = hammer::uses_hammer(self.workshop.tool);
@@ -1131,13 +1156,15 @@ impl Pilot {
         self.workshop.controls.lens = Some(c);
         r.combat_focus = self.workshop.controls.focus();
         let selected = self.workshop.tool;
+        if self.desk.tools.removing(){self.workshop.tool=9}
         if choosing {
             let plan=self.desk.plan();
-            self.workshop.tool = if self.desk.variant.is_some() {BOOK+2} else if plan>CAPTURE {BOOK} else {plan}
+            self.workshop.tool = if self.desk.variant.is_some() {BOOK+2} else if (CAPTURE+1..BOOK+10).contains(&plan) {BOOK} else {plan}
         }
         let show_preview = ready
                 && !self.paused
                 && (choosing || self.workshop.open)
+                && (!choosing || self.desk.palette_preview())
                 && self.hud
                 && self.menu == Menu::None
                 && self.workshop.bag.sitting.is_none();
@@ -1210,6 +1237,24 @@ impl Pilot {
     }
 }
 
+// Resolve the same reticle hit for the prompt and the input. A nearby stone
+// or a loose log must not intercept an intentional station interaction.
+fn aimed_station(w: &Workshop, c: Camera) -> Option<bool> {
+    if !c.motion.foot { return None; }
+    let bench = construction::aimed_bench(c.eye, c.dir());
+    let forge = w.bag.sites.iter()
+        .filter(|(p, f)| *f && p.distance_squared(c.eye) < 4.45 * 4.45)
+        .filter_map(|(p, _)| construction::ray_box(c.eye, c.dir(), *p + Vec3::Y * 0.67,
+            Vec3::new(0.65, 0.67, 0.65)))
+        .min_by(f32::total_cmp);
+    match (bench, forge) {
+        (Some(a), Some(b)) => Some(b < a),
+        (Some(_), None) => Some(false),
+        (None, Some(_)) => Some(true),
+        _ => None,
+    }
+}
+
 impl Pilot {
     pub(super) fn prompt(&self) -> Option<String> {
         if self.workshop.recovery.distance(self.cam).is_some_and(|d|d<2.85){return self.workshop.recovery.hint(self.cam)}
@@ -1228,6 +1273,9 @@ impl Pilot {
             }
         }
         if let Some((_,note))=self.local_action(){return Some(note)}
+        if let Some(forge) = aimed_station(w, self.cam) {
+            return Some(if forge { "Use forge" } else { "Use workbench" }.into())
+        }
         if let Some(t)=borough::life::nearby(self.cam.eye){return Some(format!("Talk to {}",borough::owner(t.id,t.role)))}
         if let Some(note)=w.skills.gather_hint(self.cam){return Some(note)}
         if let Some(note)=w.arms.gather_hint(self.cam){return Some(note)}
@@ -1324,6 +1372,10 @@ impl Pilot {
             }
         }
         if let Some((target,_))=self.local_action(){self.use_property(target);return}
+        if let Some(forge) = aimed_station(&self.workshop, c) {
+            self.open_station(forge);
+            return
+        }
         let w=&mut self.workshop;
         if garrison::sites::vendor(c.eye).is_some(){self.open_bag(6,0);return}
         if let Some((msg,n))=garrison::sites::open(c) {
@@ -1398,7 +1450,7 @@ impl Pilot {
         if let Some(i) = w.bag.near(c, false) {
             let (p, forge) = w.bag.sites[i];
             if forge {
-                self.open_bag(5, 0);
+                self.open_station(true);
                 return;
             }
             if !c.motion.foot || p.distance(c.eye) > 3.8 || (c.eye - p).with_y(0.).length() < 0.92 {
@@ -1441,7 +1493,7 @@ impl Pilot {
             return;
         }
         if logging::pickup_hint(c).is_none() && construction::bench(c.eye) && c.motion.foot {
-            self.open_bag(5, 1);
+            self.open_station(false);
             return;
         }
         if let Some(note) = w.gather(c, false) {
@@ -1467,6 +1519,7 @@ impl Workshop {
         trial: bool,
         prompt: Option<&str>,
         cam: Camera,
+        cursor: Option<usize>,
     ) {
         use dashboard::inventory::{draw_item, fit, item_name, panel, portions, slot};
         let ink = 0x2a170c;
@@ -1630,7 +1683,10 @@ impl Workshop {
         panel(ui, x - 8., y - 7., 730., 69.);
         for (i, &k) in homestead::HOT.iter().enumerate() {
             let a = x + 58. * i as f32;
-            let on = self.open && (self.tool == k || self.held_tool() == k);
+            let on = if self.open {
+                if self.tool == homestead::FIRE {k==homestead::FIRE}
+                else {homestead::equipment_for(self.held_tool())==k}
+            } else { cursor==Some(i) };
             slot(ui, a, y, 55., 55., Action::Build(Build::Tool(k)), on);
             let seed = matches!(k, 37 | 38);
             draw_item(ui, a + 28., if seed { y + 20. } else { y + 29. }, self, k);
@@ -1638,7 +1694,7 @@ impl Workshop {
                 ui.label(a + 6., y + 1., 11., true, gold, &((i + 1) % 10).to_string());
             }
             if seed {
-                let n = if k == 37 { self.bag.grass } else { self.bag.seeds };
+                let n = if k == 37 { self.garden.seeds } else { self.bag.seeds };
                 fit(ui, a + 19., y + 37., 33., 12., true, light, &n.to_string());
             }
         }
@@ -1663,14 +1719,24 @@ impl Workshop {
                 let lock = if locked { "L   Release     Left / Right   Switch" } else { "L   Lock" };
                 format!("Enter   Light     R   Heavy     Q   Parry / hold guard     Alt   Roll     {lock}")
             }
+        } else if homestead::terrain_mode(self.tool) && self.open {
+            if pad {format!("Left / Right   Terrain mode     {}   Terrain menu     {}   Use     Down   Stow     Y   Gear", b.plans,b.primary)}
+            else {"Tab   Terrain     Enter   Use     B   Stow     I   Gear".into()}
+        } else if homestead::planting(self.tool) && self.open {
+            if pad {format!("Left / Right   Recent     {}   Planting     {}   Use     LS / RS   Row size     LT   Turn     Down   Stow",b.plans,b.primary)}
+            else {"Tab   Planting     Q   Row size     R   Turn     Enter   Use     B   Stow".into()}
         } else if !hand {
-            if pad { b.hint.into() } else {
-                "0   Hammer    Tab   Plans    Enter   Place    Middle click   Remove    R   Turn    Q   Snap    B   Stow".into()
+            if pad {format!("{}   Build     {}   Place     {}   Rotate     LS / RS   Snap     Hold {}   Remove     Down   Stow",b.plans,b.place,b.rotate,b.remove)} else {
+                "0   Hammer    Tab   Plans    Enter   Place    Hold middle   Remove    R   Turn    Q   Snap    B   Stow".into()
             }
+        } else if pad && !self.open && cursor.is_some() {
+            let k=homestead::HOT[cursor.unwrap()];
+            let label=if k==37 {"Cultivator"}else{item_name(self,k)};
+            format!("Left / Right   Choose gear      {}   Equip {label}      Y   Inventory      Up   Weapon",b.plans)
         } else if pad && self.open {
-            format!("{}   Use     Left / Right   Tools     X   Interact     Up   Weapon     {}   Plans     View + X   Stow",b.primary,b.plans)
+            format!("{}   Use     Left / Right   Tools     X   Interact     Up   Weapon     {}   Build     Down   Stow",b.primary,b.plans)
         } else if pad {
-            format!("D-pad Up   Weapon     RS   Lock     X   Interact     LB   Climb     {}   Plans     Y   Inventory     View   Map",b.plans)
+            format!("D-pad Up   Weapon     Left / Right   Gear     X   Interact     LB   Climb     {}   Build     Y   Inventory     View   Map",b.plans)
         } else if self.open {
             "Enter   Use     E   Interact     Ctrl   Climb     Tab   Plans     B   Stow     P   Pause".into()
         } else {

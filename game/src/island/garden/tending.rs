@@ -10,7 +10,12 @@ impl Garden {
         home: &homestead::Home,
         camp: &camp::Camp,
     ) -> (Plot, Result<&'static str, &'static str>) {
-        let (p, ok) = camp::ground(c);
+        self.preview_at(c, k, rot, day, stock, home, camp, camp::ground(c))
+    }
+    pub fn preview_at(
+        &self, c: Camera, k: usize, rot: u8, day: u32, stock: [u32; 12],
+        home: &homestead::Home, camp: &camp::Camp, (p, ok): (Vec3, bool),
+    ) -> (Plot, Result<&'static str, &'static str>) {
         let mut b = Plot::new(self.next, k, p, rot, day);
         let mut best = 0.84;
         let mut fitted = false;
@@ -97,6 +102,12 @@ impl Garden {
             }
             if b.crop() && self.seeds == 0 {
                 return Err("Cut grass or use the seed nursery");
+            }
+            if b.crop() && (terrain::floor(b.p.x,b.p.z) - b.p.y).abs() > 0.16 {
+                return Err("Plant on exposed soil, away from rock");
+            }
+            if needs_tilling(k) && !self.soil.ready(b.p) {
+                return Err("Till this patch before planting");
             }
             let (l, s) = cost(k);
             if stock[0] < l || stock[1] < s {

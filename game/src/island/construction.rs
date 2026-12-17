@@ -1220,12 +1220,20 @@ fn local_benches(site: &[Piece]) -> impl Iterator<Item = Vec3> + '_ {
 // Building uses the player's position, regardless of where the cursor or
 // third-person camera is. Keep the much shorter crafting reach unchanged.
 pub(super) fn bench_distance(eye: Vec3, search: f32) -> Option<f32> {
+    nearest_bench(eye, search).map(|at| at.distance(eye - Vec3::Y * super::walking::EYE))
+}
+pub(super) fn nearest_bench(eye: Vec3, search: f32) -> Option<Vec3> {
     let p = eye - Vec3::Y * super::walking::EYE;
     let town = borough::nearest_bench(p, search);
-    let nearest = local_benches(&pieces())
-        .map(|at| at.distance_squared(p))
-        .fold(town.unwrap_or(search).powi(2), f32::min);
-    (nearest < search * search).then(|| nearest.sqrt())
+    let local = pieces();
+    local_benches(&local).chain(town)
+        .filter(|at| at.distance_squared(p) <= search * search)
+        .min_by(|a,b| a.distance_squared(p).total_cmp(&b.distance_squared(p)))
+}
+pub(super) fn aimed_bench(eye: Vec3, dir: Vec3) -> Option<f32> {
+    pieces().iter().filter(|b| matches!(b.kind, 22 | 94..=101))
+        .filter(|b| (b.p + b.offset + Vec3::Y * 0.76).distance_squared(eye) < 4.3 * 4.3)
+        .filter_map(|b| ray_hit(*b, eye, dir)).min_by(f32::total_cmp)
 }
 pub(super) fn plot(p: Vec3, r: f32) -> bool {
     super::routes::protects(p, r) || super::harbor::protects(p,r) || timber_plot(p, r)
@@ -1394,4 +1402,11 @@ pub(super) fn advice(k: usize) -> &'static str {
         89..=93=>"Fit to an exposed edge. Keep the approach to a stair clear.",
         _=>"Place on a complete floor. Interact nearby to use this as a workbench.",
     }
+}
+
+pub(super) fn salvage_at(eye:Vec3,dir:Vec3)->Option<(usize,Vec3,u32)> {
+    let p=layout(&pieces(),eye,dir,REMOVE,0,0,0).ok()?;
+    p.remove?;
+    let b=p.b;
+    Some((if b.kind<31 {b.kind+4} else {b.kind+49},b.p+b.offset,COST[b.kind]))
 }

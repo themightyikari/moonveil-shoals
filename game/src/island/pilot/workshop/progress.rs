@@ -4,31 +4,22 @@ use glam::vec3;
 use crate::island::borough::life::{self,stock::{Ledger, Cargo, TraderInfo, TRADES, DayBook}};
 pub(in crate::island) use crate::island::borough::life::stock::GOODS;
 pub(in crate::island) const ORES:[&str;3]=["Malachite","Hematite","Star silver"];
-pub(in crate::island) const PLANS:[(&str,&str,&str);10]=[
-("Smelt copper","Forge    1 malachite + 1 charcoal","Look for green deposits on the lower slopes."),
-("Fit a tool rack","Bench    2 logs + hide + fang + 2 fish bones","Hunt common fish. Opens joinery and bronze tools."),
-("Bronze pick","Bench II    2 copper + 1 log","Opens rusty hematite deposits."),
-("Bronze axe","Bench II    2 copper + 1 log","Cuts ironwood. Check the trunk with the axe."),
-("Smelt iron","Forge    1 hematite + 1 charcoal","Dig beside the red flecks to expose a deeper vein."),
-("Install bellows","Bench II    2 iron + 2 hardwood + 2 fangs","Level 3 unlocks roofs, fine walls and heavy tools."),
-("Iron pick","Bench III    2 iron + 1 hardwood","Opens star silver in high ground."),
-("Iron axe","Bench III    2 iron + 1 hardwood","Cuts old ironwood. One more log on felling."),
-("Silver machete","Forge + III    3 star silver + 2 charcoal","Permanently adds 2 damage against guards."),
-("Knight's lining","Bench III    3 fangs + 2 hide + 1 silver","Inlays the mantle. Reduces incoming damage.")
-];
+mod recipes;
+pub(in crate::island::pilot) use recipes::{PLANS, recipe};
 #[derive(Clone,Copy)]
 pub(in crate::island) struct Lode{pub p:Vec3,pub kind:usize,pub left:u8}
 #[derive(Default)]
 pub(in crate::island) struct Progress{
  pub ore:[u32;3],pub coins:u32,pub copper:u32,pub wood:u32,pub fang:u32,pub level:u32,pub pick:u32,pub axe:u32,
  pub silver:bool,pub lined:bool,pub rested:f32,pub talk:[usize;life::TRADERS.len()],pub veins:Vec<Lode>,pub next:usize,pub comfort:u32,
+ pub pin:Option<usize>,
  shops: Ledger,
  towns_checked: bool,
 }
 impl Progress{
  pub(in crate::island) fn pending(&self,id:u64)->bool { self.shops.pending(id) }
  pub fn save(&self)->Value{
-    json!({"ore":self.ore,"cash":self.coins,"copper":self.copper,"wood":self.wood,"fang":self.fang,"level":self.level,"pick":self.pick,"axe":self.axe,"silver":self.silver,"lined":self.lined,"rested":self.rested,"comfort":self.comfort,"talk":self.talk,
+    json!({"pinned_recipe":self.pin,"ore":self.ore,"cash":self.coins,"copper":self.copper,"wood":self.wood,"fang":self.fang,"level":self.level,"pick":self.pick,"axe":self.axe,"silver":self.silver,"lined":self.lined,"rested":self.rested,"comfort":self.comfort,"talk":self.talk,
     "shops":self.shops.save(),"shipments":self.shops.shipments(),"veins":self.veins.iter().map(|v|(v.p.to_array(),v.kind,v.left)).collect::<Vec<_>>()})
  }
  pub fn load(v:&Value)->Self{
@@ -37,6 +28,7 @@ impl Progress{
     // starts with their own greeting even if another shop was visited.
     let talk=std::array::from_fn(|i:usize| (v["talk"][i].as_u64().unwrap_or(0)%3)as usize);
     let mut p=Self{ore:serde_json::from_value(v["ore"].clone()).unwrap_or_default(),coins:n("cash"),copper:n("copper"),wood:n("wood"),fang:n("fang"),level:n("level").min(2),pick:n("pick").min(2),axe:n("axe").min(2),silver:v["silver"]==true,lined:v["lined"]==true,rested:v["rested"].as_f64().unwrap_or_default().clamp(0.,1800.) as f32,comfort:n("comfort").min(10),talk,..Default::default()};
+    p.pin=v["pinned_recipe"].as_u64().and_then(|i|usize::try_from(i).ok()).filter(|&id|recipe(id).is_some());
     p.shops=Ledger::load(&v["shops"]);
     p.shops.load_shipments(&v["shipments"]);
     for row in v["veins"].as_array().into_iter().flatten().take(360){
@@ -212,31 +204,6 @@ impl Workshop {
     };
     self.progress.shops.store(t.id,b);
     message
- }
- pub(in crate::island) fn metal(&mut self,i:usize,eye:Vec3)->&'static str{
-    let [_,bench,forge]=self.bag.stations(eye);
-    let a=&mut self.progress;
-    if matches!(i,0|4|8) {if !forge{return "Stand beside a forge"}}
-    else if !bench{return "Stand beside a workbench"}
-    if matches!(i,2|3|5)&&a.level<1||i>=6&&a.level<2{return "Upgrade your bench first"}
-    match i{
-      0|4=>{let k=usize::from(i==4); if self.bag.coal<1||a.ore[k]<1{return "Need ore and charcoal"}
-       self.bag.coal-=1;a.ore[k]-=1;if k==0{a.copper+=1;"Cast a copper bar"}else{self.bag.ingots+=1;"Cast an iron bar"}},
-      1 if a.level>0=>"Tool rack already fitted",
-      1 if self.bones<2=>"Hunt common fish for 2 fish bones",
-      1 if self.timber>=2&&self.herd.hide>0&&a.fang>0=>{self.bones-=2;self.timber-=2;self.herd.hide-=1;a.fang-=1;a.level=1;"Level 2 joinery learned at every bench"},
-      2|3 if (if i==2{a.pick}else{a.axe})>0=>"Already upgraded",
-      2|3 if a.copper>=2&&self.timber>=1=>{a.copper-=2;self.timber-=1;if i==2{a.pick=1;self.arms.levels[7]=2;"Bronze pick equipped"}else{a.axe=1;self.arms.levels[8]=2;self.bag.edge=true;"Bronze axe equipped"}},
-      5 if a.level>1=>"Bellows already fitted",
-      5 if self.bag.ingots>=2&&a.wood>=2&&a.fang>=2=>{self.bag.ingots-=2;a.wood-=2;a.fang-=2;a.level=2;"Level 3 metalwork learned at every bench"},
-      6|7 if (if i==6{a.pick}else{a.axe})>1=>"Already upgraded",
-      6|7 if a.wood>0&&self.bag.ingots>=2&&(if i==6{a.pick}else{a.axe})==1=>{a.wood-=1;self.bag.ingots-=2;if i==6{a.pick=2;self.arms.levels[7]=3;self.bag.tempered=true;"Iron pick equipped"}else{a.axe=2;self.arms.levels[8]=3;"Iron axe equipped"}},
-      8 if a.silver=>"Silver edge already fitted",
-      8 if a.ore[2]>=3&&self.bag.coal>=2=>{a.ore[2]-=3;self.bag.coal-=2;a.silver=true;"Silver edge fitted"},
-      9 if a.lined=>"Lining already fitted",
-      9 if a.fang>=3&&self.herd.hide>=2&&a.ore[2]>=1=>{a.fang-=3;self.herd.hide-=2;a.ore[2]-=1;a.lined=true;self.camp.mantle=true;"Armour lining equipped"},
-      _=>"Missing materials or prior tool tier"
-    }
  }
  pub(in crate::island) fn comfort(&self,p:Vec3)->u32{
     let mut types=construction::comfort(p);

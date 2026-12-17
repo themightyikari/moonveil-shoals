@@ -92,6 +92,8 @@ pub(super) struct Gamepad {
     slot: Option<u32>,
     next: Option<Instant>,
     previous: u16,
+    blocked: u16,
+    neutral: bool,
     view_tap:bool,
     flick_armed: bool,
     sprint: bool,
@@ -107,7 +109,19 @@ pub(super) struct Gamepad {
     pub active: bool,
 }
 impl Gamepad {
+    pub(super) fn boundary(&mut self,paused:bool) {
+        self.blocked |= self.previous;
+        self.neutral |= paused;
+        self.striking=None;
+        self.sprint=false;
+        self.view_tap=false;
+        self.direction=0;
+        self.repeat=None;
+        self.motion=Motion::default();
+    }
     pub(super) fn release(&mut self) {
+        self.neutral=false;
+        self.blocked=0;
         self.motion = Motion::default();
         self.previous = 0;
         self.view_tap=false;
@@ -231,7 +245,10 @@ impl Pilot {
                 held |= bit
             }
         }
-        let mut edge = self.pad.edges(held);
+        if !self.pad.ready { self.pad.blocked=held; }
+        self.pad.blocked &= held;
+        let mut edge = self.pad.edges(held) & !self.pad.blocked;
+        held &= !self.pad.blocked;
         let flick = self.pad.flick(raw.motion().look);
         // Only open the map on a clean View tap. Chords keep their own actions.
         if self.desk.sheet.is_none() && prev == Menu::None && !self.workshop.sea.sailing() && self.book.current.spec.generator>=10 {
@@ -245,6 +262,10 @@ impl Pilot {
             return false;
         }
         let mut m = raw.motion();
+        if self.pad.neutral {
+            if m.swim.length_squared()<0.015 {self.pad.neutral=false}
+            m.swim=Vec2::ZERO;
+        }
         m.look *= 0.60 + 0.2 * self.desk.sensitivity as f32;
         if self.desk.invert {
             m.look.y = -m.look.y
@@ -280,9 +301,11 @@ impl Pilot {
                 return edge!=0||way!=0
             }
             let plans = self.desk.sheet == Some(dashboard::Sheet::Plans);
-            if plans && has(Y) && self.desk.variant.is_none() {
-                self.build_action(Build::Tool(homestead::HAMMER));
-                return true;
+            if has(Y) && self.pin_recipe() { return true }
+            if plans && self.desk.variant.is_none() {
+                if has(Y) { self.desk.palette_pin();return true; }
+                if has(LS) { self.desk.palette_groups();return true; }
+                if has(RS) { self.desk.palette_filter();return true; }
             }
             if plans && has(X) {
                 self.desk_action(dashboard::Cmd::Tab(dashboard::BOOK_TAB),window);
@@ -348,6 +371,16 @@ impl Pilot {
             let equipped = self.workshop.open;
             let hand = !equipped || homestead::hand(self.workshop.tool);
             let combat = equipped && self.workshop.tool == 36;
+            let remove=if classic{RB}else{LB};
+            let removing=if self.workshop.tool==9 {
+                remove | if classic { RT } else { RB }
+            }else{remove};
+            if !hand && down(removing) && !down(VIEW) {
+                self.pad.striking=None;
+                self.pad.motion=m;
+                self.removal_input(false,has(removing),has(A),now);
+                return true
+            }else if !self.desk.tools.mouse_hold(){self.desk.tools.cancel_removal()}
             m.guard=combat && self.cam.motion.foot && down(LT);
             if m.guard && has(LT){self.parry()}
             if down(VIEW) && has(DOWN) {self.survey();return true}
@@ -356,7 +389,7 @@ impl Pilot {
                     self.camera_mode();
                 } else {
                     self.pad.striking = None;
-                    self.build_action(if combat { Build::Toggle } else { Build::Tool(36) });
+                    self.draw_or_stow_weapon();
                 }
                 return true;
             }
@@ -384,6 +417,13 @@ impl Pilot {
                 self.switch_target(if has(RIGHT) { 1. } else { -1. });
                 return true;
             }
+            if !equipped && has(LEFT|RIGHT) && !down(VIEW) {
+                self.cycle_operation(if has(LEFT){-1}else{1});
+                return true;
+            }
+            if hand && has(RS|LS) && equipped && (151..=162).contains(&self.workshop.tool) && !down(VIEW) {
+                self.build_action(Build::Snap(has(RS))); return true;
+            }
             if hand && has(RS) {
                 self.target();
                 return true;
@@ -410,18 +450,12 @@ impl Pilot {
             }
             if (has(X) && down(VIEW)) || (has(DOWN) && self.workshop.open && self.cam.motion.foot) {
                 self.pad.sprint = false;
+                self.desk.tools.cursor=None;
                 self.build_action(Build::Toggle);
                 return true;
             }
             if has(plan) {
-                if classic
-                    && !self.workshop.open
-                    && construction::gate_in_reach(self.cam.eye, self.cam.dir())
-                {
-                    self.build_action(Build::Gate)
-                } else {
-                    self.desk_action(dashboard::Cmd::Plans, window)
-                }
+                self.desk_action(dashboard::Cmd::Plans, window);
                 return true;
             }
         }
@@ -479,16 +513,11 @@ impl Pilot {
             if has(X) {
                 self.build_action(Build::Gate)
             } else if has(LEFT | RIGHT) {
-                let delta = if has(LEFT) { 9 } else { 1 };
-                self.build_action(Build::Tool(
-                    homestead::HOT[(homestead::HOT.iter().position(|&k| k == self.workshop.held_tool()).unwrap_or(0)
-                        + delta)
-                        % 10],
-                ))
+                self.cycle_operation(if has(LEFT){-1}else{1});
             } else if has(LS | RS) {
                 self.build_action(Build::Snap(has(RS)))
-            } else if has(clear) && !homestead::hand(tool) {
-                self.build_action(Build::Clear)
+            } else if (151..=162).contains(&tool) && self.cam.motion.foot && has(LT) {
+                self.build_action(Build::Turn)
             } else if !classic && !homestead::hand(tool) && has(LT | RT) {
                 self.build_action(if has(LT) { Build::Reverse } else { Build::Turn })
             } else if tool==36 && has(if use_key==RB{RT}else{RB}) {
@@ -626,6 +655,7 @@ impl WindowState {
         };
         let Some(raw) = value else {
             if pad.slot.is_some() {
+                self.ctrl.desk.tools.cancel_removal();
                 pad.slot = None;
                 pad.release()
             }
@@ -714,13 +744,15 @@ impl WindowState {
             if c.desk.sheet != Some(dashboard::Sheet::Plans) {
                 return Err("Missing plans".into());
             }
-            let start_tab = c.desk.tab;
-            for turn in 1..=dashboard::PLAN_PAGES {
-                tap(c, RB);
-                if c.desk.tab != (start_tab + turn) % dashboard::PLAN_PAGES || c.desk.plan()>=workshop::BOOK+10 {
-                    return Err(format!("Plan navigation failed layout {layout} tab {}",c.desk.tab));
-                }
-            }
+            tap(c,LS);
+            if c.desk.palette_preview() {return Err("LS did not open groups".into())}
+            tap(c,B);
+            if !c.desk.palette_preview() {return Err("Could not return from groups".into())}
+            c.desk.palette_tab(1);
+            tap(c,RB);
+            if c.desk.tab!=2 {return Err("Decks to Walls bumper failed".into())}
+            tap(c,LB);
+            if c.desk.tab!=1 {return Err("Walls back to Decks failed".into())}
             eprintln!("PAD PLANS PASS layout {layout} including blueprints");
             tap(c,X);
             if c.desk.plan()!=workshop::BOOK{return Err("X did not open Blueprints".into())}
@@ -746,11 +778,8 @@ impl WindowState {
             tap(c,X);
             c.workshop.plan_index=choice;
             eprintln!("PAD BLUEPRINT PASS layout {layout}");
-            for _ in 0..dashboard::PLAN_PAGES {
-                if c.desk.tab != 2 {
-                    tap(c, RB)
-                }
-            }
+            c.desk.palette_tab(2);
+            c.desk.focus=0;
             if c.paused {
                 return Err("Plan view froze movement".into());
             }
@@ -784,13 +813,14 @@ impl WindowState {
             c.workshop.turn = 0;
             step(c, 0, 0, 255, 0);
             step(c, 0, 0, 0, 0);
-            tap(c, Y);
-            if c.workshop.held_tool() != homestead::HAMMER || c.desk.plan() != 11 {
-                return Err("Hammer shortcut lost the highlighted plan".into());
+            tap(c,Y);
+            tap(c,Y);
+            if c.desk.plan() != 11 {
+                return Err("Pinning lost the highlighted plan".into());
             }
             c.draw(&mut self.render.painter, 1280., 720.);
             tap(c, A);
-            if c.workshop.tool != 11 || !c.workshop.open || c.paused || c.workshop.turn != 1 {
+            if c.workshop.held_tool()!=homestead::HAMMER || c.workshop.tool != 11 || !c.workshop.open || c.paused || c.workshop.turn != 1 {
                 return Err("Plan selection lost".into());
             }
             if layout == 2 {
@@ -828,18 +858,49 @@ impl WindowState {
             if c.workshop.tool != 1 {
                 return Err("Shovel selection failed".into());
             }
-            tap(c, Y);
-            for _ in 0..3 {
-                tap(c, LEFT);
+            tap(c,plan);
+            if c.desk.plan()!=1{return Err("Shovel did not open Terrain".into())}
+            tap(c,RIGHT);
+            tap(c,A);
+            if c.workshop.tool!=2 || c.workshop.held_tool()!=35{return Err("Terrain raise not active".into())}
+            tap(c,LEFT);
+            if c.workshop.tool!=1{return Err("Raise to Dig took more than one tap".into())}
+            tap(c,RIGHT);
+            tap(c,UP);tap(c,UP);
+            if c.workshop.tool!=2 || !c.workshop.open{return Err("Weapon return lost terrain mode".into())}
+            tap(c,Y);
+            if c.desk.focus!=3{return Err("Hoe Gear highlight missing".into())}
+            for _ in 0..4{tap(c,LEFT)}
+            tap(c,A);
+            if c.workshop.held_tool()!=homestead::HAMMER || c.desk.sheet!=Some(dashboard::Sheet::Plans) || c.desk.plan()!=11 {
+                return Err(format!("Hammer equip lost the catalogue or recent wall, plan {}",c.desk.plan()));
             }
-            tap(c, A);
-            if c.workshop.held_tool() != homestead::HAMMER || c.workshop.tool != 11 {
-                return Err("Hammer did not restore the selected wall".into());
-            }
+            tap(c,B);
             tap(c, VIEW | X);
-            if c.workshop.open {
-                return Err("View + X did not stow".into());
-            }
+            if c.workshop.open {return Err("View + X did not stow".into());}
+            let on_arrival=c.cam;
+            c.cam.motion.foot=true;
+            c.cam.float=false;
+            let buildings=construction::save();
+            let mut demo=construction::replica::Batch::default();
+            let pos=c.cam.eye+2.*Vec3::X-walking::EYE*Vec3::Y;
+            demo.push(1,pos,0,Vec3::ZERO);
+            demo.push(22,pos,0,Vec3::ZERO);
+            demo.commit();
+            c.workshop.bag.sites.push((pos-Vec3::X*4.,true));
+            c.open_station(false);
+            if c.desk.station.is_none()||c.desk.tab!=7{return Err(format!("Workbench opened wrong page {} {}",c.desk.tab,c.notice))}
+            tap(c,RB);
+            if c.desk.tab!=5{return Err("Workbench craft page missing".into())}
+            tap(c,Y);tap(c,Y);
+            tap(c,B);
+            c.open_station(true);
+            if c.desk.station.is_none()||c.desk.tab!=5{return Err("Forge opened wrong page".into())}
+            tap(c,B);
+            c.workshop.bag.sites.pop();
+            construction::load(&buildings);
+            c.cam=on_arrival;
+            eprintln!("PAD TOOLS PASS layout {layout} groups, favourites, hammer, terrain, weapon return and station menus");
             let view = c.workshop.camp.first;
             tap(c, VIEW | UP);
             if view == c.workshop.camp.first {
@@ -849,7 +910,7 @@ impl WindowState {
             tap(c, Y);
             tap(c, RB);
             tap(c, LB);
-            tap(c, LEFT);
+            tap(c, LEFT);tap(c, LEFT);
             tap(c, A);
             if c.workshop.tool != 41 {
                 return Err("Could not equip torch".into());
@@ -937,6 +998,16 @@ impl WindowState {
             if c.workshop.tool != 152 {
                 return Err("Taro selection failed".into());
             }
+            let old_count=c.workshop.row_count;
+            tap(c,RS);
+            if c.workshop.row_count==old_count{return Err("Row length unchanged".into())}
+            tap(c,LS);
+            if c.workshop.row_count!=old_count{return Err("Row decrement failed".into())}
+            tap(c,Y);
+            if c.desk.focus!=5{return Err("Missing cultivator gear slot".into())}
+            tap(c,A);
+            if c.desk.sheet!=Some(dashboard::Sheet::Plans)||c.desk.plan()!=152{return Err("Cultivator did not recall taro".into())}
+            tap(c,B);
             tap(c, VIEW | X);
             c.workshop.choose(5, c.cam);
             // Exercise the same input edges as XInput, including resuming after a paused hold.

@@ -187,6 +187,6 @@ pub(super) fn readout(
             SIDELABELS[(i + 1) % 4]
         );
     }
-    format!("{line}    /    Refund {cost} wood")
+    format!("{line}    /    Costs {cost} wood")
 }
 const SIDELABELS: [&str; 4] = ["South", "East", "North", "West"];

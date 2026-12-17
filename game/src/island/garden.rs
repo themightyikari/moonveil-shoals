@@ -7,7 +7,15 @@ use super::{
 use serde_json::{json, Value};
 use std::sync::RwLock;
 mod irrigation;
+mod soil;
 mod tending;
+pub(super) const TILL: usize = homestead::HAMMER + 1;
+pub(super) const PATH: usize = TILL + 1;
+pub(super) const GRADE: usize = PATH + 1;
+
+pub(super) fn needs_tilling(k: usize) -> bool {
+    matches!(k, 151..=153 | 157 | 160 | 161)
+}
 #[cfg(test)]
 mod tests;
 
@@ -249,6 +257,7 @@ pub(super) fn protects(p: Vec3, r: f32) -> bool {
 
 #[derive(Clone)]
 pub(super) struct Garden {
+    soil: soil::Soil,
     pub beds: Vec<Plot>,
     next: u64,
     fraction: f64,
@@ -270,6 +279,7 @@ pub(super) struct Garden {
 impl Default for Garden {
     fn default() -> Self {
         Self {
+            soil: Default::default(),
             cache: Default::default(),
             beds: Vec::new(),
             next: 1,
@@ -307,6 +317,9 @@ impl Garden {
         for mut b in beds {
             b.id = self.next;
             self.next += 1;
+            if needs_tilling(b.k) {
+                self.soil.prepare_existing(b.p);
+            }
             husbandry::disturb(b.p, if b.barrier() { 0.43 } else { size(b.k).x + 0.38 });
             self.beds.push(b);
         }
@@ -334,11 +347,12 @@ impl Garden {
                 ])
             })
             .collect::<Vec<_>>();
-        json!({"v":1,"beds":beds,"next":self.next,"elapsed":self.elapsed,"micros":(self.fraction*1_000_000.).round().min(999999.) as u32,
+        json!({"v":2,"soil":self.soil.save(),"beds":beds,"next":self.next,"elapsed":self.elapsed,"micros":(self.fraction*1_000_000.).round().min(999999.) as u32,
         "kit":[self.seeds,self.food,self.jars,self.meals,self.cloth,self.leather,self.wraps,self.flask],"guard":self.guard,"large":self.large})
     }
     pub fn load(v: &Value) -> Self {
         let mut g = Self::default();
+        g.soil = soil::Soil::load(&v["soil"]);
         if let Ok([seeds, food, jars, meals, cloth, leather, wraps, flask]) =
             serde_json::from_value::<[u32; 8]>(v["kit"].clone())
         {
@@ -388,6 +402,9 @@ impl Garden {
             b.salt = unit(9);
             b.shade = unit(10);
             b.picked = a[12].as_u64().unwrap_or(0) as u32;
+            if v["soil"].is_null() && needs_tilling(b.k) {
+                g.soil.prepare_existing(b.p);
+            }
             g.next = g.next.max(id + 1);
             g.beds.push(b)
         }
@@ -427,6 +444,7 @@ impl Garden {
         self.targets()
     }
     pub fn draw(&mut self, m: &mut Mesh, c: Camera) {
+        self.soil.draw(m, c);
         for b in &self.beds {
             let d = b.p - c.eye;
             if d.length_squared() > 65. * 65. || d.dot(c.dir()) < -4. {

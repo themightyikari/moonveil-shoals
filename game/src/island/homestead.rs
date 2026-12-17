@@ -23,10 +23,10 @@ pub(super) const EXT: [&str; 8] = [
 ];
 pub(super) const TIPS: [&str; 8] = [
     "Aim at bedrock. Fresh cuts can yield stone.",
-    "Clear a patch, or choose seeds in Inventory to plant.",
+    "Open Terrain to dig, raise, level, clear or make a path.",
     "Chain strikes, cut kelp, clear grass or hunt crabs while diving.",
-    "Use a grass seed on clear soil with the hoe.",
-    "Plant one tree seed on open ground with the hoe.",
+    "Use a grass seed on clear soil with the cultivator.",
+    "Plant one tree seed on open ground with the cultivator.",
     "Set on dry, level soil. Interact nearby to sit and save.",
     "Place on firm soil. Interact nearby to refine materials.",
     "Held light. Extinguishes under water and relights in air.",
@@ -66,7 +66,20 @@ pub(super) fn cost(k: usize) -> (u32, u32) {
     }
 }
 pub(super) fn hand(k: usize) -> bool {
-    k == 41 || k < 4 || (34..=38).contains(&k)
+    k == 41 || k < 4 || (34..=38).contains(&k) || planting(k) || terrain_mode(k)
+}
+pub(super) fn planting(k: usize) -> bool {
+    matches!(k, 37 | 38 | 151..=162 | garden::TILL)
+}
+pub(super) fn terrain_mode(k: usize) -> bool {
+    matches!(k, 1..=3 | 35 | garden::PATH | garden::GRADE)
+}
+pub(super) fn equipment_for(k: usize) -> usize {
+    match k {
+        2 | 3 | garden::PATH | garden::GRADE => 35,
+        151..=162 | garden::TILL => 37,
+        _ => k,
+    }
 }
 pub(super) fn charge(k: usize) -> String {
     let (l, s) = cost(k);

@@ -101,16 +101,18 @@ pub(in crate::island) fn near(k: usize, p: Vec3, r: f32) -> bool {
     })
 }
 
-pub(in crate::island) fn nearest_bench(p: Vec3, r: f32) -> Option<f32> {
+pub(in crate::island) fn nearest_bench(p: Vec3, r: f32) -> Option<Vec3> {
     query(None, |c| {
         let mut nearest = r * r;
+        let mut target = None;
         c.at_parts(p, r, |_, _, part| {
-            if part.k == 26 {
-                nearest = nearest.min(part.p.distance_squared(p));
+            if part.k == 26 && part.p.distance_squared(p) <= nearest {
+                nearest = part.p.distance_squared(p);
+                target = Some(part.p);
             }
             false
         });
-        (nearest < r * r).then(|| nearest.sqrt())
+        target
     })
 }
 

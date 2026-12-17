@@ -55,7 +55,7 @@ impl Pilot {
             548 if t.owned=>{w.arms.page=0;return self.open_bag(7,6)},
             357 | 62..=65 => return self.station(camp::Focus::Sleep(p)),
             42..=51 if t.owned => return self.station(camp::Focus::Store(t.key, t.k() - 42)),
-            26 | 40 => return self.open_bag(5, usize::from(t.k() == 26)),
+            26 | 40 => return self.open_station(t.k() == 40),
             39 => {
                 if !c.motion.foot || p.distance(c.eye) > 3.8 {
                     return self.tell("Stand closer on dry ground".into());

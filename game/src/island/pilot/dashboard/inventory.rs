@@ -383,16 +383,21 @@ impl Desk {
                 let hot = homestead::HOT.iter().position(|&t| t == k).unwrap();
                 ui.label(a + 9., b + 4., 12., true, MUTED, &((hot + 1) % 10).to_string());
             }
-            centered(ui, a + 47.5, b + 48., 87., 15., LIGHT, item_name(work, k));
-            let equipped = work.open && k == work.held_tool();
+            let label=if k==37 {"Cultivator"} else {item_name(work,k)};
+            centered(ui, a + 47.5, b + 48., 87., 15., LIGHT, label);
+            let equipped = work.open && k == if work.tool==39 {39} else {homestead::equipment_for(work.held_tool())};
             let state = if equipped {
                 "Equipped".into()
             } else if k == homestead::HAMMER {
                 "Building".into()
             } else if k == 37 {
-                format!("{} seeds", work.bag.grass)
+                format!("{} seeds", work.garden.seeds)
             } else if k == 38 {
                 format!("{} seeds", work.bag.seeds)
+            } else if k == 39 {
+                "Build".into()
+            } else if k == 35 {
+                "Terrain".into()
             } else if k == 41 {
                 "Light".into()
             } else if (k == 0 && work.bag.edge) || (k == 34 && work.bag.tempered) {
@@ -462,8 +467,10 @@ impl Desk {
         );
         let k = PACK[pick];
         slab(ui, x + 25., y + 342., 788., 1., 0., RIM, 1.);
-        ui.label(x + 26., y + 353., 21., true, GOLD, item_name(work, k));
-        let help = if k == 36 && work.arms.active != 0 {
+        ui.label(x + 26., y + 353., 21., true, GOLD, if k==37 {"Cultivator"}else{item_name(work, k)});
+        let help = if k==37 {
+            "Open Planting to till soil, plant crops and herbs, restore grass or sow tree seeds."
+        } else if k == 36 && work.arms.active != 0 {
             "Choose a weapon in Arms. Equip it here or use the fifth quick slot."
         } else {
             workshop::help(k)

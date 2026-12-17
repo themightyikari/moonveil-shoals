@@ -44,7 +44,12 @@ fn garden_check(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Result<()
                         if q.y < 0.24
                             || (x == 0. && q.y > prior + 0.036)
                             || (terrain::rock_top(q.x, q.z) - q.y).abs() > 0.08
-                            || logging::protects(q, 0.62)
+                            || logging::protects(q, 0.68)
+                            || construction::plot(q, 0.75)
+                            || borough::reserved(q)
+                            || p.workshop.bag.protects(q, 0.68)
+                            || p.workshop.camp.protected(q, 0.68)
+                            || garden::protects(q, 0.68)
                         {
                             quality = 1e5;
                             break 'rows;
@@ -100,10 +105,25 @@ fn garden_check(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Result<()
     p.cam = dry;
     review_bench(&mut p.workshop, dry, side * 9.);
     p.sheet(Some(dashboard::Sheet::Plans));
-    p.desk.tab = 21;
-    p.desk.focus = 1;
+    p.desk.palette_open(152);
     shot(p, r, out, "50-cultivation", true)?;
     p.sheet(None);
+    let stock = p.workshop.garden.seeds;
+    p.workshop.choose(152, p.cam);
+    check(p.workshop.use_at(p.cam).is_err() && p.workshop.garden.seeds == stock,
+        "Untilled taro spent planting stock")?;
+    p.workshop.row_count = 3;
+    p.workshop.garden.seeds = 2;
+    p.workshop.choose(158, p.cam);
+    check(p.workshop.use_at(p.cam).is_err() && p.workshop.garden.seeds == 2
+        && p.workshop.garden.beds.is_empty(), "A rejected row planted a partial crop")?;
+    p.workshop.garden.seeds = stock;
+    p.workshop.row_count = 1;
+    for (x,z) in [(1.68,0.),(-1.68,0.),(1.68,-1.7)] {
+        p.cam = look(target(x,z));
+        p.workshop.choose(garden::TILL, p.cam);
+        p.workshop.use_at(p.cam).map_err(|e|format!("Tilling {x} {z}: {e}"))?;
+    }
     for (k, x, z) in [
         (163, 0., -3.03),
         (167, 0., -1.7),
@@ -117,6 +137,9 @@ fn garden_check(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Result<()
         (162, -1.68, 1.65),
     ] {
         p.cam = look(target(x, z));
+        if k > 162 {
+            p.workshop.choose(homestead::HAMMER, p.cam);
+        }
         p.workshop.choose(k, p.cam);
         p.workshop.turn = rot;
         p.workshop

@@ -156,7 +156,7 @@ impl Pilot {
                     self.build_action(Build::Toggle)
                 }
                 self.sheet(Some(Sheet::Plans));
-                self.desk.tab = 35 + i - 4;
+                self.desk.palette_tab(35 + i - 4);
                 self.desk.focus = 0;
             }
             _ => {}
