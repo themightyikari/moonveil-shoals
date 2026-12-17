@@ -314,7 +314,7 @@ impl Pilot {
             self.book.current.drift = false;
             self.hud = true;
             self.tell(format!(
-                "{}    /    Left or right to switch     RS or L to release",
+                "{}    /    Flick RS left / right to switch     RS or L to release",
                 kind.label(id)
             ))
         } else if dir == 0. {

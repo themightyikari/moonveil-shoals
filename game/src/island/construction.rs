@@ -531,9 +531,13 @@ pub(super) fn room(eye: Vec3) -> bool {
     borough::room(eye, 1.62) && super::furnish::room(eye,1.62) && super::garden::room(eye, 1.62) && super::routes::room(eye, 1.62) && super::harbor::room(eye, 1.62) && !pieces().iter().any(|b| b.obstructs(eye, 1.62))
 }
 pub(super) fn swimmable(eye: Vec3) -> bool {
+    if (0.57..1.05).contains(&eye.y) && super::awakening::pier_below(eye) {return false}
     borough::room(eye, 0.22) && super::furnish::room(eye,0.22) && super::garden::room(eye, 0.22) && super::routes::room(eye, 0.22) && super::harbor::room(eye, 0.22) && !pieces().iter().any(|b| b.obstructs(eye, 0.22))
 }
 pub(super) fn board(eye: Vec3, jump: bool) -> Option<f32> {
+    if super::awakening::pier_below(eye) && eye.y > if jump { -0.26 } else {0.12} {
+        return Some(super::awakening::DECK)
+    }
     if let Some(y) = super::harbor::board(eye, jump) { return Some(y); }
     if let Some(y) = super::routes::board(eye, jump) { return Some(y); }
     pieces()

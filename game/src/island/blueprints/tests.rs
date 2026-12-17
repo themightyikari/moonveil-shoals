@@ -1,5 +1,40 @@
 use super::*;
 
+#[test]
+fn awakening_locker_uses_stock_and_keeps_the_source_when_revised() {
+    let kit = locker_plan();
+    let mut cost = Bill::default();
+    cost.0[0] = 14;
+    cost.0[10] = 8;
+    assert_eq!(cost, kit.cost());
+    let mut load = Bill::default();
+    load.0[0] = 8;
+    load.0[10] = 3;
+    let (pocket, paid, due) = cost.contribute(Bill::default(), load).unwrap();
+    assert!(pocket.is_empty());
+    assert_eq!(paid, load);
+    assert_eq!((due.0[0], due.0[10]), (6, 5));
+    let mut alt = kit.clone();
+    alt.parts[2].k = 444;
+    assert_eq!((alt.cost().0[0], alt.cost().0[10]), (16, 5));
+    assert_eq!(kit.cost(), cost);
+    for turn in 0..4 {
+        let q = vec3(-50., 0.72, -44.);
+        let parts = kit.project(Pose { pos: q, turn });
+        assert_eq!(parts.len(), 6);
+        let mut sites = vec![];
+        for p in parts {
+            let site = harbor::Site { p: p.p, k: p.k, rot: p.turn };
+            for &s in &sites {
+                assert!(!furnish::overlaps(s, site), "Conflicting parts {} and {}", s.k, p.k);
+            }
+            sites.push(site);
+        }
+        assert_eq!(sites[1].rot, turn);
+        assert_eq!(sites[0].p, q);
+    }
+}
+
 fn fixture() -> Project {
     Project {
         index: 0,

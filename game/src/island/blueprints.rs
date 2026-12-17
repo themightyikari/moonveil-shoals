@@ -78,6 +78,9 @@ pub(in crate::island) struct Library {
     selection: Option<(Vec<Part>, Mesh)>,
 }
 
+fn locker_plan()->Design{
+    Design{name:"Reed locker".into(),parts:awakening::KIT.iter().map(|&(k,x,y,z,r)|Part::new(k,vec3(x,y+0.16,z),r)).collect()}
+}
 fn label(s: &str) -> String {
     s.trim()
         .chars()
@@ -187,6 +190,12 @@ impl Workshop {
         self.camp.stores.remove(&t.key);
         self.bp_balance(stock);self.bag.invalidate();self.sound=8;
         Ok(format!("Recovered {}",cost.describe()))
+    }
+    pub(super) fn learn_locker(&mut self) -> Result<(),String> {
+        let plan=locker_plan();
+        if self.blueprints.plans.iter().any(|p| p.parts==plan.parts){return Ok(())}
+        if self.blueprints.plans.len()>=MAX_PLANS{return Err("Make room for the locker in Plans".into())}
+        self.blueprints.edit(|plans|plans.push(plan))
     }
     pub(super) fn catalog_preview(&mut self) {
         let key = (self.tool, self.turn);

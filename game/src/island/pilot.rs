@@ -9,6 +9,7 @@ mod dashboard;
 pub(super) use workshop::review_site;
 use workshop::Command as Build;
 mod compass;
+mod world_map;
 pub(super) use compass::beach_arrival;
 mod dives;
 mod pad;
@@ -34,6 +35,7 @@ use worlds::{Book, Cmd, Tab};
 enum Menu {
     None,
     World,
+    Map,
     Places,
     Herds(usize),
     Caves(usize),
@@ -129,6 +131,7 @@ pub(super) struct Pilot {
     desk: dashboard::Desk,
     workshop: workshop::Workshop,
     nav: compass::Navigator,
+    map: world_map::Chart,
     cam: Camera,
     keys: HashSet<K>,
     cursor: Vec2,
@@ -181,6 +184,7 @@ impl Pilot {
             desk: Default::default(),
             workshop: Default::default(),
             nav: Default::default(),
+            map: Default::default(),
             cam: world::active().start(0),
             keys: HashSet::new(),
             cursor: Vec2::splat(-10.),
@@ -275,6 +279,14 @@ impl Pilot {
     }
     fn action(&mut self, a: Action, window: &Window) {
         if self.book.busy() {
+            return;
+        }
+        if !self.book.diagnostics && matches!(a, Action::Panel(Menu::Places|Menu::Expedition|Menu::Finds|Menu::Habitats|Menu::Caves(_)|Menu::Herds(_)) | Action::Sanctuary | Action::Beach | Action::Chasm) {
+            self.open_map();
+            return;
+        }
+        if matches!(a, Action::Panel(Menu::Map) | Action::Book(Cmd::Tab(Tab::Atlas))) {
+            self.open_map();
             return;
         }
         if !matches!(
@@ -786,6 +798,14 @@ impl Pilot {
             if k==K::KeyR{self.workshop.turn=(self.workshop.turn+1)%4;return}
         }
         if self.desk.sheet.is_some(){self.desk_key(k,w);return}
+        if self.menu == Menu::Map {
+            if matches!(k, K::Escape | K::KeyM | K::KeyP) { self.close_map(); }
+            return;
+        }
+        if k == K::KeyM && self.menu == Menu::None && !self.keys.contains(&K::ShiftLeft) && !self.keys.contains(&K::ShiftRight) {
+            self.open_map();
+            return;
+        }
         if self.menu == Menu::World {
             self.type_key(k, None);
             return;
@@ -824,13 +844,6 @@ impl Pilot {
             if k==KeyL {self.target();return}
             if k==KeyE && (self.keys.contains(&ShiftLeft)||self.keys.contains(&ShiftRight)){self.survey();return}
             if self.workshop.controls.lock.is_some()&&matches!(k,ArrowLeft|ArrowRight){self.switch_target(if k==ArrowRight{1.}else{-1.});return}
-            if self.keys.contains(&ShiftLeft)||self.keys.contains(&ShiftRight) {
-                if k==KeyN&&self.book.current.spec.generator>=12{self.visit_town();return}
-                if k==KeyT{self.find_trader();return}
-                if k==KeyJ{self.find_vein();return}
-            }
-            if k==KeyG && (self.keys.contains(&ShiftLeft)||self.keys.contains(&ShiftRight)){self.find_fort();return}
-            if k==KeyV && (self.keys.contains(&ShiftLeft)||self.keys.contains(&ShiftRight)){self.find_hunter();return}
             if k==AltLeft {
                 let key=|k|self.keys.contains(&k)as u8 as f32;
                 self.dodge(vec2(key(KeyD)-key(KeyA),key(KeyW)-key(KeyS)));return
@@ -852,7 +865,6 @@ impl Pilot {
                 KeyX=>Some(Build::Gate),
                 Escape | KeyB => Some(Build::Toggle),
                 Enter => Some(Build::Use),
-                Home => Some(Build::Camp),
                 KeyR => Some(Build::Turn),
 
                 KeyH | KeyG => Some(Build::Toggle),
@@ -867,6 +879,12 @@ impl Pilot {
                 return;
             }
         }
+        // Keep the original camera tours for automated captures only.
+        if !self.book.diagnostics && !matches!(k,
+            KeyY | KeyO | KeyN | F5 | Escape | KeyR | KeyT | KeyF | F11 | KeyM |
+            KeyH | KeyP | Backspace | KeyV | KeyB | Space | KeyC | ControlLeft |
+            KeyW | KeyS | KeyA | KeyD | F1
+        ) {return}
         let a = match k {
             Enter if self.book.current.spec.generator >= 6 => {
                 Action::Island(self.island_stop % atoll::stops())
@@ -935,7 +953,7 @@ impl Pilot {
             KeyM if self.keys.contains(&ShiftLeft) || self.keys.contains(&ShiftRight) => {
                 Action::ScaleMap
             }
-            KeyM => Action::Panel(Menu::Places),
+            KeyM => Action::Panel(Menu::Map),
             KeyH => Action::Show,
             F1 => Action::Panel(Menu::Help),
             KeyP => Action::Pause,
@@ -993,7 +1011,7 @@ impl Pilot {
         }
         if self.desk.sheet.is_some()&&self.desk.sheet!=Some(dashboard::Sheet::Plans){return}
         self.clock += dt;
-        if self.book.busy() || self.menu == Menu::World {
+        if self.book.busy() || matches!(self.menu, Menu::World | Menu::Map) {
             return;
         }
         use K::*;
@@ -1200,6 +1218,9 @@ impl Pilot {
         } else {
             c.steer(step, blocks, z > 0.);
         }
+        if self.book.current.spec.generator==world::AWAKENING.generator && !awakening::memory().open && old.distance(awakening::START)<0.9 {
+            c.eye=awakening::START; c.float=false; c.motion=Default::default();self.vel=Vec3::ZERO;
+        }
         if c.float && self.climb > 0
             || self.climb < 0 && c.eye.y < -2.2
             || (c.eye.y - old.y).abs() < dt * 0.01 && self.vel.y.abs() > 1.
@@ -1210,6 +1231,10 @@ impl Pilot {
             let controlled = axis.length_squared()>0.008 || (!walking && z.abs()>0.08);
             let distance = if controlled {c.eye-old} else {Vec3::ZERO};
             self.workshop.practice_motion(dt,*c,distance,speed>5.,self.clock);
+            if self.workshop.skills.out_of_air() {
+                self.begin_death();
+                return;
+            }
         }
         self.workshop.actor.tick(dt,*c);
         self.track.sample(*c);
@@ -1228,11 +1253,9 @@ impl Pilot {
             return Ok(());
         };
         self.guide(r, first.entry(Camera::new()), 1280, 720);
-        if !self.hits.iter().any(|h| matches!(h.a, Action::Sanctuary))
-            || !self.hits.iter().any(|h| matches!(h.a, Action::Chasm))
-            || !self.hits.iter().any(|h| matches!(h.a, Action::Beach))
-        {
-            return Err("Missing travel buttons on map".into());
+        if !self.hits.iter().any(|h| matches!(h.a,Action::Panel(Menu::Map))) ||
+            self.hits.iter().any(|h| matches!(h.a,Action::Sanctuary | Action::Chasm | Action::Beach)) {
+            return Err("Local chart must only link to the world map".into());
         }
         for site in sites.iter() {
             self.nav_jump_verify(false, &r.blocks)?;
@@ -1302,6 +1325,10 @@ impl Pilot {
             mouse: self.cursor,
         };
         if self.workshop.recovery.left>0. {self.workshop.recovery.curtain(&mut ui,w,h,self.cam);return}
+        if self.menu == Menu::Map {
+            self.map.draw(&mut ui,w,h,self.cam,self.book.current.spec,self.pad.active,self.workshop.sea.sailing());
+            return;
+        }
         if self.desk.sheet.is_some(){self.desk.draw(&mut ui,w,h,&self.workshop,self.cam.eye,self.pad.active,self.book.transient);return}
         if self.workshop.sea.sailing()&&self.menu==Menu::None&&!self.book.busy(){
             self.nav.show(&mut ui,self.cam,self.book.current.spec,w,h,false,Some(&self.workshop.sea));
@@ -1622,7 +1649,7 @@ impl Pilot {
             Menu::Expedition => tides::expedition(&mut ui, w, h, self.book.course, self.show_notes),
             Menu::Finds => tides::finds(&mut ui, w, h, self.cam, self.book.course),
             Menu::Water => tides::options(&mut ui, w, h),
-            Menu::World => {}
+            Menu::World | Menu::Map => {}
             Menu::Places if self.book.current.spec.generator >= 10 => {
                 let left = (w - 828.) * 0.5;
                 let top = y - 445.;
@@ -2504,6 +2531,11 @@ impl WindowState {
         render.sync_site(true);
         pilot.land_on_beach(&mut render)?;
         pilot.restore(&render.blocks)?;
+        if awakening::in_pod(pilot.cam){
+            pilot.workshop.camp.first = true;
+            pilot.tell("E or X   Release the catch. Swim toward the seam of light.".into());
+            pilot.expiry=pilot.clock+12.;
+        }
         if landing {
             pilot.workshop.choose(5,pilot.cam);
             pilot.tell("Hold LB or Ctrl to climb. Tap Jump on the wall to lunge.".into());
@@ -3000,7 +3032,11 @@ impl WindowState {
                 ..
             } => {
                 if state == ElementState::Pressed {
-                    if let Some(a) = c.hit() {
+                    if c.menu == Menu::Map {
+                        c.pad.active=false;
+                        if button==MouseButton::Right { c.close_map(); }
+                        else { c.map_press(false, Instant::now()); }
+                    } else if let Some(a) = c.hit() {
                         if button == MouseButton::Left {
                             c.action(a, &self.w);
                         }
@@ -3034,7 +3070,7 @@ impl WindowState {
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 c.stop_replay();
-                if c.menu == Menu::World || c.book.busy() {
+                if matches!(c.menu, Menu::World | Menu::Map) || c.book.busy() {
                     return Ok(());
                 }
                 let amount = match delta {
@@ -3186,6 +3222,7 @@ impl WindowState {
         Ok(())
     }
     fn smoke_test(&mut self) -> Result<(), String> {
+        if std::env::args().any(|x|x=="--awakening"){return self.check_cradle_keys()}
         if std::env::args().any(|x|x=="--workshop-smoke"){return self.check_build_keys()}
         use K::*;
         if std::env::args().any(|a| a == "--shore-check") {

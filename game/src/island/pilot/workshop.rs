@@ -9,6 +9,7 @@ mod angling;
 mod recovery;
 mod masonry;
 mod hammer;
+mod awakening_use;
 
 fn station_near(k:usize,eye:Vec3)->bool {
     borough::near(k,eye,4.6) || furnish::all().iter().any(|i|i.s.k==k && i.s.p.distance_squared(eye)<4.6*4.6)
@@ -256,6 +257,7 @@ impl Workshop {
         self.garden = garden::Garden::load(&v["cultivation"]);
         furnish::load(&v["furniture42"]);
         borough::load(&v["borough"]);
+        awakening::load(&v["awakening"]);
         self.blueprints=blueprints::Library::load(&v["blueprints"]);
         self.plan_index=self.bp_active().unwrap_or_else(||v["plan_index"].as_u64().unwrap_or(0) as usize).min(self.bp_list().len().saturating_sub(1));
         self.rebuild=true;
@@ -274,7 +276,9 @@ impl Workshop {
         );
     }
     pub(super) fn save(&self) -> Value {
-        json!({"v":16,"hammer":self.hammer,"hammer_plan":self.last_plan,"recovery45":self.recovery.save(),"fish_bones":self.bones,"harpoon":self.harpoon.save(),"skills44":self.skills.save(),"brew":self.brew.save(),"gems":self.gems.save(),"borough":borough::save(),"furniture42":furnish::save(),"blueprints":self.blueprints.save(),"plan_index":self.plan_index,"equipment41":self.arms.save(),"frontier":self.progress.save(),"forts":garrison::save(),"caches":garrison::sites::save(),"settlement":settlement::save(),"quarry":quarry::save(),"spiders":spider::save(),"seafaring":self.sea.save(),"stonework":self.stone.save(),"cultivation":self.garden.save(),"tides":self.tides,"reef":salvage::save(),"village":self.camp.save(),"selected":self.tool,"gardens":husbandry::save(),"camp":self.bag.encode(),"foragers":self.herd.save(),"wood":self.timber,"trees":logging::save(),"earth":dig::save(),"structures":construction::save()})
+        let mut data=json!({"v":16,"hammer":self.hammer,"hammer_plan":self.last_plan,"recovery45":self.recovery.save(),"fish_bones":self.bones,"harpoon":self.harpoon.save(),"skills44":self.skills.save(),"brew":self.brew.save(),"gems":self.gems.save(),"borough":borough::save(),"furniture42":furnish::save(),"blueprints":self.blueprints.save(),"plan_index":self.plan_index,"equipment41":self.arms.save(),"frontier":self.progress.save(),"forts":garrison::save(),"caches":garrison::sites::save(),"settlement":settlement::save(),"quarry":quarry::save(),"spiders":spider::save(),"seafaring":self.sea.save(),"stonework":self.stone.save(),"cultivation":self.garden.save(),"tides":self.tides,"reef":salvage::save(),"village":self.camp.save(),"selected":self.tool,"gardens":husbandry::save(),"camp":self.bag.encode(),"foragers":self.herd.save(),"wood":self.timber,"trees":logging::save(),"earth":dig::save(),"structures":construction::save()});
+        if awakening::active(){data["awakening"]=awakening::save();}
+        data
     }
     pub(super) fn choose(&mut self, k: usize, c: Camera) {
         if k == homestead::HAMMER {
@@ -1153,6 +1157,8 @@ impl Pilot {
         self.workshop.tool = selected;
         if self.book.current.spec.generator >= 10 {
             let work = &mut self.workshop;
+            work.deck_preview(physical);
+            awakening::draw(&mut work.guide,c);
             husbandry::draw(&mut work.guide, c);
             work.garden.draw(&mut work.guide, c);
             harbor::draw(&mut work.guide, c);
@@ -1211,6 +1217,7 @@ impl Pilot {
         if w.bag.sitting.is_some() {
             return Some("Stand up".into());
         }
+        if let Some(act)=awakening::action(self.cam){return Some(act.hint().into())}
         if let Some(i)=furnish::hit(self.cam,4.3){
             if let Some(note)=craft_name(i.s.k){return Some(note)}
             if i.s.k==357{return Some(borough::bed_hint(i.s.p))}
@@ -1294,6 +1301,12 @@ impl Pilot {
         let w = &mut self.workshop;
         if w.bag.sitting.take().is_some() {
             self.tell("Stood up".into());
+            return;
+        }
+        if let Some(act)=awakening::action(c){
+            let reply=w.shore_use(c,act);
+            if reply.is_ok(){w.save_at=Some(self.clock+0.15);}
+            self.tell(reply.unwrap_or_else(|e|e));self.expiry=self.clock+6.;
             return;
         }
         if let Some(i)=furnish::hit(c,4.3){
@@ -1638,14 +1651,14 @@ impl Workshop {
         let weapon = self.open && self.tool == 36;
         let hint = if !cam.motion.foot && hand {
             if pad {
-                format!("LT   Dive     {}   Rise     RS   Lock     {}   Use     X   Collect     Up   Camera",b.jump,b.primary)
+                format!("LT   Dive     {}   Rise     D-pad Up   Weapon     RS   Lock / flick to switch     {}   Use     View   Map",b.jump,b.primary)
             } else {
                 "C   Dive     Space   Rise     L   Lock     Enter   Use     E   Collect     F1   Camera".into()
             }
         } else if weapon {
             if pad {
-                let lock = if locked { "RS   Release     Left / Right   Switch" } else { "RS   Lock" };
-                format!("{}   Light     {}   Heavy     LT   Parry / hold guard     {}   Roll     {lock}", b.primary, b.heavy, b.plans)
+                let lock = if locked { "RS   Release     Flick RS   Switch" } else { "RS   Lock" };
+                format!("Up   Stow    {}   Light    {}   Heavy    LT   Parry / guard    {}   Roll    {lock}", b.primary, b.heavy, b.plans)
             } else {
                 let lock = if locked { "L   Release     Left / Right   Switch" } else { "L   Lock" };
                 format!("Enter   Light     R   Heavy     Q   Parry / hold guard     Alt   Roll     {lock}")
@@ -1655,13 +1668,13 @@ impl Workshop {
                 "0   Hammer    Tab   Plans    Enter   Place    Middle click   Remove    R   Turn    Q   Snap    B   Stow".into()
             }
         } else if pad && self.open {
-            format!("{}   Use     Left / Right   Tools     X   Interact     LB   Climb     {}   Plans     View + X   Stow",b.primary,b.plans)
+            format!("{}   Use     Left / Right   Tools     X   Interact     Up   Weapon     {}   Plans     View + X   Stow",b.primary,b.plans)
         } else if pad {
-            format!("{}   Plans     X   Interact     LB   Climb     Up   Camera     RS   Lock     Menu   Pause",b.plans)
+            format!("D-pad Up   Weapon     RS   Lock     X   Interact     LB   Climb     {}   Plans     Y   Inventory     View   Map",b.plans)
         } else if self.open {
             "Enter   Use     E   Interact     Ctrl   Climb     Tab   Plans     B   Stow     P   Pause".into()
         } else {
-            "0   Hammer    Tab   Plans    E   Interact    Ctrl   Climb    F1   Camera    L   Lock    P   Pause".into()
+            "0   Hammer    Tab   Plans    E   Interact    Ctrl   Climb    M   Map    L   Lock    P   Pause".into()
         };
         center(ui, h - 43., &hint, gold, 14.);
     }

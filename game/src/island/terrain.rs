@@ -113,6 +113,7 @@ pub(super) mod digging;
 mod ocean;
 mod scarps;
 mod vaults;
+mod cradle;
 pub fn tile(i: i32, j: i32, detail: bool) -> Mesh {
     let spec = active();
     let g = Geology::new(spec.seed, spec.generator, spec.relief);
@@ -945,6 +946,7 @@ fn ground(geo: &Geology, x: f32, z: f32) -> f32 {
         h
     };
     let h = if geo.generator >= 13 { lagoon::shelf(geo.seed, x, z, h) } else { h };
+    let h = if geo.generator == super::world::AWAKENING.generator { super::awakening::shelf(x,z,h) } else { h };
     let t = ramp(42., 80., x);
     let zc = 51. + 1.15 * ((x - 39.) * 0.17).sin() * t;
     let q = x.clamp(39., 91.);
@@ -1200,6 +1202,7 @@ impl Field {
         s.shelf_vertices = shelf_count;
         s.ground_end = s.t.len() as u32;
         s.bridge(false);
+        if s.geo.generator == super::world::AWAKENING.generator { s.cradle_vault(); }
         if s.geo.generator >= 6 {
             s.island_roofs();
         }

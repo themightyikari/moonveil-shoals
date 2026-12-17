@@ -138,6 +138,7 @@ pub fn recorded_world(path: &Path) -> Option<world::Spec> {
                     | (12, 12)
                     | (13, 13)
                     | (14, 14)
+                    | (15, 15)
             ) && spec.relief <= 2)))
         .then_some(spec)
 }

@@ -9,6 +9,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 mod land;
+mod net_court;
 mod curtain;
 pub(in crate::island) use curtain::fort_bay;
 mod streets;
@@ -106,7 +107,7 @@ pub(super) fn player_home() -> Option<PlayerHome> {
     COUNTY.with_borrow(County::player_home)
 }
 
-const NAMES: [&str; 26] = [
+const NAMES: [&str; 29] = [
     "Chandlery",
     "Apothecary",
     "Blacksmith",
@@ -133,6 +134,7 @@ const NAMES: [&str; 26] = [
     "Croft",
     "Gemologist",
     "Your home",
+    "Net and Needle", "Reed locker", "Mending pier",
 ];
 const TOWNS: [&str; 3] = ["Gullwatch Castle", "Port Saffron", "Reed End"];
 struct Lot {
@@ -257,7 +259,7 @@ impl County {
         self.changes.insert(id, version());
     }
     fn owned(&self, l: &Lot) -> bool {
-        l.role == PLAYER || self.log.deeds.contains(&l.id)
+        l.role == PLAYER || l.role == 27 || self.log.deeds.contains(&l.id)
     }
     fn player_home(&self) -> Option<PlayerHome> {
         let lot = self.lots.iter().find(|l| l.role == PLAYER)?;

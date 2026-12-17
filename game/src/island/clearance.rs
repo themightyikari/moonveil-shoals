@@ -453,6 +453,14 @@ fn lanes() -> Tile {
     if spec.generator >= 13 {
         let cay = super::terrain::lagoon::CENTRE;
         paths.lane(cay + vec3(14., 2., 0.), cay + vec3(4., 0., 0.), 1.8);
+        if spec.generator==world::AWAKENING.generator {
+            use super::awakening::{at,BAY,RING};
+            paths.lane(at(0.,-3.5,-15.),at(0.,-3.2,-3.),2.05);
+            paths.lane(at(0.,-4.,-10.),at(0.,0.,-10.),1.75);
+            paths.lane(at(0.,-3.2,-4.),at(0.,0.,-3.9),1.42);
+            paths.lane(BAY,RING,3.02);
+            paths.lane(at(0.,-0.4,-2.),at(9.,-0.4,-2.),2.17);
+        }
     }
     if spec.generator >= 6 {
         // A running jump has a longer reach than a standing plunge. Reserve

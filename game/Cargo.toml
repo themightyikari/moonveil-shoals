@@ -1,6 +1,6 @@
 [package]
 name = "moonveil-shoals"
-version = "0.45.4"
+version = "0.45.5"
 edition = "2021"
 description = "Moonveil Shoals, a seeded underwater exploration game for Windows"
 readme = "README.md"

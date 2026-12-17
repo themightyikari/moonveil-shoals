@@ -146,6 +146,7 @@ impl Foam {
 
 struct Coast {
     bell_left: u32,
+    pressure: (u32, u32),
     wake: f32,
     stroke: f32,
     levels: Arc<AtomicU32>,
@@ -179,6 +180,7 @@ impl Coast {
         let mix = Conditions::read(&levels);
         Self {
             bell_left: 0,
+            pressure: (0,0),
             wake: 0.,
             stroke: 0.,
             levels,
@@ -271,7 +273,7 @@ impl Stereo for Coast {
         let boat = WAKE.swap(0, Ordering::AcqRel);
         let speed = (boat & 65535) as f32 / 36500.;
         let stroke = (boat >> 16) as f32 / 65535.;
-        if (14..=17).contains(&action){self.impact=(action,RATE/2)}else if action == 10 {
+        if (18..=21).contains(&action) { self.pressure=(action,RATE); } else if (14..=17).contains(&action){self.impact=(action,RATE/2)}else if action == 10 {
             self.call_left = RATE * 3 / 4;
         } else if action == 11 {
             self.parry_left = RATE / 3;
@@ -304,6 +306,22 @@ impl Stereo for Coast {
                 let snap=(wave*1537.+4.*(wave*461.).sin()).sin()*(-87.*t).exp();
                 cue+=gain*(t*560.).min(1.)*(body*(-decay*t).exp()+0.32*snap);
                 self.impact.1-=1;
+            }
+            if self.pressure.1 > 0 {
+                let (kind,left)=self.pressure;
+                let time=1.-left as f32/RATE as f32;
+                // Brass catch, leaking valve, seated valve and final resonance.
+                let tap=|t:f32| if t<=0.{0.}else{
+                    let w=TAU*t;
+                    0.173*(t*720.).min(1.)*(-33.*t).exp()*((w*868.).sin()+0.42*(w*1594.).sin())
+                };
+                cue+=tap(time);
+                if kind==18 { cue+=tap(time-0.216); }
+                if kind==19 { cue+=0.51*tap(time-0.064)+0.38*tap(time-0.146); }
+                let t=(time-if kind==18{0.43}else{0.07}).max(0.);
+                let f=match kind {18=>76.,19=>113.,20=>267.,_=>174.};
+                cue+=0.24*(t*40.).min(1.)*(-t*6.5).exp()*(TAU*(f*t+0.23*(t*11.).sin())).sin();
+                self.pressure.1-=1;
             }
             if self.bell_left > 0 {
                 let t = 2. - self.bell_left as f32 / RATE as f32;

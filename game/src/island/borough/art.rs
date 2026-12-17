@@ -32,6 +32,7 @@ pub(in crate::island) fn visible(eye: Vec3) -> Vec<(usize, u64)> {
 pub(in crate::island) fn scene(m: &mut Mesh, i: usize, level: u64) {
     COUNTY.with_borrow(|c| {
         let b = &c.lots[i];
+        if b.role == 28 { awakening::scenery(m,level); }
         let finish = material::district(c.spec.unwrap_or_else(world::active).seed, b.district);
         for (j, a) in b.parts.iter().enumerate() {
             if !c.intact(b, j) {
@@ -94,7 +95,7 @@ pub(in crate::island) fn scene(m: &mut Mesh, i: usize, level: u64) {
                 }
                 _ => {}
             }
-            if (furnish::BUILD..=furnish::LADDER).contains(&a.k) {
+            if b.role < 26 && (furnish::BUILD..=furnish::LADDER).contains(&a.k) {
                 finish.apply(&mut m.vtx[first..], a, b.anchor.y);
             }
         }

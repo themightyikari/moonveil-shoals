@@ -153,7 +153,7 @@ impl Workshop {
  }
  pub(in crate::island) fn market(&mut self,i:usize,eye:Vec3)->String {
     let Some(t)=life::nearby(eye) else {
-        return if life::night(){"Shops open at 06:00."}else{"Visit a trader first. Use View + Down."}.into()
+        return if life::night(){"Shops open at 06:00."}else{"Visit a trader in town first."}.into()
     };
     self.exchange(i,t)
  }

@@ -12,6 +12,7 @@ pub struct Spec {
     pub relief: u32,
     pub revision: u32,
 }
+pub const AWAKENING: Spec = Spec { generator: 15, revision: 15, ..DEFAULT };
 pub const DEFAULT: Spec = Spec {generator:14,revision:14,..V13};
 pub const V13: Spec = Spec {generator:13,revision:13,..V12};
 pub const V12: Spec = Spec {generator:12,revision:12,..V11};
@@ -154,7 +155,7 @@ impl Spec {
         }
     }
     pub fn title(self) -> String {
-        format!("{} {}", self.theme(), self.seed)
+        if self.generator == AWAKENING.generator { format!("The Awakening {}", self.seed) } else { format!("{} {}", self.theme(), self.seed) }
     }
     pub fn id(self, place: usize) -> u64 {
         // Revision changes at the same address do not invalidate visits.
@@ -196,6 +197,12 @@ pub(super) fn spec_from(args: &[String]) -> Option<Spec> {
         return Some(LEGACY);
     }
     if param("--seed").is_none() {
+        // Offscreen reviews create their renderer before the pilot. Pick
+        // one island for both, including reviews without an explicit seed.
+        if args.iter().any(|a| a=="--awakening") && args.iter().any(|a| a=="--island-review") {
+            static SEED: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+            return Some(Spec {seed:*SEED.get_or_init(roll),..AWAKENING});
+        }
         return args
             .iter()
             .find_map(|f| track::recorded_world(std::path::Path::new(f)));
@@ -206,7 +213,9 @@ pub(super) fn spec_from(args: &[String]) -> Option<Spec> {
             .and_then(|x| x.parse().ok())
             .unwrap_or(1)
             .min(2),
-        ..if args.iter().any(|s| s == "--v2") {
+        ..if args.iter().any(|s| s == "--awakening") {
+            AWAKENING
+        } else if args.iter().any(|s| s == "--v2") {
             V2
         } else if args.iter().any(|s| s == "--v3") {
             V3

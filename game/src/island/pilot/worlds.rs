@@ -18,7 +18,7 @@ fn start_view(spec: Spec, place: usize) -> Camera {
 }
 
 fn lagoon_start(args: &[String], test: bool) -> bool {
-    if args.iter().any(|s| s == "--first-lagoon") {
+    if args.iter().any(|s| s == "--first-lagoon" || s == "--awakening") {
         return true;
     }
     if args.iter().any(|s| s.starts_with("--first-") && s != "--first-seed") {
@@ -47,7 +47,7 @@ fn launch(args: &[String]) -> Launch<'_> {
         Launch::Preview(spec)
     } else if let Some(pair) = args.windows(2).find(|a| a[0] == "--open-world") {
         Launch::Open(&pair[1])
-    } else if args.iter().any(|s| s == "--new-lagoon") {
+    } else if args.iter().any(|s| s == "--new-lagoon" || s == "--awakening") {
         Launch::Fresh
     } else {
         Launch::Resume
@@ -77,6 +77,17 @@ mod lagoon_tests {
             assert!(!lagoon_start(&args, false));
             assert_eq!(launch(&args), Launch::Preview(Spec { seed: 81, ..DEFAULT }));
         }
+    }
+
+    #[test]
+    fn awakening_is_opt_in_and_keeps_resume_priority() {
+        assert_eq!(launch(&args("game --awakening")), Launch::Fresh);
+        assert_eq!(launch(&args("game --awakening --open-world reef")), Launch::Open("reef"));
+        assert_eq!(launch(&args("game --awakening --seed 128")), Launch::Preview(Spec{seed:128,..world::AWAKENING}));
+        let review=args("game --awakening --island-review");
+        assert_eq!(launch(&review),launch(&review));
+        assert!(matches!(launch(&review), Launch::Preview(Spec{generator:15,..})));
+        assert_eq!(DEFAULT.generator,14);
     }
 
     #[test]
@@ -400,6 +411,7 @@ impl Pilot {
             };
             let spec = match source {
                 Launch::Preview(spec) => spec,
+                Launch::Fresh if args.iter().any(|a| a == "--awakening") => Spec {seed, ..world::AWAKENING},
                 _ => Spec { seed, ..DEFAULT },
             };
             b.start_on_beach = spec.generator >= 13 && lagoon_start(&args, test);
@@ -429,8 +441,11 @@ impl Pilot {
     pub(super) fn land_on_beach(&mut self, render: &mut Render) -> Result<(), String> {
         if self.book.start_on_beach {
             let save = &mut self.book.current;
-            let site = terrain::lagoon::arrival(save.cam)
-                .ok_or("Could not find clear sand on the lagoon beach")?;
+            let site = if save.spec.generator == world::AWAKENING.generator {
+                awakening::arrival(save.cam)
+            } else {
+                terrain::lagoon::arrival(save.cam).ok_or("Could not find clear sand on the lagoon beach")?
+            };
             render.ensure(site)?;
             save.cam = site;
             save.home = site;
@@ -606,7 +621,16 @@ impl Pilot {
             self.book.chart = None;
             self.hits.clear();
         }
-        if self.menu == Menu::World
+        if self.menu == Menu::Map {
+            let spec = self.book.current.spec;
+            let wide = spec.generator >= 4;
+            if self.book.wide != wide || self.book.chart != Some((spec, true)) {
+                let pixels = navigation::chart_sea(wide);
+                gfx::write_rgba8(&r.gpu.queue, &r.chart, 0, 0, 0, MAP_W, MAP_H, &pixels);
+                self.book.wide = wide;
+                self.book.chart = Some((spec, true));
+            }
+        } else if self.menu == Menu::World
             || self.menu == Menu::Places && self.book.current.spec.generator >= 10
         {
             self.book.upload(r, self.menu == Menu::Places);
@@ -672,6 +696,10 @@ impl Pilot {
     pub(super) fn cmd(&mut self, a: Cmd) -> Result<(), String> {
         use Cmd::*;
         if self.book.busy() {
+            return Ok(());
+        }
+        if !self.book.diagnostics && matches!(a,Tab(worlds::Tab::Atlas | worlds::Tab::Views) | Dive | Home | Visit(_) | Basin(_) | Garden(_) | Volcano(_) | District(_) | PacificBank(_,_) ) {
+            self.open_map();
             return Ok(());
         }
         if !matches!(a, Noop) {
@@ -1280,7 +1308,7 @@ impl Book {
                 y + 16.,
                 96.,
                 35.,
-                "Atlas",
+                "Map",
                 Cmd::Tab(Tab::Atlas),
                 false,
             );
@@ -1310,7 +1338,6 @@ impl Book {
         for (i, (t, name)) in [
             (Tab::Library, "Saved worlds"),
             (Tab::Create, "New world"),
-            (Tab::Views, "My views"),
         ]
         .into_iter()
         .enumerate()

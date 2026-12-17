@@ -234,12 +234,13 @@ fn invalid() -> io::Error {
 fn decode(bytes: &[u8], id: &str) -> io::Result<Save> {
     let v: Value = serde_json::from_slice(bytes).map_err(|_| invalid())?;
     if v["schema"].as_u64().is_some_and(|n| n > SCHEMA)
-        || v["generator"]
+        || ((v["generator"] != super::world::AWAKENING.generator || v["revision"] != super::world::AWAKENING.revision)
+            && (v["generator"]
             .as_u64()
             .is_some_and(|n| n > u64::from(crate::island::world::DEFAULT.generator))
         || v["revision"]
             .as_u64()
-            .is_some_and(|n| n > u64::from(crate::island::world::DEFAULT.revision))
+            .is_some_and(|n| n > u64::from(crate::island::world::DEFAULT.revision))))
     {
         return Err(io::Error::new(
             ErrorKind::Unsupported,

@@ -173,6 +173,7 @@ impl Pose {
         };
         m.vtx.reserve(verts.len());
         m.idx.reserve(faces.len() * 3);
+        let marked=crate::island::awakening::active();
         for v in verts {
             let (mut p, mut n) = (v.p, v.n);
             if v.hand && p.x.abs() > 0.81 {
@@ -216,7 +217,13 @@ impl Pose {
             m.v(
                 point,
                 norm.try_normalize().unwrap_or(Y),
-                v.color,
+                if marked && (0.631..0.795).contains(&v.p.x.abs()) {
+                    // Sample in bind space so the fork stays on the skin as
+                    // the player rolls the forearm or closes a hand.
+                    let trace=(v.p.z-0.013).abs()-0.45*(v.p.x.abs()-0.714).max(0.);
+                    let ink=1.-ease((trace.abs()-0.006)/0.012);
+                    v.color.lerp(vec3(0.1,0.75,0.62),ink)
+                } else { v.color },
                 COTTON,
                 1.,
             );

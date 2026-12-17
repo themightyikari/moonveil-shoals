@@ -235,6 +235,7 @@ impl Pilot {
             }
         }
         self.vel = Vec3::ZERO;
+        w.skills.refill_air();
         w.herd.hp = 55;
         w.controls = Default::default();
         w.controls.iframe = 3.;

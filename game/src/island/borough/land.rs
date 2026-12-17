@@ -68,6 +68,7 @@ pub(super) fn lots(seed: u64) -> Vec<Lot> {
             }
         }
     }
+    if awakening::active() { net_court::append(&mut out,seed); }
     out
 }
 

@@ -1,5 +1,7 @@
 include!("crew_review.rs");
+include!("awakening_review.rs");
 fn borough_review(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Result<(), String> {
+    if std::env::args().any(|a|a=="--dawn-check"){return awakening_review(p,r,out)}
     use crate::island::borough as town;
     let photos = !std::env::args().any(|s| s == "--no-photos");
     let seed = world::active().seed;

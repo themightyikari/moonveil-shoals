@@ -549,6 +549,7 @@ impl Workshop {
 }
 impl Pilot {
     pub(super) fn shown(&self) -> Camera {
+        if awakening::in_pod(self.cam){return self.cam}
         if self.workshop.sea.sailing() {
             return self.cam;
         }
@@ -980,13 +981,7 @@ impl Pilot {
             }
         }
         if w.herd.hp==0 {
-            w.fall(self.cam);
-            w.save_at=Some(self.clock+0.01);
-            self.vel=Vec3::ZERO;
-            self.keys.clear();
-            self.pad.release();
-            self.desk.sheet=None;
-            self.book.current.drift=false;
+            self.begin_death();
             return
         }
         if (hp != w.herd.hp || ready) && w.save_at.is_none() {
@@ -998,6 +993,17 @@ impl Pilot {
         } else if gain > 0 {
             self.tell(format!("Falling timber   +{gain} logs"))
         }
+    }
+    pub(super) fn begin_death(&mut self) {
+        let w = &mut self.workshop;
+        w.herd.hp=0;
+        w.fall(self.cam);
+        w.save_at=Some(self.clock+0.01);
+        self.vel=Vec3::ZERO;
+        self.keys.clear();
+        self.pad.release();
+        self.desk.sheet=None;
+        self.book.current.drift=false;
     }
 }
 

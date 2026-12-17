@@ -1,8 +1,16 @@
 # Moonveil Shoals
 
-Shoals 45.4 for Windows
+Shoals 45.5 for Windows
 
 The game shortcuts start at Gullwatch Castle on seed 693417 on first launch. F5 saves. When you return, the game loads your last Shoals 45 world from %LOCALAPPDATA%\Moonveil Island\Worlds\Shoals 45. This version uses its own saves. You can still open the earlier builds with their own saves.
+
+## Quick controls
+
+Press D-pad Up to draw or stow a weapon. Press 5 to equip it on keyboard. Press RS or L to lock on, then flick RS left or right to switch enemies within seven metres. Let it centre between switches. LB grips walls. View + Up or F1 changes camera.
+
+Tap View or press M for the full map. Double-click a destination to teleport. On a controller, move the cursor with the left stick and double-tap A. B or Escape closes the map. Leave the helm before travelling. Open the cradle latch before travelling in The Awakening.
+
+Running out of air kills you. Surface with the jump button to refill. For a new underwater start, choose The Awakening from the Start menu and press X or E to open the latch. Use Worlds to return to a saved game.
 
 ## Report a bug or leave feedback
 
@@ -30,7 +38,7 @@ For the read-only Valheim file inspector, see Valheim files.md.
 * Press I or Xbox Y to open Inventory. From Gear, go left with Q or LB once for Food, twice for Skills, three times for Gems, four times for Brew, or five times for Arms. Move with the arrow keys or D-pad and confirm with Enter or A.
 * At the fighters guild workbench in Gullwatch Castle, open Skills and make a harpoon with two logs, two stone and one kelp. This equips a spear on land. Underwater, aim at a fish or use L or the right stick to lock on nearby. Attack with RB on Console 1 or RT on Console 2 and Classic. The barbs return after each cast.
 * Hold C or LT to dive. A common bony fish gives bones directly on the killing hit. Collect its meat separately. Try two small reef fish first. Save two bones for the tool rack and another for your first socket. Wounded sharks charge from farther away. Dodge sideways when they line up.
-* Woodcutting, running, swimming and breath control advance with use, up to level 100. Rested gives 25% more experience. Breath capacity rises from 44 to 92 seconds in shallow water. Deeper water consumes air faster. Empty lungs prevent fast swimming and prism gathering. You can still swim to safety.
+* Woodcutting, running, swimming and breath control advance with use, up to level 100. Rested gives 25% more experience. Breath capacity rises from 44 to 92 seconds in shallow water. Deeper water consumes air faster. Surface before the meter reaches zero. At zero air you drown and leave a recovery pack.
 * Look for tide prisms on deep reefs. Face the crystal and press E or X. The depth bands starting at 24, 48 and 65 metres yield one, two and three prisms respectively. They regrow after nine minutes of play. With Bench II unlocked, take a prism, two copper and two bones to a forge to extend harpoon range from 11 to 16 metres.
 
 ## Brewing and enchanting
@@ -48,8 +56,8 @@ For the read-only Valheim file inspector, see Valheim files.md.
 
 ## Exploring settlements
 
-* Press Shift+N or hold View and tap Y to cycle through Gullwatch Castle, Port Saffron and Reed End. Press F1 for a first-person view.
-* Shift+T or View with D-pad down takes you to a trader. Approach during the day and use E or X. In the evening the shops close and their residents go to bed.
+* Look for gold markers on the world map to find towns.
+* Visit a shop in town. Approach during the day and use E or X. In the evening the shops close and their residents go to bed.
 * At the castle, find Honeycrust and look for the bread rack, oven and trough. Visit the forge, guilds, oracle, cathedral, watchtowers and gaol. The gatehouse deed costs 145 coins and includes the fortifications. The buildings inside have separate deeds.
 * In the port, walk across the patterned paving to the spice stall. Look for the shop signs on either side. Signs on your property can be edited.
 * In Reed End, try claiming the abandoned cottage marked For Sale or the Old Armoury for free. Aim at a wall or property sign, press E or X to see the offer, then press it again within seven seconds to agree. Buying an inhabited property removes its resident and ends trade there. Collect pending orders first.
@@ -103,9 +111,9 @@ Each region has three local plant communities. Their sizes, animal sightings and
 
 Trading, mining and combat
 
-Visit a trader with View + D-pad down or Shift+T. Interact with X or E near the trader. Choose Talk for the next line. Sell spare logs, stone, hide or kelp. Four coins buy local supplies. Visit a second trader to compare goods. Their stock excludes weapons, tools, metal bars and station upgrades.
+Visit a trader in town. Interact with X or E near the trader. Choose Talk for the next line. Sell spare logs, stone, hide or kelp. Four coins buy local supplies. Visit a second trader to compare goods. Their stock excludes weapons, tools, metal bars and station upgrades.
 
-Find ore through Pause → Field guide → Find an ore seam, or press Shift+J. Repeating cycles through exposed types and selects the pick. Break the visible part, then dig to the side with the shovel to uncover buried parts. Each part remembers its remaining ore. The guide only visits exposed sections.
+Look for exposed seams and equip your pickaxe. Break the visible ore, then dig beside the seam with a shovel to uncover buried sections.
 
 1. Place a workbench on a complete floor. Build a forge and make charcoal from logs at a fire. Look for a hide from game and a fang from a spider or guard drop.
 2. Open Inventory → Bench, or interact at the bench or forge. A rack takes two logs, one hide, one fang and two fish bones. It unlocks level II at every bench, including more wall, shutter and door plans.
@@ -121,7 +129,7 @@ Save and sleep. Face the campfire and interact to sit and save. F5 still works. 
 
 Strongholds and climbing
 
-Use View + D-pad left or Shift+G on foot to visit the next stronghold. You can also choose Next stronghold in the pause menu under Field guide. Travel equips the machete if it is available. The tour picks one approach per available site type, then the upper vault and a cave den where terrain permits. Follow red rings on the local map to explore other sites.
+Red rings on the local map mark enemy sites. Draw your weapon before you approach.
 
 The shore camps have raiders and scorpions. Watch for a pack on the ridges and look for a sabertooth hunting near a mossback in the woods. Cinder giants defend high quarries. Temple reavers protect a lich. In dry caves, watch the silk for a brood of spiders. The terrain and the room for guards determine which groups can appear.
 
@@ -146,7 +154,7 @@ Settlements and field notes
 
 Open Plans with B (A on Classic) or Tab on the keyboard. Hold View with the plans button if the machete is out. Press X or P for Blueprints and choose Interiors. From Kitchen, press LB or Q once for Courtyard and twice for Expeditions. RB or E goes the other way.
 
-Dive to within six metres of the bottom and press View + D-pad up or Shift+E to record a reef sample. The journal keeps one entry for each habitat in each 64 m square. Inside a temple, that same command takes a rubbing, one per temple. A world holds up to 256 entries. Repeating a survey shows the existing entry.
+Dive to within six metres of the bottom and press View + D-pad down or Shift+E to record a reef sample. The journal keeps one entry for each habitat in each 64 m square. Inside a temple, that same command takes a rubbing, one per temple. A world holds up to 256 entries. Repeating a survey shows the existing entry.
 
 Build a survey board and face it to see the locations. Press X or E to pin an entry, then press again to change it. The highlighted square marks your selection. Try a specimen stand for a reef sample or a relic plinth for a rubbing. Carvings, flags and courtyard pieces can use colours from your discoveries. Save with F5. The world remembers each display separately.
 
@@ -156,7 +164,7 @@ Fighting on shore
 
 Approach to within 7 m before you click the right stick or press L. A lock releases beyond 9 m. A brief loss of sight can recover before the lock breaks. Switching away from the machete also drops the lock.
 
-Watch a spider's front legs. Dodge across the lunge and wait for the counter prompt. A precise roll gives you a strike for eight stamina. A missed slash leaves you exposed during recovery. Boars can turn for another pass. Watch your stamina while circling and leave space for a dodge. For a quick test press View + D-pad right or Shift+V to travel to a den.
+Search caves for Venomfangs. Press V to start or stop a camera recording.
 
 Diving and combat
 
@@ -170,7 +178,7 @@ Click the right stick or press L to lock onto an animal. This draws the machete.
 | Console 2 | RT | B | LT | A |
 | Classic | RT | A | LT | B |
 
-For a quick fight, hold View and press D-pad right or use Shift+V on the keyboard. This takes you to a living Venomfang on foot. Press V by itself to record your path as usual. To hunt without moving to a den, explore the edges of woodland and caves. Look for raised front legs and an amber warning before a pounce. Step aside as it commits, then hit it during recovery. Its chitin and silk count toward hide and fibre.
+Search caves for Venomfangs. Press V to start or stop a camera recording.
 
 Small fish can scatter when you approach. A wounded shark can start a run from farther out. Watch its nose and dodge across the run. Use X or E near a drop to collect it. Defeated wildlife and remaining drops are recorded when you save with F5. Animal populations recover over time.
 
@@ -199,7 +207,7 @@ Find six stones around the upper beach. X on Xbox or E on the keyboard picks the
 
 In Console 1, RB uses a tool or places a piece. Rotate with LT or RT and change snap with stick clicks. LB removes when placing structures. With a hand tool, hold LB to climb. B rolls with a melee weapon. View + X toggles tools. On the keyboard use B to toggle tools, right drag to aim, left click to use, wheel to turn, Q for snap and middle click to remove.
 
-Use F1 or D-pad up to change perspective. In Plans, keep moving and aiming with the sticks. Choose with the D-pad and A. Green means you can place the piece, red means the site or your inventory needs attention. In Console 1 with the machete equipped, B rolls and View + B opens Plans.
+Use F1 or View + D-pad Up to change perspective. In Plans, keep moving and aiming with the sticks. Choose with the D-pad and A. Green means you can place the piece, red means the site or your inventory needs attention. In Console 1 with the machete equipped, B rolls and View + B opens Plans.
 
 Equip the torch in slot 9. Find the forge on the Camp page of Plans. Aim at a fire with a Split-log spit selected on the Cooking page. Interact with the spit to hang raw game, wait 16 seconds over a hot fire and interact again. Eat from Inventory, then Crafting. See EXPLORE.md for the other camp stations.
 
@@ -211,7 +219,7 @@ Use the map at the upper right. Shift + M cycles between an 82 m local view, a 2
 
 Select Beach under the map to land at the water’s edge. Press it again to visit the other shore habitats in this world. The labels under the map identify Shell shallows, High tide line, Grass dunes and Shingle cove. Walk up from the water and look for the line of washed kelp and driftwood. Taller grass and bushes grow farther back, where the waves reach less often. A rocky headland can interrupt a beach.
 
-Select Temple under the map. Cross the water, then look for openings on either side of the first altar. Take the stairs up to the high gallery or down to the tidal crypt. Both wings reconnect in the round hall. From there, climb to the last shrine. The layout and the side with the high gallery vary by temple. On the local map, amber shows high passages, pale stone shows the main floor and turquoise shows low passages.
+Cross the water, then look for openings on either side of the first altar. Take the stairs up to the high gallery or down to the tidal crypt. Both wings reconnect in the round hall. From there, climb to the last shrine. The layout and the side with the high gallery vary by temple. On the local map, amber shows high passages, pale stone shows the main floor and turquoise shows low passages.
 
 Grass height and color change as you cross the hills. Look for flowers on gentler slopes with soil, especially below the highest ridges. Use M to open Places, pick a numbered island and try the Open plain, Alpine meadow or Fern gully.
 
@@ -234,7 +242,7 @@ Page Down and Page Up change habitat. Insert shows field notes.
 Backspace saves a PNG and camera information to Pictures / Moonveil.
 N creates a world. F5 saves it. O opens your library. P pauses.
 
-Saves live under %LOCALAPPDATA%\Moonveil Island\Worlds\Shoals 42.
+Saves live under %LOCALAPPDATA%\Moonveil Island\Worlds\Shoals 45.
 Older saves stay in their own folders. Choose Preview upgrade to explore a copy with the new islands.
 
 See EXPLORE.md for Xbox and keyboard controls. The game and Streamline bindings are distributed under GPL-3.0-or-later. See LICENSE-streamline.txt, LICENSE.txt, CREDITS.md, THIRD-PARTY.md and Dependencies.txt. The optional NVIDIA files have separate terms, installed in dlss-2.14.16 when selected. Microsoft DXC notices are in compiler.

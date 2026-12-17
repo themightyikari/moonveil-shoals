@@ -89,6 +89,12 @@ impl Skills {
     pub(in crate::island::pilot) fn chop_cost(&self) -> f32 {
         1. - 0.40 * self.bonus(CHOP)
     }
+    pub(in crate::island::pilot) fn refill_air(&mut self) {
+        self.air = self.capacity();
+    }
+    pub(in crate::island::pilot) fn out_of_air(&self) -> bool {
+        self.air <= 0.
+    }
     fn capacity(&self) -> f32 {
         START_AIR + 48. * self.bonus(DIVE)
     }
@@ -225,7 +231,7 @@ impl Workshop {
         fast: bool,
         clock: f32,
     ) {
-        let depth = if c.motion.foot || c.float {
+        let depth = if c.motion.foot || c.float || awakening::in_pod(c) {
             0.
         } else {
             (c.sea() - c.eye.y).max(0.)
@@ -288,7 +294,7 @@ impl Workshop {
             };
             let s = ui.s;
             let tag = if low {
-                "Rise for air"
+                "Surface now or drown"
             } else if depth < 0.32 {
                 "Refilling"
             } else if brew {

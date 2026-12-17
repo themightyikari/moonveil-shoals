@@ -45,6 +45,7 @@ mod construction;
 mod garden;
 mod harbor;
 mod furnish;
+mod awakening;
 mod borough;
 mod interiors;
 mod joinery;

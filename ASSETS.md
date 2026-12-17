@@ -1,4 +1,4 @@
-# Artwork in Shoals 45.4
+# Artwork in Shoals 45.5
 
 The Windows installers include the art needed for the whole game. This page covers the new artwork since 32. [Credits](CREDITS.md), [software and landscape notices](THIRD-PARTY.md) and the [reserve catalogue](game/assets/woodland/Reserve.md) cover earlier material. The software license does not relicense artwork or the optional graphics runtime.
 

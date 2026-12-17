@@ -14,7 +14,7 @@ pub(super) fn beach(p: Vec3) -> bool {
     p.y < 1.28 && protected(p, 0.)
 }
 
-pub(super) fn shelf(seed: u64, x: f32, z: f32, old: f32) -> f32 {
+pub(in crate::island) fn shelf(seed: u64, x: f32, z: f32, old: f32) -> f32 {
     let (u, v) = (x - CENTRE.x, z - CENTRE.z);
     if u.abs().max(v.abs()) >= 25. {
         return old;

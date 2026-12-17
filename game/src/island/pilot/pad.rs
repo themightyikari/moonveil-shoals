@@ -93,6 +93,7 @@ pub(super) struct Gamepad {
     next: Option<Instant>,
     previous: u16,
     view_tap:bool,
+    flick_armed: bool,
     sprint: bool,
     striking: Option<Instant>,
     rotated: bool,
@@ -110,6 +111,7 @@ impl Gamepad {
         self.motion = Motion::default();
         self.previous = 0;
         self.view_tap=false;
+        self.flick_armed=false;
         self.striking = None;
         self.sprint = false;
         self.rotated = false;
@@ -120,6 +122,20 @@ impl Gamepad {
         self.selected = false;
         self.next = None;
         self.active = false;
+    }
+    // Sample the dead-zoned stick before applying camera sensitivity. Do
+    // this even in menus so a held look cannot become a new target switch.
+    fn flick(&mut self, look: Vec2) -> Option<f32> {
+        if look.length_squared() < 0.20 * 0.20 {
+            self.flick_armed = true;
+        }
+        if self.flick_armed && look.length_squared() > 0.54 * 0.54 {
+            self.flick_armed = false;
+            if look.x.abs() > look.y.abs() {
+                return Some(look.x.signum());
+            }
+        }
+        None
     }
     fn edges(&mut self, buttons: u16) -> u16 {
         let v = if self.ready {
@@ -216,11 +232,11 @@ impl Pilot {
             }
         }
         let mut edge = self.pad.edges(held);
-        // Resolve View as a modifier before invoking its tap binding. Holding
-        // it for a survey must not also save the game or hide the HUD.
+        let flick = self.pad.flick(raw.motion().look);
+        // Only open the map on a clean View tap. Chords keep their own actions.
         if self.desk.sheet.is_none() && prev == Menu::None && !self.workshop.sea.sailing() && self.book.current.spec.generator>=10 {
             if edge & VIEW !=0 { self.pad.view_tap=true;edge&=!VIEW; }
-            if held & (UP|LEFT|RIGHT|DOWN|A|B|X|LB) !=0 {self.pad.view_tap=false;}
+            if held & !VIEW !=0 {self.pad.view_tap=false;}
             if held & VIEW==0 && std::mem::take(&mut self.pad.view_tap){edge|=VIEW}
         }else{self.pad.view_tap=false;}
         self.pad.motion = Motion::default();
@@ -235,11 +251,19 @@ impl Pilot {
         }
         let has = |b: u16| edge & b != 0;
         let down = |b: u16| held & b != 0;
+        if prev == Menu::Map {
+            if has(B | VIEW | MENU) {
+                self.close_map();
+            } else {
+                if self.map.steer(m.swim, now) || has(A) { self.pad.active=true; }
+                if has(A) { self.map_press(true, now); }
+            }
+            return true;
+        }
         let layout = self.desk.layout;
         let classic = layout == 2;
         let jump = if classic { B } else { A };
         let plan = if classic { A } else { B };
-        let deep = self.book.current.spec.generator >= 5;
         let builder = self.book.current.spec.generator >= 10;
         let looking = m.look != Vec2::ZERO;
         if edge != 0 || m.swim != Vec2::ZERO || looking {
@@ -291,6 +315,10 @@ impl Pilot {
             }
             return edge != 0 || way != 0;
         }
+        if prev == Menu::None && has(VIEW) {
+            self.open_map();
+            return true;
+        }
         if prev == Menu::None && self.workshop.sea.sailing() && !has(MENU) {
             self.pad.striking = None;
             self.pad.motion = m;
@@ -322,13 +350,18 @@ impl Pilot {
             let combat = equipped && self.workshop.tool == 36;
             m.guard=combat && self.cam.motion.foot && down(LT);
             if m.guard && has(LT){self.parry()}
-            if down(VIEW) && has(Y) && self.book.current.spec.generator>=12{self.visit_town();return true}
-            if down(VIEW) && has(DOWN){self.find_trader();return true}
-            if down(VIEW) && has(LEFT){self.find_fort();return true}
-            if down(VIEW) && has(UP){self.survey();return true}
-            if down(VIEW) && has(RIGHT) {
-                self.find_hunter();
+            if down(VIEW) && has(DOWN) {self.survey();return true}
+            if has(UP) {
+                if down(VIEW) {
+                    self.camera_mode();
+                } else {
+                    self.pad.striking = None;
+                    self.build_action(if combat { Build::Toggle } else { Build::Tool(36) });
+                }
                 return true;
+            }
+            if hand && self.workshop.controls.lock.is_some() && !down(VIEW) && !has(RS | LEFT | RIGHT) {
+                if let Some(dir) = flick { self.switch_target(dir); }
             }
             if has(jump) {
                 self.workshop.controls.jump_queue = 0.15;
@@ -346,10 +379,6 @@ impl Pilot {
                 self.climb = 0;
                 self.stop_replay();
                 return edge != 0 || m.swim != Vec2::ZERO || looking;
-            }
-            if has(UP) {
-                self.camera_mode();
-                return true;
             }
             if hand && self.workshop.controls.lock.is_some() && has(LEFT | RIGHT) && !down(VIEW) {
                 self.switch_target(if has(RIGHT) { 1. } else { -1. });
@@ -447,9 +476,7 @@ impl Pilot {
             } else {
                 self.pad.rotated = false
             }
-            if has(VIEW) && tool != 36 {
-                self.action(Action::Book(Cmd::Save), window)
-            } else if has(X) {
+            if has(X) {
                 self.build_action(Build::Gate)
             } else if has(LEFT | RIGHT) {
                 let delta = if has(LEFT) { 9 } else { 1 };
@@ -520,18 +547,6 @@ impl Pilot {
             } else {
                 self.menu = Menu::None
             }
-        } else if has(X) || has(Y) {
-            if prev == Menu::World {
-                return false;
-            }
-            let to = if !deep {
-                Menu::Places
-            } else if has(X) {
-                Menu::Expedition
-            } else {
-                Menu::Finds
-            };
-            self.action(Action::Panel(to), window);
         } else if prev != Menu::None {
             let way = self.pad.nav(raw.buttons, m.swim, now);
             if self.pad.focus != Some(prev) || !self.pad.selected {
@@ -569,20 +584,6 @@ impl Pilot {
             }
         } else if has(B) && !builder {
             self.action(Action::Book(Cmd::Drift), window)
-        } else if has(UP) {
-            self.action(Action::Book(Cmd::Home), window)
-        } else if has(DOWN) && (!builder || self.cam.motion.foot) {
-            self.action(Action::Panel(Menu::World), window)
-        } else if has(LEFT) && deep {
-            self.action(Action::Pursuit(false), window)
-        } else if has(RIGHT) && deep {
-            self.action(Action::Pursuit(true), window)
-        } else if has(LB) && deep && !classic && !builder {
-            self.action(Action::Moon(self.moon_stop, false), window)
-        } else if has(RB) && deep {
-            self.action(Action::Moon(0, true), window)
-        } else if has(RS) && deep {
-            self.action(Action::Coral, window)
         } else if !self.paused {
             if looking || moving {
                 self.stop_replay()
@@ -840,11 +841,11 @@ impl WindowState {
                 return Err("View + X did not stow".into());
             }
             let view = c.workshop.camp.first;
-            tap(c, UP);
+            tap(c, VIEW | UP);
             if view == c.workshop.camp.first {
                 return Err("Camera button failed".into());
             }
-            tap(c, UP);
+            tap(c, VIEW | UP);
             tap(c, Y);
             tap(c, RB);
             tap(c, LB);
@@ -1060,12 +1061,12 @@ impl WindowState {
             step(c,0,0,0,0);
             if c.hud!=hud {return Err("Survey toggled HUD".into())}
             let prior=c.cam.eye;
-            tap(c, VIEW | LEFT);
-            if !c.cam.motion.foot || !walking::valid(c.cam) || c.cam.eye.distance(prior)<0.1 || c.hud!=hud{
-                return Err(format!("Stronghold travel failed layout {layout}"));
+            for chord in [VIEW|LEFT,VIEW|RIGHT,VIEW|DOWN,VIEW|Y,LB] {
+                tap(c,chord);
+                if c.desk.sheet.is_some(){c.sheet(None)}
+                if c.cam.eye!=prior {return Err("Controller shortcut teleported player".into())}
             }
-            eprintln!("PAD FORT PASS layout {} position {:?}",layout,c.cam.eye);
-            tap(c, VIEW | RIGHT);
+            c.find_hunter();
             tap(c, RS);
             let mark = c
                 .workshop
@@ -1123,6 +1124,39 @@ impl WindowState {
         c.pad.release();
         Ok(())
     }
+    pub(super) fn check_travel_input(&mut self) -> Result<(), String> {
+        let now=Instant::now();
+        let step=|s:&mut Self,buttons:u16| {
+            s.ctrl.controller(Raw{buttons,..Default::default()},&s.w,now);
+        };
+        let tap=|s:&mut Self,b|{step(s,b);step(s,0)};
+        let original=self.ctrl.cam.eye;
+        let layout=self.ctrl.desk.layout;
+        for idx in 0..3 {
+            self.ctrl.desk.layout=idx;
+            self.ctrl.pad.release();
+            step(self,0);
+            for key in [LB,RB,LEFT,RIGHT,VIEW|LEFT,VIEW|RIGHT,X] {tap(self,key)}
+            if self.ctrl.cam.eye!=original || self.ctrl.menu!=Menu::None {return Err("Shortcut moved the player".into())}
+            tap(self,UP);
+            if !self.ctrl.workshop.open || self.ctrl.workshop.tool!=36 {return Err("Weapon not drawn".into())}
+            tap(self,UP);
+            if self.ctrl.workshop.open{return Err("Weapon not stowed".into())}
+            tap(self,VIEW);
+            self.frame()?;
+            tap(self,A);
+            if self.ctrl.menu!=Menu::Map || self.ctrl.cam.eye!=original{return Err("Single A travelled".into())}
+            tap(self,B);
+            if self.ctrl.menu!=Menu::None{return Err("Map did not close".into())}
+        }
+        self.ctrl.desk.layout=layout;
+        self.ctrl.key(K::KeyM,true,&self.w);
+        self.ctrl.key(K::KeyM,false,&self.w);
+        self.frame()?;
+        self.ctrl.check_map_landing()?;
+        eprintln!("MAP PASS all layouts, weapon draw/stow, no instant travel, double-click to sea");
+        Ok(())
+    }
     pub(super) fn check_controller(&mut self) -> Result<(), String> {
         let now = Instant::now();
         let step = |this: &mut WindowState, b| {
@@ -1136,37 +1170,16 @@ impl WindowState {
             )
         };
         step(self, 0);
-        step(self, X);
+        step(self,VIEW);
+        step(self,0);
         self.frame()?;
-        step(self, 0);
-        if self.ctrl.menu != Menu::Expedition || !self.ctrl.pad.selected {
-            return Err("Controller did not focus the dive panel".into());
-        }
-        if !matches!(self.ctrl.hit(), Some(Action::Moon(0, false))) {
-            return Err("Expected pearl garden on opening Xbox menu".into());
-        }
-        step(self, RIGHT);
-        step(self, 0);
-        if !matches!(self.ctrl.hit(), Some(Action::Moon(1, false))) {
-            return Err("D-pad failed to select luminous cavern".into());
-        }
-        step(self, LEFT);
-        step(self, 0);
-        step(self, A);
-        step(self, 0);
-        if self.ctrl.menu != Menu::None || !self.ctrl.notice.contains(nacre::NAMES[0]) {
-            return Err("Xbox visit failed".into());
-        }
-        step(self, X);
-        self.frame()?;
-        step(self, 0);
-        step(self, DOWN);
-        step(self, 0);
-        if self.ctrl.hit().is_none() {
-            return Err("Controller focus lost".into());
-        }
-        step(self, B);
-        step(self, 0);
+        if self.ctrl.menu!=Menu::Map {return Err("View did not open the map".into())}
+        let prior=self.ctrl.cam.eye;
+        step(self,A);
+        step(self,0);
+        if self.ctrl.cam.eye!=prior || self.ctrl.menu!=Menu::Map {return Err("Single press travelled".into())}
+        step(self,B);
+        step(self,0);
         step(self, MENU);
         step(self, MENU);
         if !self.ctrl.paused {
@@ -1258,5 +1271,22 @@ mod tests {
             navigate(&grid, center(&grid[2]), RIGHT),
             Some(center(&grid[3]))
         );
+    }
+}
+
+#[cfg(test)]
+mod flick_tests {
+    use super::*;
+    #[test]
+    fn one_switch_per_deliberate_horizontal_flick() {
+        let mut pad=Gamepad::default();
+        for x in [1.,0.,0.12,0.45] { assert_eq!(pad.flick(vec2(x,0.)),None); }
+        assert_eq!(pad.flick(Vec2::X),Some(1.));
+        for x in [1.,0.51,0.8,-1.,0.21] { assert_eq!(pad.flick(vec2(x,0.)),None); }
+        pad.flick(Vec2::ZERO);
+        assert_eq!(pad.flick(-Vec2::X),Some(-1.));
+        pad.flick(Vec2::ZERO);
+        assert_eq!(pad.flick(Vec2::Y),None);
+        assert_eq!(pad.flick(Vec2::X),None);
     }
 }

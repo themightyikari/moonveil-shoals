@@ -158,7 +158,7 @@ impl Arms {
                 "Improve wood axe",
                 "Improve hoe",
                 "Improve shovel",
-                "Find dragon’s roost",
+                "Show roost on map",
                 "Weapons",
             ][row - 4]
                 .into(),
@@ -171,7 +171,7 @@ impl Arms {
                 "Fletch 12 arrows",
                 "Coat 6 arrows",
                 "Change arrow type",
-                "Find dragon’s roost",
+                "Show roost on map",
                 "Weapons",
             ][row]
                 .into(),

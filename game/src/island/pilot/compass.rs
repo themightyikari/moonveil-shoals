@@ -153,7 +153,7 @@ impl Navigator {
             );
             return;
         }
-        ui.panel(x, y, width, if sea.is_some() { 213. } else { 288. });
+        ui.panel(x, y, width, if sea.is_some() { 213. } else { 249. });
         let step = 4.;
         let left = x + 10.;
         let top = y + 38.;
@@ -385,18 +385,7 @@ impl Navigator {
         if sea.is_some() {
             return;
         }
-        ui.button(
-            x + 6.,
-            y + 208.,
-            84.,
-            35.,
-            "Temple",
-            Action::Sanctuary,
-            false,
-        );
-        ui.button(x + 94., y + 208., 84., 35., "Trench", Action::Chasm, false);
-        color(ui, x + 12., y + 220., 4., 11., 2., 0xffda7c);
-        color(ui, x + 100., y + 220., 4., 11., 2., 0x68ffff);
+        ui.button(x+6.,y+208.,width-12.,35.,"World map    M",Action::Panel(Menu::Map),false);
         let mut label_on_shore = None;
         if local.is_none() && c.motion.foot && c.eye.y < 6.4 {
             let (bed, n) = terrain::bed_contact(loc.x, loc.z);
@@ -404,21 +393,12 @@ impl Navigator {
                 label_on_shore = coast.sample(bed, n.y);
             }
         }
-        ui.button(
-            x + 6.,
-            y + 247.,
-            width - 12.,
-            35.,
-            "Beach",
-            Action::Beach,
-            label_on_shore.is_some(),
-        );
         if let Some(b) = label_on_shore {
-            ui.panel(x, y + 293., width, 31.);
-            ui.label(x + 10., y + 300., 14., true, 0xffe8b8, b.kind.name());
+            ui.panel(x, y + 254., width, 31.);
+            ui.label(x + 10., y + 261., 14., true, 0xffe8b8, b.kind.name());
         }
         if let Some(place) = local {
-            ui.panel(x, y + 293., width, 31.);
+            ui.panel(x, y + 254., width, 31.);
             let mut label = place.name();
             let mut ink = 0xffdfac;
             if let Some(idx) = active {
@@ -431,7 +411,7 @@ impl Navigator {
                     }
                 }
             }
-            ui.label(x + 10., y + 300., 14., true, ink, label);
+            ui.label(x + 10., y + 261., 14., true, ink, label);
         }
     }
 }

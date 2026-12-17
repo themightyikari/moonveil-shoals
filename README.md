@@ -4,11 +4,19 @@
 
 <p align="center"><a href="https://themightyikari.github.io/moonveil-shoals/#town"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gullwatch/vista-castle.png"><img src="docs/gullwatch/castle.webp" alt="Flying over the tiled roofs of Gullwatch Castle toward the sea. Watch the town film." width="100%"></picture></a></p>
 
-**[Download Shoals 45.4 for Windows x64](https://github.com/themightyikari/moonveil-shoals/releases/download/v0.45.4/Moonveil-Shoals-45-Setup-x64.exe)**　 ·　 **[Setup with optional DLSS](https://github.com/themightyikari/moonveil-shoals/releases/download/v0.45.4/Moonveil-Shoals-45-Setup-x64-with-DLSS.exe)**　 ·　 [Release notes and checksums](https://github.com/themightyikari/moonveil-shoals/releases/tag/v0.45.4)
+**[Download Shoals 45.5 for Windows x64](https://github.com/themightyikari/moonveil-shoals/releases/download/v0.45.5/Moonveil-Shoals-45-Setup-x64.exe)**　 ·　 **[Setup with optional DLSS](https://github.com/themightyikari/moonveil-shoals/releases/download/v0.45.5/Moonveil-Shoals-45-Setup-x64-with-DLSS.exe)**　 ·　 [Release notes and checksums](https://github.com/themightyikari/moonveil-shoals/releases/tag/v0.45.5)
 
 You wake up in Gullwatch Castle with a chest under the window and a view of the town. Follow the lane to the smithy, take a boat out through the channel or head down to the beach. The first stone you pick up can go into a campfire. The first fish you catch can help you improve a workbench.
 
 Both installers contain the complete game. Choose **Standard** or **optional DLSS** if you want the extra NVIDIA runtime for a compatible RTX card. Setup asks before installing DLSS. Windows may show an unknown publisher warning because the installers are unsigned. Open **Moonveil Shoals** from Start. No compiler or separate content download is needed to play.
+
+## Playing 45.5
+
+Use **D-pad Up** to draw or stow your weapon. Press the right stick to lock on. Flick it left or right to switch to another enemy within seven metres. Release the stick between switches.
+
+Tap **View** or press **M** for the world map. Double-click to teleport. On a controller, move the cursor with the left stick and double-tap **A**. Press **B** to close the map. Hold **View** and tap **Up** to change camera.
+
+Watch the air meter. At zero air you drown and leave a recovery pack. For a fresh underwater start, choose **The Awakening** from the Shoals Start menu folder. The regular shortcut keeps your existing save.
 
 ## Castle walks and gardens in 45.4
 
@@ -16,7 +24,7 @@ Both installers contain the complete game. Choose **Standard** or **optional DLS
 
 Climb the stairs beside the outer wall. Follow the battlements as they bend along the hillside, then look down into the gardens. At street level the short branches of paving lead to stalls, seating and work areas. Shore grass keeps clear of the stone.
 
-Older worlds keep their streets and buildings. Create a new world with **N** to see these changes. Use **Shift+N** to visit the settlements, **O** to reopen another world and **Backspace** to save a screenshot.
+Older worlds keep their streets and buildings. Create a new world with **N** to see these changes. Use **M** to find towns on the map, **O** to reopen another world and **Backspace** to save a screenshot.
 
 ## A morning in Gullwatch
 
@@ -50,7 +58,10 @@ Open **Inventory → Sailing** and choose **Take the cutter**. Stow a tool, try 
 | Interact | E | X |
 | Building plans | Tab | B |
 | Jump | Space | A |
+| Draw weapon | 5 | D-pad Up |
 | Lock on | L | Right stick click |
+| Switch target | Left or right arrow | Flick right stick left or right |
+| Map | M | View |
 | Guard or parry | Q | LT |
 | Light or heavy attack | Enter or R | RB or RT |
 | Pause or send feedback | P | Menu |

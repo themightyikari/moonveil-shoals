@@ -21,7 +21,11 @@ fn resident(b: &County, p: Vec3) -> Option<(u64, usize)> {
         })
         .map(|l| (l.id, l.trade()))
 }
+fn on_loan(p:Vec3)->bool {
+    awakening::active() && p.distance(awakening::at(16.41,awakening::DECK,-0.95))<0.12 && !awakening::memory().shelter
+}
 pub(in crate::island) fn bed_hint(p: Vec3) -> String {
+    if on_loan(p){return "Ask Neri on the pier about shelter".into()}
     COUNTY.with_borrow(|b| {
         if let Some((id, role)) = resident(b, p) {
             format!("Bed belongs to {}", owner_in(b, id, role))
@@ -33,6 +37,7 @@ pub(in crate::island) fn bed_hint(p: Vec3) -> String {
     })
 }
 pub(in crate::island) fn claim_bed(p: Vec3) -> Result<(), String> {
+    if on_loan(p){return Err("Ask Neri on the pier about shelter".into())}
     COUNTY.with_borrow_mut(|b| {
         if let Some((id, role)) = resident(b, p) {
             return Err(format!("This bed belongs to {}", owner_in(b, id, role)));

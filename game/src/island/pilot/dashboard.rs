@@ -171,23 +171,16 @@ const HOME: [&str; 10] = [
     "Building plans",
     "Save world",
     "Worlds",
-    "Travel",
-    "Dives & wildlife",
+    "World map",
+    "Draw / stow weapon",
     "Hide controls",
     "Report a bug",
     "Share feedback",
     "Quit to desktop",
 ];
 const GUIDE: [&str; 10] = [
-    "Find a tree",
-    "Find a shore",
-    "Return to camp",
-    "Landmarks",
-    "Drift",
-    "Weather",
-    "Next stronghold",
-    "Climb to a vault",
-    "Meet a trader","Find an ore seam",
+    "Woodcutting", "Shorelines", "Setting up camp", "World map", "Swimming",
+    "Shelter", "Strongholds", "Climbing", "Trading", "Mining",
 ];
 const VIDEO: [&str; 6] = [
     "Frame generation",
@@ -604,11 +597,8 @@ impl Pilot {
                             let old=self.workshop.arms.page;
                             if matches!(old,1|2)&&i==8 {
                                 if let Some(c)=garrison::sites::dragon(self.cam){
-                                    self.sheet(None);self.travel(c);
-                                    self.workshop.bag.sitting=None;
-                                    self.workshop.open=true;self.workshop.choose(36,c);
-                                    self.workshop.controls=Default::default();
-                                    self.tell("Defeat the dragon and search its hoard for a storm heart.".into());
+                                    self.sheet(None);
+                                    self.mark_roost(c.eye);
                                 }else{self.workshop.bag.notice="No accessible roost in this world.".into()}
                             }else{
                                 let(msg,equip)=self.workshop.armory(i,self.cam);
@@ -699,24 +689,8 @@ impl Pilot {
                             _ => self.action(Action::Full, w),
                         },
                         3 => {
-                            self.sheet(None);
-                            match i {
-                                0..=2 => {
-                                    if !self.workshop.open {
-                                        self.build_action(Build::Toggle)
-                                    }
-                                    self.build_action([Build::Tree, Build::Shore, Build::Camp][i])
-                                }
-                                3 => self.action(Action::Panel(Menu::Finds), w),
-                                4 => {
-                                    self.workshop.open = false;
-                                    self.action(Action::Book(worlds::Cmd::Drift), w)
-                                }
-                                6 => self.find_fort(),
-                                7 => self.find_vault(),
-                                8 => self.find_trader(),9 => self.find_vein(),
-                                _ => self.action(Action::Panel(Menu::Climate), w),
-                            }
+                            // Reading a guide must never move the player.
+                            if i == 3 { self.sheet(None); self.open_map(); }
                         }
                         _ if matches!(i,7|8) => {
                             let spec = self.book.current.spec;
@@ -732,8 +706,8 @@ impl Pilot {
                                 1 => self.desk_action(Cmd::Plans, w),
                                 2 => self.action(Action::Book(worlds::Cmd::Save), w),
                                 3 => self.action(Action::Panel(Menu::World), w),
-                                4 => self.action(Action::Panel(Menu::Places), w),
-                                5 => self.action(Action::Panel(Menu::Expedition), w),
+                                4 => self.open_map(),
+                                5 => self.build_action(if self.workshop.open && self.workshop.tool==36 {Build::Toggle} else {Build::Tool(36)}),
                                 6 => {
                                     self.workshop.open = false;
                                     self.action(Action::Show, w)
@@ -1344,13 +1318,13 @@ impl Desk {
                 label(ui,281.,&format!("Malachite {}    Hematite {}    Silver {}",p.ore[0],p.ore[1],p.ore[2]));
                 label(ui,312.,&format!("Copper {}    Hardwood {}    Hide {}    Fangs {}",p.copper,p.wood,work.herd.hide,p.fang));
                 label(ui,344.,&format!("Comfort {}    Rested {} seconds",work.comfort(eye),p.rested as u32));
-                label(ui,381.,"Field guide   /   Find an ore seam");
+                label(ui,381.,"Field guide   /   Mining");
                 label(ui,409.,"Green first. Dig under the outcrop for more.");
             }else{
                 let night=crate::island::borough::life::night();
                 let intro=if night{"Shops are closed"}else{"Find a trader"};
                 ui.label(right,y+126.,23.,true,SEA,shop.as_ref().map_or(intro,|s|s.title));
-                label(ui,171.,shop.as_ref().map_or("View + Down or Shift+T visits a trader.",|s|s.greeting));
+                label(ui,171.,shop.as_ref().map_or("Look for a gold town marker on the world map.",|s|s.greeting));
                 label(ui,207.,&format!("Purse    {} coins     Health    {} / 100",p.coins,work.herd.hp));
                 label(ui,235.,&format!("Logs {}    Stone {}    Hide {}    Kelp {}",work.timber,work.bag.stone,work.herd.hide,work.tides[0]));
                 if let Some(shop)=shop {
@@ -1370,7 +1344,7 @@ impl Desk {
                     label(ui,312.,"Enter a shop or meet its owner by the door.");
                     label(ui,345.,"Each shop takes one work order at a time.");
                     if crate::island::world::active().generator>=12{
-                        label(ui,368.,"View + Y or Shift+N visits the next town.");
+                        label(ui,368.,"View or M opens the world map.");
                     }
                     if let Some(order)=work.order_locator(eye) {label(ui,391.,&order);}
                 }
@@ -1628,7 +1602,8 @@ impl Desk {
                     ("", "Or use Left Alt on the keyboard."),
                 ],
                 1 => &[
-                    ("Move / look", "Left stick / right stick"),
+                    ("Weapon", "Up to draw or stow. Flick RS to switch."),
+                    ("Camera", "View + Up or F1"),
                     ("Run / jump", if info==2 {"LS / B"} else {"LS / A"}),
                     ("Interact / gate", if info == 2 { "X  /  A" } else { b.use_key }),
                     ("Inventory", "Y or I     then LB or Q for Food"),
@@ -1649,9 +1624,18 @@ impl Desk {
                     ("Window", "Use a smaller size for more headroom."),
                     ("", "Full screen uses the desktop size."),
                 ],
-                3 if self.focus>=8 => &[("Trader","View + Down   /   Shift+T"),("Towns","View + Y   /   Shift+N"),("Trades","Use X or E beside the green light."),("Mining","Find a seam with Shift+J. Aim low."),("","Equip the pick to break ore."),("Bench","Open Inventory, then Bench."),("Fangs","Recover them from fallen guards."),("Rest","Claim a sheltered bed, then use it to sleep.")],
+                3 if matches!(self.focus,1|3|4) => &[
+                    ("Map", "Open with M or tap View."),
+                    ("Travel", "Double-click a clear landing spot."),
+                    ("Controller", "Move with LS. Double-tap A."),
+                    ("Close", "B, View, right-click or Esc."),
+                    ("Dive", "Hold LT or C to descend."),
+                    ("Air", "Surface before you run out or die."),
+                    ("Rise", "Hold jump. Walk onto shallow sand."),
+                ],
+                3 if self.focus>=8 => &[("Trader","Look for a shop in town."),("Towns","Gold on the world map"),("Trades","Use X or E beside the green light."),("Mining","Look for seams in the rock. Aim low."),("","Equip the pick to break ore."),("Bench","Open Inventory, then Bench."),("Fangs","Recover them from fallen guards."),("Rest","Claim a sheltered bed, then use it to sleep.")],
                 3 if self.focus>=6 => &[
-                    ("Next site", "View + Left   /   Shift+G"),
+                    ("Map", "View or M"),
                     ("Red rings", "Enemy camps on the local map"),
                     ("Lock", "RS or L within seven metres"),
                     ("Chest", "Clear the guards, then X or E."),
@@ -1663,7 +1647,7 @@ impl Desk {
                     ("", "in the choir for a tideglass edge."),
                 ],
                 3 => &[
-                    ("01   Timber", "Use Find a tree, then strike the trunk."),
+                    ("01   Timber", "Use the axe to strike a tree."),
                     ("", "Cut trunk, split logs, pick up wood."),
                     ("02   Soil", "Dig away plants or level a clear spot."),
                     ("03   Hammer", "In Plans, press 0 or Y to equip."),
@@ -1685,8 +1669,8 @@ impl Desk {
                     ("Jump / rise", b.jump),
                     ("Building plans", if info == 2 { "A or Tab    then Y or 0 for hammer" } else { "B or Tab    then Y or 0 for hammer" }),
                     ("Place / remove", &tools),
-                    ("Turn piece", b.rotate),
-                    ("Stow", "View + X    or    B on keyboard"),
+                    ("Weapon", "D-pad Up to draw or stow"),
+                    ("Map", "View or M. Double-tap A or double-click."),
                 ],
             };
             for (i, (k, v)) in pairs.iter().enumerate() {
