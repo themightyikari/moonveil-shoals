@@ -810,6 +810,13 @@ pub(super) fn threat(_c: Camera) -> Option<Vec3> {
 pub(super) fn warning() -> Option<&'static str> {
     BAND.with_borrow(|s| s.warning)
 }
+pub(super) fn lock_candidates(mut emit: impl FnMut(u64,Vec3)) {
+    BAND.with_borrow(|s| {
+        for e in &s.members {
+            if e.hp > 0 { emit(e.id(),e.center()); }
+        }
+    });
+}
 pub(super) fn acquire(c: Camera) -> Option<u64> {
     BAND.with_borrow(|s| {
         s.members

@@ -520,6 +520,13 @@ pub(super) fn threat(c: Camera) -> Option<Vec3> {
 pub(super) fn warning() -> Option<&'static str> {
     WEB.with_borrow(|s| s.warning)
 }
+pub(super) fn lock_candidates(mut emit: impl FnMut(u64,Vec3)) {
+    WEB.with_borrow(|s| {
+        for h in &s.hunters {
+            if h.hp > 0 { emit(h.id,h.center()); }
+        }
+    });
+}
 pub(super) fn acquire(c: Camera) -> Option<u64> {
     WEB.with_borrow(|s| {
         s.hunters

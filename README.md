@@ -85,7 +85,7 @@ The 38 new plans cover outdoor kitchens, storage, shelters and lighting. Shore b
 
 ## Explore the reefs
 
-Press **F12 → Habitats** to choose a dive. Press **Page Down** for another habitat or select the same one again to look for another site. **N** creates a world. Try seeds **405** and **2036**. The films and dive gallery below are from the earlier exploration preview. The playable coastline and animal placement have changed since those recordings.
+Press **M** for the full chart and double-click to travel to a dive site. **N** creates a world. Try seeds **405** and **2036**. The films and dive gallery below are from the earlier exploration preview. The playable coastline and animal placement have changed since those recordings.
 
 <p align="center"><a href="https://themightyikari.github.io/moonveil-shoals/#film"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/film/cover.jpg"><img width="100%" src="docs/film/shoals.webp" alt="Moonveil, Lagoon, Mid-Pacific and the underwater court on 693417"></picture></a></p>
 

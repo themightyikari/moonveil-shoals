@@ -14,7 +14,7 @@ mod hunt;
 mod renewal;
 mod review;
 pub(super) use hunt::{
-    acquire, count, draw, focus, near_snap, prompt, separate, strike, take, telegraphs, tick,
+    acquire, lock_candidates, count, draw, focus, near_snap, prompt, separate, strike, take, telegraphs, tick,
     tracked,
 };
 pub(super) use renewal::rest;

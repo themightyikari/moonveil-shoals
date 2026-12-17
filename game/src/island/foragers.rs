@@ -623,6 +623,9 @@ impl Herd {
         }
         event.eaten
     }
+    pub fn lock_candidates(&self, mut emit: impl FnMut(u64,Vec3)) {
+        for b in &self.live { emit(b.id,b.p + Y * 0.59); }
+    }
     pub fn acquire(&self, c: Camera) -> Option<u64> {
         self.live
             .iter()

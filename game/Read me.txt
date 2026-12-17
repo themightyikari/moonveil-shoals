@@ -217,13 +217,11 @@ Select Shore to find room for a first floor. Camp returns to your most recent fl
 
 Use the map at the upper right. Shift + M cycles between an 82 m local view, a 246 m overview and a hidden map. North stays at the top. The white pointer shows your heading and small dots mark recent positions. Press H to bring the controls back if hidden.
 
-Select Beach under the map to land at the water’s edge. Press it again to visit the other shore habitats in this world. The labels under the map identify Shell shallows, High tide line, Grass dunes and Shingle cove. Walk up from the water and look for the line of washed kelp and driftwood. Taller grass and bushes grow farther back, where the waves reach less often. A rocky headland can interrupt a beach.
 
 Cross the water, then look for openings on either side of the first altar. Take the stairs up to the high gallery or down to the tidal crypt. Both wings reconnect in the round hall. From there, climb to the last shrine. The layout and the side with the high gallery vary by temple. On the local map, amber shows high passages, pale stone shows the main floor and turquoise shows low passages.
 
 Grass height and color change as you cross the hills. Look for flowers on gentler slopes with soil, especially below the highest ridges. Use M to open Places, pick a numbered island and try the Open plain, Alpine meadow or Fern gully.
 
-Select Trench to visit a deep passage. Swim along the turquoise line on the map. Look for light through openings in the roof. Press the same button again to move to another entrance.
 
 New geography appears on current generation worlds. Try 693417 for three islands and all three temple designs. Use N to create a fresh world, O to open your library and F5 to save.
 
@@ -231,14 +229,7 @@ Visual detail adjusts automatically to the size of objects on screen. Zooming in
 
 Drag to look. WASD walks or swims. Space jumps ashore or rises in the water.
 Hold Shift to run or swim faster. Use C to dive. Walk off the stone quay to plunge into the channel.
-M opens Places. Choose a numbered pin on the chart to see its 22 stops and Land wildlife. Enter cycles through destinations. Home returns to your saved home.
-Choose Caves in Places to visit the root caverns, limestone halls, pearl reef caves and blackwater caves.
 Explore the side passages near Amber court and Moss gate. Seed 2036 has all five cave layouts.
-Centre a moth at Moth roost or a minnow at Bell gardens to read its activity. F5 saves its memories.
-Try Summit to see the shape of the island. Use Spring steps to enter a cave, then cross the water and walk out at Root grotto. At the junction you can swim to the older cave system.
-Animal visits show a number and activity. The save keeps your encounters, feeding grounds, learned caution and family ties.
-F12 opens the Dives and wildlife panel. Choose Habitats to find the sites in the gallery.
-Page Down and Page Up change habitat. Insert shows field notes.
 Backspace saves a PNG and camera information to Pictures / Moonveil.
 N creates a world. F5 saves it. O opens your library. P pauses.
 

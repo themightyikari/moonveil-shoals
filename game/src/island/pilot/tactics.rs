@@ -148,54 +148,76 @@ impl Combat {
     }
 }
 
+// Only enumerate on a switch edge. A best-per-species ray query can hide a
+// second enemy behind the score of the current one even when both are visible.
+fn switch_cost(delta:Vec3, forward:Vec3, dir:f32) -> Option<f32> {
+    if !within_range(delta,false) { return None; }
+    let unit=delta.try_normalize()?;
+    let side=dir*unit.dot(forward.cross(Vec3::Y));
+    let front=unit.dot(forward);
+    if side<0.012 || front < -0.04 {return None}
+    Some(side.atan2(front) + 0.035 * delta.length() + 0.14 * unit.y.abs())
+}
 impl Workshop {
+    fn adjacent(&self,c:Camera,dir:f32)->Option<(Kind,u64,Vec3)> {
+        let forward=self.controls.facing(c);
+        let mut pool=Vec::new();
+        let mut add=|kind,id,pos| {
+            if self.controls.kind==kind && self.controls.lock==Some(id) {return}
+            if let Some(cost)=switch_cost(pos-c.eye,forward,dir) {
+                pool.push((cost,kind,id));
+            }
+        };
+        self.herd.lock_candidates(|id,p|add(Boar,id,p));
+        salvage::lock_candidates(|id,p|add(Crab,id,p));
+        garrison::lock_candidates(|id,p|add(Guard,id,p));
+        spider::lock_candidates(|id,p|add(Spider,id,p));
+        quarry::lock_candidates(c.eye,|id,p|add(Wild,id,p));
+        if let Some(id)=roost::acquire(c) {
+            if let Some((p,_,_))=Sentry.track(&self.herd,id,c) {add(Sentry,id,p)}
+        }
+        pool.sort_by(|a,b|a.0.total_cmp(&b.0));
+        pool.into_iter().find_map(|(_,kind,id)| {
+            let (p,hp,_)=kind.track(&self.herd,id,c)?;
+            (hp>0. && within_range(p-c.eye,false)).then_some((kind,id,p))
+        })
+    }
     fn pick(&self, c: Camera, dir: f32) -> Option<(Kind, u64, Vec3)> {
+        if dir!=0. {return self.adjacent(c,dir)}
         let mut best = None;
         let mut score = f32::NEG_INFINITY;
-        let flat = self.controls.facing(c);
-        let right = flat.cross(Vec3::Y);
-        for &angle in if dir == 0. {
-            &[0.][..]
-        } else {
-            &[0., 0.36, 0.75, 1.12, 1.52][..]
-        } {
-            let mut aim = c;
-            aim.yaw += dir * angle;
-            for (kind, id) in [
-                (Boar, self.herd.acquire(aim)),
-                (Crab, salvage::acquire(aim)),
-                (Sentry, roost::acquire(aim)),
-                (Guard, garrison::acquire(aim)),
-                (Spider, spider::acquire(aim)),
-                (Wild, quarry::acquire(aim)),
-            ] {
-                let Some(id) = id else { continue };
-                if self.controls.lock == Some(id) && kind == self.controls.kind {
-                    continue;
-                }
-                let Some((p, _, warning)) = kind.track(&self.herd, id, c) else {
-                    continue;
+        let aim=c;
+        for (kind, id) in [
+            (Boar, self.herd.acquire(aim)),
+            (Crab, salvage::acquire(aim)),
+            (Sentry, roost::acquire(aim)),
+            (Guard, garrison::acquire(aim)),
+            (Spider, spider::acquire(aim)),
+            (Wild, quarry::acquire(aim)),
+        ] {
+            let Some(id) = id else { continue };
+            if self.controls.lock == Some(id) && kind == self.controls.kind {
+                continue;
+            }
+            let Some((p, _, warning)) = kind.track(&self.herd, id, c) else {
+                continue;
+            };
+            let d = p - c.eye;
+            if !within_range(d, false) {
+                continue;
+            }
+            let n = d.normalize_or_zero();
+            let s = n.dot(c.dir()) * 11. - d.length() * 0.34
+                + if warning {
+                    2.6
+                } else if kind == Sentry {
+                    1.2
+                } else {
+                    0.
                 };
-                let d = p - c.eye;
-                if !within_range(d, false) {
-                    continue;
-                }
-                let n = d.normalize_or_zero();
-                if dir != 0. && dir * n.dot(right) < 0.035 {
-                    continue;
-                }
-                let s = n.dot(c.dir()) * 11. - d.length() * 0.34
-                    + if warning {
-                        2.6
-                    } else if kind == Sentry {
-                        1.2
-                    } else {
-                        0.
-                    };
-                if s > score {
-                    best = Some((kind, id, p));
-                    score = s
-                }
+            if s > score {
+                best = Some((kind, id, p));
+                score = s
             }
         }
         best
@@ -326,6 +348,15 @@ impl Pilot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn flick_prefers_the_adjacent_visible_side_and_respects_depth() {
+        let right=|p|switch_cost(p,-Vec3::Z,1.);
+        assert!(right(vec3(1.,0.,-3.)).unwrap()<right(vec3(3.,0.,-2.)).unwrap());
+        assert!(right(vec3(-1.,0.,-3.)).is_none());
+        assert!(right(vec3(1.,0.,3.)).is_none());
+        assert!(right(vec3(1.,7.,-1.)).is_none());
+        assert!(switch_cost(vec3(-1.,0.,-3.),-Vec3::Z,-1.).is_some());
+    }
     #[test]
     fn lock_limits_include_depth_and_allow_retreat() {
         for axis in [Vec3::X, Vec3::Y, -Vec3::Z] {

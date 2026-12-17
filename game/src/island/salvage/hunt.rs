@@ -334,6 +334,13 @@ impl Book {
         best
     }
 }
+pub(in crate::island) fn lock_candidates(mut emit: impl FnMut(u64,Vec3)) {
+    BOOK.with_borrow(|b| {
+        for (_,s) in b.live() {
+            if s.id & WALKER != 0 && b.intact(s.id) { emit(s.id,s.pivot()); }
+        }
+    });
+}
 pub(in crate::island) fn acquire(c: Camera) -> Option<u64> {
     BOOK.with_borrow(|b| b.target(c, None, true).map(|(_, s, _)| s.id))
 }

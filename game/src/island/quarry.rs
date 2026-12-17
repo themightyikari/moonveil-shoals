@@ -310,6 +310,11 @@ pub(super) fn name(id: u64) -> &'static str {
 pub(super) fn sea_target(id: u64) -> bool {
     matches!(id & !MASK, SWIM | REEF) && name(id) != "Tern"
 }
+pub(super) fn lock_candidates(eye: Vec3, mut emit: impl FnMut(u64,Vec3)) {
+    POOL.with_borrow(|b| {
+        for a in b.bodies() { emit(a.id,a.nearest(eye)); }
+    });
+}
 pub(super) fn acquire(c: Camera) -> Option<u64> {
     POOL.with_borrow(|b| b.closest(c, 17.).map(|a| a.id))
 }
