@@ -113,7 +113,22 @@ impl Book {
             false,
         );
         ui.boxfill(x + 119., y + 18., 8., 8., 4., atlas::INK[k], 1.);
-        ui.label(x + 135., y + 13., 14., true, WHITE, atlas::NAMES[k]);
+        ui.label(
+            x + 135.,
+            y + 13.,
+            14.,
+            true,
+            WHITE,
+            if c.motion.foot {
+                if crate::island::temples::nearby(c.eye).is_some() {
+                    "Temple"
+                } else {
+                    "Island"
+                }
+            } else {
+                atlas::NAMES[k]
+            },
+        );
         let outer = c.eye.x.abs().max(c.eye.z.abs())
             > if self.current.spec.generator >= 4 {
                 932.

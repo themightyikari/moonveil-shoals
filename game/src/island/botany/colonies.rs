@@ -235,7 +235,7 @@ fn ledge_surface(m: &mut Mesh, first: usize, origin: Vec3) {
             .sqrt();
         let n = (width / GRID).ceil().max(1.) as i32;
         let swing = |v: &super::super::Vertex| {
-            if v.mat == CORAL {
+            if (CORAL..CORAL + 0.01).contains(&v.mat) {
                 1.124 * v.motion[0].abs()
             } else {
                 0.
@@ -287,8 +287,45 @@ fn field_color(col: [f32; 4]) -> Vec3 {
         col[2].max(0.).sqrt(),
     )
 }
+// Static specimens keep all four motion components. Use the fractional
+// material slots between rigid coral and the 6.03125 jelly pass instead.
+pub(super) fn tissue(family: u8) -> f32 {
+    CORAL + family as f32 / 1024.
+}
+
+fn surface_kind(kind: Specimen) -> f32 {
+    match kind {
+        Colony(Antler | Table) => tissue(1),
+        Colony(Lace) | Veil => tissue(2),
+        Colony(Plume) | Leaf | Pen => tissue(3),
+        Jewel | Bell => tissue(4),
+        Colony(Chimney | Chalice) => tissue(5),
+        Colony(Torch | Rose) => tissue(6),
+        Colony(Dome) => tissue(7),
+        Scallop | Dollar | Turban => SHELL,
+        Rock(_, _) => CORAL,
+    }
+}
+
+#[test]
+fn reef_colony_materials_cannot_overlap_jellies_or_shells() {
+    for bed in BEDS {
+        for specimen in bed.crops.into_iter().chain(bed.edge) {
+            let mat = surface_kind(specimen);
+            match specimen {
+                Scallop | Dollar | Turban => assert_eq!(mat, SHELL),
+                _ => assert!((CORAL..CORAL + 0.01).contains(&mat)),
+            }
+        }
+    }
+    for family in 0..=7 {
+        assert_eq!((tissue(family) - CORAL) * 1024., family as f32);
+    }
+}
+
 fn place(m: &mut Mesh, kind: Specimen, p: Vec3, r: f32, tilt: Quat, dye: Habitat, g: &mut Rng) {
-    let shell = matches!(kind, Scallop | Dollar | Turban);
+    let material = surface_kind(kind);
+    let shell = material == SHELL;
     let pigment = dye.pigment[g.below(6)];
     let tip = dye.tips[g.below(4)];
     let (v, i) = island_specimen(kind, g.next_u64(), pigment, tip);
@@ -350,11 +387,26 @@ fn place(m: &mut Mesh, kind: Specimen, p: Vec3, r: f32, tilt: Quat, dye: Habitat
             let ribs = (t * 41. + 15. * local.dot(direction) / r).cos();
             color = color.lerp(bone, (0.27 + 0.45 * trunk) * (0.91 + 0.09 * ribs));
         }
+        if !shell {
+            // Variegation follows the skeleton in the frame of the colony.
+            let u = local.dot(direction) / r;
+            let v = local.dot(direction.cross(Y)) / r;
+            let ripple = (u * 17. + v * 3. + y * 9.).sin();
+            let bands = (21. * y + 5. * u + 1.8 * ripple).cos();
+            let mineral = (0.5 + 0.5 * bands).powi(4);
+            let ridge = if matches!(kind, Colony(Dome | Chalice | Rose)) {
+                0.31
+            } else {
+                0.11
+            };
+            color = color.lerp(bone, ridge * mineral)
+                * (0.914 + 0.081 * ripple + 0.056 * bands + 0.17 * y);
+        }
         m.v(
             pos,
             n,
             color,
-            if shell { SHELL } else { CORAL },
+            material,
             if shell {
                 0.99
             } else {

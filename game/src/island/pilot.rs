@@ -1,5 +1,12 @@
 use super::*;
 mod climate;
+mod workshop;
+mod survival;
+mod dashboard;
+pub(super) use workshop::review_site;
+use workshop::Command as Build;
+mod compass;
+pub(super) use compass::beach_arrival;
 mod dives;
 mod pad;
 mod phase;
@@ -25,6 +32,8 @@ enum Menu {
     None,
     World,
     Places,
+    Herds(usize),
+    Caves(usize),
     Finds,
     Expedition,
     Habitats,
@@ -35,9 +44,19 @@ enum Menu {
 }
 #[derive(Clone, Copy)]
 enum Action {
+    Desk(dashboard::Cmd),
+    Build(Build),
+    ScaleMap,
+    Sanctuary,
+    Chasm,
+    Beach,
     Book(Cmd),
     Panel(Menu),
     Go(usize),
+    Island(usize),
+    SelectIsland(usize),
+    Cavern(usize, usize),
+    LandAnimal(usize, usize),
     Visit(usize, bool),
     Forage,
     Residents,
@@ -104,6 +123,9 @@ const SKY: [&str; 3] = ["Passing rain", "Rain", "Clear"];
 const HOUR: [&str; 3] = ["Day", "Sunset", "Night"];
 pub(super) struct Pilot {
     book: Book,
+    desk: dashboard::Desk,
+    workshop: workshop::Workshop,
+    nav: compass::Navigator,
     cam: Camera,
     keys: HashSet<K>,
     cursor: Vec2,
@@ -112,6 +134,11 @@ pub(super) struct Pilot {
     menu: Menu,
     hud: bool,
     hits: Vec<Hit>,
+    island_stop: usize,
+    selected_island: usize,
+    land_scout: Option<(usize, usize)>,
+    closeup: bool,
+    watching_land: Option<(&'static str, &'static str)>,
     recent_foragers: Vec<Vec3>,
     lagoon_stop: usize,
     ruin_stop: usize,
@@ -148,6 +175,9 @@ impl Pilot {
     pub(super) fn new() -> Self {
         Self {
             book: Book::init(),
+            desk: Default::default(),
+            workshop: Default::default(),
+            nav: Default::default(),
             cam: world::active().start(0),
             keys: HashSet::new(),
             cursor: Vec2::splat(-10.),
@@ -156,6 +186,11 @@ impl Pilot {
             menu: Menu::None,
             hud: true,
             hits: Vec::new(),
+            island_stop: 0,
+            selected_island: 0,
+            land_scout: None,
+            closeup: false,
+            watching_land: None,
             recent_foragers: Vec::with_capacity(6),
             lagoon_stop: 0,
             ruin_stop: 0,
@@ -252,6 +287,8 @@ impl Pilot {
             self.stop_replay();
         }
         match a {
+            Action::Desk(a)=>self.desk_action(a,window),
+            Action::Build(a) => self.build_action(a),
             Action::Book(c) => {
                 if matches!(c, Cmd::Tab(_)) && self.menu != Menu::World {
                     self.menu_worlds();
@@ -259,7 +296,54 @@ impl Pilot {
                 self.invoke(c);
             }
             Action::Panel(Menu::World) => self.menu_worlds(),
+            Action::Panel(Menu::Places) => {
+                if let Menu::Herds(id) | Menu::Caves(id) = self.menu {
+                    self.selected_island = id;
+                } else if self.book.current.spec.generator >= 10 {
+                    self.selected_island = atoll::islands(self.book.current.spec.seed)
+                        .into_iter()
+                        .min_by(|a, b| {
+                            self.cam
+                                .eye
+                                .distance_squared(a.o)
+                                .total_cmp(&self.cam.eye.distance_squared(b.o))
+                        })
+                        .map_or(0, |m| m.id);
+                }
+                self.toggle(Menu::Places);
+            }
+            Action::SelectIsland(id) => self.selected_island = id,
             Action::Panel(m) => self.toggle(m),
+            Action::LandAnimal(id, kind) => {
+                self.menu = Menu::None;
+                self.land_scout = Some((id, kind));
+            }
+            Action::Cavern(id, k) => {
+                let island = atoll::islands(self.book.current.spec.seed)[id];
+                let cam = caverns::view(self.cam, island, k);
+                self.travel(cam);
+                self.selected_island = id;
+                self.tell(format!(
+                    "Island {}     ·     {}     ·     {}",
+                    id + 1,
+                    caverns::DISTRICTS[k / 3],
+                    caverns::SITES[k]
+                ));
+            }
+            Action::Island(i) => {
+                let view = atoll::view(self.cam, i);
+                self.travel(view);
+                self.island_stop = (i + 1) % atoll::stops();
+                let (id, k) = atoll::decode(i);
+                let m = atoll::islands(self.book.current.spec.seed)[id];
+                self.selected_island = id;
+                self.tell(format!(
+                    "Island {}    ·    {}    ·    {}    ·    Enter for next stop",
+                    id + 1,
+                    m.form().name(),
+                    destination(id, k)
+                ));
+            }
             Action::Ember(stop, next) => {
                 if let Some((view, i, count)) = caldera::visit(self.cam, stop, next, None) {
                     self.travel(view);
@@ -614,6 +698,10 @@ impl Pilot {
                 self.paused = false;
                 if self.climb != 0 {
                     self.climb = 0;
+                } else if self.cam.motion.foot {
+                    if self.cam.motion.fall == 0. {
+                        self.cam.motion.fall = 4.65;
+                    }
                 } else if self.cam.float {
                     self.climb = -1;
                     self.cam.float = false;
@@ -640,6 +728,12 @@ impl Pilot {
                         "No clear approach in this world. Choose another habitat from F12.".into(),
                     );
                 }
+            }
+            Action::ScaleMap => self.nav.resize(),
+            Action::Sanctuary => self.jump_site(false),
+            Action::Chasm => self.jump_site(true),
+            Action::Beach => {
+                self.jump_beach();
             }
             Action::Snapshot => self.snapshot = true,
             Action::Record => {
@@ -671,8 +765,7 @@ impl Pilot {
                 Some(Fullscreen::Borderless(None))
             }),
             Action::Pause => {
-                self.paused = !self.paused;
-                self.vel = Vec3::ZERO;
+                self.sheet(if self.paused{None}else{Some(dashboard::Sheet::Pause)});
             }
         }
     }
@@ -684,6 +777,11 @@ impl Pilot {
         if self.book.busy() {
             return;
         }
+        if self.desk.sheet==Some(dashboard::Sheet::Plans) {
+            if matches!(k,K::KeyW|K::KeyA|K::KeyS|K::KeyD){self.keys.insert(k);return}
+            if k==K::KeyR{self.workshop.turn=(self.workshop.turn+1)%4;return}
+        }
+        if self.desk.sheet.is_some(){self.desk_key(k,w);return}
         if self.menu == Menu::World {
             self.type_key(k, None);
             return;
@@ -711,7 +809,47 @@ impl Pilot {
         if matches!(k, KeyW | KeyA | KeyS | KeyD | Space | KeyC | ControlLeft) {
             self.book.current.drift = false;
         }
+        if self.menu==Menu::None&&self.book.current.spec.generator>=10&&(!matches!(k,KeyL|F1) || !(self.keys.contains(&ShiftLeft)||self.keys.contains(&ShiftRight))) {
+            if k==F1 {self.camera_mode();return}
+            if k==KeyL {self.target();return}
+            if k==AltLeft {
+                let key=|k|self.keys.contains(&k)as u8 as f32;
+                self.dodge(vec2(key(KeyD)-key(KeyA),key(KeyW)-key(KeyS)));return
+            }
+            if k==Space {self.workshop.controls.jump_queue=0.15;}
+            if k==KeyI{self.desk_action(dashboard::Cmd::Inventory,w);return}
+            if k==Tab{self.desk_action(dashboard::Cmd::Plans,w);return}
+            if k==KeyX||k==KeyE{self.build_action(Build::Interact);return}
+            if let Some(i)=[Digit1,Digit2,Digit3,Digit4,Digit5,Digit6,Digit7,Digit8,Digit9,Digit0].iter().position(|key|*key==k){
+                self.build_action(Build::Tool(homestead::HOT[i]));return
+            }
+        }
+        if self.workshop.open && self.menu == Menu::None {
+            if k==Tab {self.desk_action(dashboard::Cmd::Plans,w);return}
+            let cmd = match k {
+                KeyQ=>Some(Build::Snap(true)),
+                KeyX=>Some(Build::Gate),
+                Escape | KeyB => Some(Build::Toggle),
+                Enter => Some(Build::Use),
+                Home => Some(Build::Camp),
+                KeyR => Some(Build::Turn),
+
+                KeyH | KeyG => Some(Build::Toggle),
+                KeyP | KeyO | KeyF | F5 | F11 | Backspace | KeyW | KeyS | KeyA | KeyD | Space
+                | KeyC | ControlLeft => None,
+                _ => return,
+            };
+            if let Some(a) = cmd {
+                if !self.paused || !matches!(a, Build::Use) {
+                    self.build_action(a)
+                }
+                return;
+            }
+        }
         let a = match k {
+            Enter if self.book.current.spec.generator >= 6 => {
+                Action::Island(self.island_stop % atoll::stops())
+            }
             Insert if self.book.current.spec.generator >= 5 => Action::Notes,
             End if self.book.current.spec.generator >= 5 => Action::Shoal,
             KeyY => Action::Panel(Menu::Graphics),
@@ -769,15 +907,13 @@ impl Pilot {
                 return;
             }
             Escape if !self.hud => Action::Show,
-            Escape if w.fullscreen().is_some() => Action::Full,
-            Escape => {
-                self.drag = false;
-                self.climb = 0;
-                return;
-            }
+            Escape => Action::Pause,
             KeyR => Action::Rain,
             KeyT => Action::Light,
             KeyF | F11 => Action::Full,
+            KeyM if self.keys.contains(&ShiftLeft) || self.keys.contains(&ShiftRight) => {
+                Action::ScaleMap
+            }
             KeyM => Action::Panel(Menu::Places),
             KeyH => Action::Show,
             F1 => Action::Panel(Menu::Help),
@@ -790,7 +926,10 @@ impl Pilot {
             }
             Backspace => Action::Snapshot,
             KeyV => Action::Record,
-            KeyB => Action::Replay,
+            KeyB if self.keys.contains(&ShiftLeft) || self.keys.contains(&ShiftRight) => {
+                Action::Replay
+            }
+            KeyB => Action::Build(Build::Toggle),
             Digit1 => Action::Go(0),
             Digit2 => Action::Go(1),
             Digit3 => Action::Go(2),
@@ -818,6 +957,7 @@ impl Pilot {
         self.cam.pitch = (self.cam.pitch - m.y).clamp(-1.554, 1.554);
     }
     fn tick(&mut self, dt: f32, blocks: &[(Vec3, f32)]) {
+        if self.desk.sheet.is_some()&&self.desk.sheet!=Some(dashboard::Sheet::Plans){return}
         self.clock += dt;
         if self.book.busy() || self.menu == Menu::World {
             return;
@@ -837,9 +977,26 @@ impl Pilot {
         } else {
             3.7
         };
-        self.look(turn * dt * 1.45);
+        let input=&mut self.workshop.controls;
+        input.turn=input.turn.lerp(turn,1.-(-dt*24.).exp());
+        let smooth=input.turn;if input.lock.is_none(){self.look(smooth*dt*1.60)}
         if self.paused {
             return;
+        }
+        if self.book.current.spec.generator>=10{
+            self.advance_survival(dt,axis,z);
+            let ctrl=&mut self.workshop.controls;
+            if self.cam.motion.foot&&self.cam.motion.fall==0.{ctrl.coyote=0.105}else{ctrl.coyote=(ctrl.coyote-dt).max(0.)}
+            if ctrl.jump_queue > 0. && self.cam.float && !self.cam.motion.foot {
+                z = 1.;
+                ctrl.jump_queue = 0.;
+            }
+            if ctrl.jump_queue>0.&& self.cam.motion.foot{
+                if self.cam.motion.fall==0.||ctrl.coyote>0.&&self.cam.motion.fall<0.{
+                    self.cam.motion.fall=0.;self.cam.motion.jump_held=false;z=1.;ctrl.jump_queue=0.;ctrl.coyote=0.;
+                }
+            }
+            ctrl.jump_queue=(ctrl.jump_queue-dt).max(0.);
         }
         if let Some((frames, frame)) = self.replay.as_mut() {
             let i = *frame as usize;
@@ -890,14 +1047,31 @@ impl Pilot {
         if self.climb != 0 {
             z = self.climb as f32;
         }
+        let walking = c.motion.foot;
+        if self.closeup && axis.length_squared() > 0.01 {
+            c.fov += (73. - c.fov) * (1. - (-dt * 5.8).exp());
+            if c.fov > 72.7 {
+                c.fov = 73.;
+                self.closeup = false;
+            }
+        }
+        if walking {
+            self.climb = 0;
+        }
         if z < 0. && c.float {
             c.float = false;
             self.vel.y = -2.1;
         }
         let right = vec3(c.yaw.cos(), 0., c.yaw.sin());
         let flat = vec3(c.yaw.sin(), 0., -c.yaw.cos());
-        let forward = if c.float || z != 0. { flat } else { c.dir() };
-        let steer = if self.book.current.drift && z == 0. && axis.length_squared() < 0.001 {
+        let forward = if c.float || walking || z != 0. {
+            flat
+        } else {
+            c.dir()
+        };
+        let steer = if walking {
+            right * axis.x + flat * axis.y
+        } else if self.book.current.drift && z == 0. && axis.length_squared() < 0.001 {
             right * 0.033 + flat * 0.009
         } else {
             right * axis.x + forward * axis.y + Vec3::Y * z
@@ -905,7 +1079,12 @@ impl Pilot {
         self.vel = self
             .vel
             .lerp(steer.clamp_length_max(1.) * speed, 1. - (-9. * dt).exp());
-        if c.float {
+        let movement=&self.workshop.controls;
+        if movement.rolling>0.&&walking{
+            self.vel=movement.direction*(2.2+5.2*(movement.rolling*std::f32::consts::PI/0.60).sin());
+            z=0.;
+        }
+        if c.float || walking {
             self.vel.y = 0.;
         }
         if self.vel.length_squared() < 0.00001 {
@@ -923,15 +1102,91 @@ impl Pilot {
                 }
             }
         }
-        c.steer(step, blocks, z > 0.);
+        if self.book.current.spec.generator >= 6 {
+            walking::advance(c, step, dt, z, blocks, &mut self.vel);
+        } else {
+            c.steer(step, blocks, z > 0.);
+        }
         if c.float && self.climb > 0
             || self.climb < 0 && c.eye.y < -2.2
             || (c.eye.y - old.y).abs() < dt * 0.01 && self.vel.y.abs() > 1.
         {
             self.climb = 0;
         }
+        self.workshop.actor.tick(dt,*c);
         self.track.sample(*c);
         self.remember();
+    }
+    pub(super) fn guide(&mut self, r: &mut Render, c: Camera, w: u32, h: u32) {
+        self.book.current.spec = world::active();
+        self.cam = c;
+        self.menu = Menu::None;
+        self.hud = true;
+        self.draw(&mut r.painter, w as f32, h as f32);
+    }
+    pub(super) fn check_map(&mut self, r: &mut Render) -> Result<(), String> {
+        let sites = terrain::sites();
+        let Some(first) = sites.first() else {
+            return Ok(());
+        };
+        self.guide(r, first.entry(Camera::new()), 1280, 720);
+        if !self.hits.iter().any(|h| matches!(h.a, Action::Sanctuary))
+            || !self.hits.iter().any(|h| matches!(h.a, Action::Chasm))
+            || !self.hits.iter().any(|h| matches!(h.a, Action::Beach))
+        {
+            return Err("Missing travel buttons on map".into());
+        }
+        for site in sites.iter() {
+            self.nav_jump_verify(false, &r.blocks)?;
+            if self.cam.eye.distance(site.entry(Camera::new()).eye) > 0.25 {
+                return Err("Temple selection skipped a site".into());
+            }
+        }
+        if !trenches::routes().is_empty() {
+            self.nav_jump_verify(true, &r.blocks)?;
+            if self.cam.eye.y >= 0.0 {
+                return Err("Trench selection stayed ashore".into());
+            }
+        }
+        for _ in 0..3 {
+            self.nav.resize();
+            self.guide(r, self.cam, 1024, 576);
+        }
+        if !littoral::stops().is_empty() {
+            for _ in 0..4 {
+                if self.jump_beach().is_none()
+                    || !self.cam.motion.foot
+                    || !world::can_swim(self.cam, &r.blocks)
+                {
+                    return Err(format!("Bad beach arrival at {:?}", self.cam.eye));
+                }
+            }
+        }
+        eprintln!("Map travel and size controls verified");
+        Ok(())
+    }
+    fn nav_jump_verify(&mut self, ocean: bool, blocks: &[(Vec3, f32)]) -> Result<(), String> {
+        self.jump_site(ocean);
+        if !world::can_swim(self.cam, blocks) || self.cam.motion.foot == ocean {
+            return Err(format!("Map travel invalid at {:?}", self.cam.eye));
+        }
+        Ok(())
+    }
+    pub(super) fn review_caves(&mut self, r: &mut Render, cam: Camera, w: u32, h: u32) {
+        self.book.current.spec = world::active();
+        self.cam = cam;
+        self.menu = Menu::Caves(0);
+        self.hud = true;
+        self.draw(&mut r.painter, w as f32, h as f32);
+    }
+    pub(super) fn review_places(&mut self, r: &mut Render, cam: Camera, id: usize, w: u32, h: u32) {
+        self.book.current.spec = world::active();
+        self.cam = cam;
+        self.menu = Menu::Places;
+        self.hud = true;
+        self.selected_island = id;
+        self.book.upload(r, true);
+        self.draw(&mut r.painter, w as f32, h as f32);
     }
     pub(super) fn draw(&mut self, p: &mut Painter, w: f32, h: f32) {
         self.hits.clear();
@@ -941,15 +1196,36 @@ impl Pilot {
         }
         let s = (w / 1180.).clamp(0.78, 1.55).min(h / 588.).min(w / 890.);
         let (w, h) = (w / s, h / s);
+        let prompt=self.prompt();
         let mut ui = Controls {
             p,
             hits: &mut self.hits,
             s,
             mouse: self.cursor,
         };
+        if self.desk.sheet.is_some(){self.desk.draw(&mut ui,w,h,&self.workshop,self.cam.eye,self.pad.active,self.book.transient);return}
+        if (self.workshop.open||self.book.current.spec.generator>=10&&!self.show_notes)&&self.menu==Menu::None&&!self.book.busy() {
+            if !self.workshop.open {self.nav.show(&mut ui,self.cam,self.book.current.spec,w,h,self.book.transient);}
+            self.workshop.hud(&mut ui,w,h,self.cam);
+            self.workshop.bar(
+                &mut ui,
+                w,
+                h,
+                (self.clock < self.expiry).then_some(self.notice.as_str()),
+                self.pad.active,self.desk.layout,
+                self.book.transient,prompt.as_deref(),self.cam,
+            );
+            return;
+        }
         let depth = (self.cam.sea() - self.cam.eye.y).max(0.);
         let state = if self.paused {
             "Paused".to_owned()
+        } else if self.cam.motion.foot {
+            if self.cam.eye.y < walking::EYE {
+                "Wading".to_owned()
+            } else {
+                "On foot".to_owned()
+            }
         } else if self.cam.float {
             "Surface".to_owned()
         } else {
@@ -965,7 +1241,7 @@ impl Pilot {
             Action::Panel(Menu::World),
             self.menu == Menu::World,
         );
-        ui.label(179., 34., 15., true, 0x9ef4de, &state);
+        ui.label(179., 34., 15., true, 0xf4b952, &state);
         ui.button(
             254.,
             25.,
@@ -985,11 +1261,27 @@ impl Pilot {
             false,
         );
         let right = w - 21.;
-        if w >= 1000. {
+        if self.book.current.spec.generator >= 10 {
+            let x = if w >= 1100. {
+                w * 0.5 - 108.
+            } else {
+                w * 0.5 - 48.
+            };
             ui.button(
-                w * 0.5 - 57.,
+                x,
+                if w < 980. { 74. } else { 25. },
+                96.,
+                36.,
+                "Build   B",
+                Action::Build(Build::Toggle),
+                false,
+            );
+        }
+        if w >= 1100. {
+            ui.button(
+                w * 0.5 - 6.,
                 25.,
-                115.,
+                110.,
                 36.,
                 "Screenshot",
                 Action::Snapshot,
@@ -1045,9 +1337,69 @@ impl Pilot {
                 h - 106.,
                 14.,
                 true,
-                0xaefcea,
-                "Replaying     B to swim",
+                0xffdc98,
+                "Replay     Shift+B to stop",
             );
+        }
+        if self.book.current.spec.generator >= 7
+            && (self.cam.motion.foot || self.book.current.spec.generator >= 10)
+            && self.menu == Menu::None
+            && !self.track.recording()
+            && self.replay.is_none()
+        {
+            if let Some(m) =
+                atoll::near(self.book.current.spec.seed, self.cam.eye.x, self.cam.eye.z)
+            {
+                let (u, v) = m.local(self.cam.eye);
+                let label = if let Some(s) = temples::nearby(self.cam.eye) {
+                    s.name()
+                } else if karst::shelter(m, u, v, self.cam.eye.y) > 0.45 {
+                    "Limestone caves"
+                } else if (u + 29.).hypot(v - 28. * upland::sign(m)) < 8.55 {
+                    upland::title(m.id, 2)
+                } else if self.book.current.spec.generator >= 8 {
+                    upland::zone(m, u, v).kind.name()
+                } else {
+                    upland::sample(m, u, v).habitat.name()
+                };
+                let district = (self.book.current.spec.generator >= 10)
+                    .then(|| caverns::region(m, u, v, self.cam.eye.y))
+                    .flatten();
+                if let Some(k) = district {
+                    ui.panel(21., h - 115., 340., 35.);
+                    ui.label(
+                        34.,
+                        h - 106.,
+                        14.,
+                        true,
+                        0xffdc98,
+                        &format!(
+                            "{}    ·    {}",
+                            caverns::DISTRICTS[k / 3],
+                            caverns::SITES[k]
+                        ),
+                    );
+                } else if self.cam.motion.foot {
+                    ui.panel(21., h - 115., 184., 35.);
+                    ui.label(34., h - 106., 14., true, 0xffdc98, label);
+                }
+                if let Some(line) =
+                    district.and_then(|site| wildlife::colonies::observe(self.cam, m.id, site))
+                {
+                    ui.panel(21., h - 155., 355., 36.);
+                    ui.label(34., h - 145., 14., true, 0xf3da96, &line);
+                } else if let Some((name, mode)) = self.watching_land {
+                    ui.panel(21., h - 155., 218., 36.);
+                    ui.label(
+                        34.,
+                        h - 145.,
+                        14.,
+                        true,
+                        0xf3da96,
+                        &format!("{name}   ·   {mode}"),
+                    );
+                }
+            }
         }
         let y = h - 70.;
         let span = if w > 1000. { 937. } else { 814. };
@@ -1058,8 +1410,10 @@ impl Pilot {
             y + 16.,
             14.,
             true,
-            0xe4f9fc,
-            if w > 1000. {
+            0xfff1d7,
+            if self.cam.motion.foot {
+                if w > 1000. {"WASD   Walk      Drag   Look      Shift   Run      Space   Jump      Shift M   Map"}else{"WASD   Walk      Shift   Run      Space   Jump"}
+            } else if w > 1000. {
                 "WASD   Swim      Drag   Look      Shift   Fast      Space   Rise      C   Dive"
             } else {
                 "WASD   Swim     Drag   Look     Space   Rise     C   Dive"
@@ -1073,6 +1427,8 @@ impl Pilot {
             38.,
             if self.climb != 0 {
                 "Stop"
+            } else if self.cam.motion.foot {
+                "Jump"
             } else if self.cam.float {
                 "Dive"
             } else {
@@ -1159,9 +1515,371 @@ impl Pilot {
             Menu::Finds => tides::finds(&mut ui, w, h, self.cam, self.book.course),
             Menu::Water => tides::options(&mut ui, w, h),
             Menu::World => {}
+            Menu::Places if self.book.current.spec.generator >= 10 => {
+                let left = (w - 828.) * 0.5;
+                let top = y - 445.;
+                ui.panel(left, top, 828., 436.);
+                let islands = atoll::islands(self.book.current.spec.seed);
+                let id = self.selected_island.min(islands.len() - 1);
+                let px = left + 16.;
+                let py = top + 49.;
+                ui.label(
+                    px,
+                    top + 14.,
+                    18.,
+                    true,
+                    0xfff1d7,
+                    &format!("Islands    /    {}", self.book.current.spec.seed),
+                );
+                ui.label(px + 278., top + 17., 13., true, 0xf4b952, "Select a pin");
+                ui.p.image(
+                    px * s,
+                    py * s,
+                    384. * s,
+                    272. * s,
+                    [0., 0., 1., 1.],
+                    rgba(0xffffff, 1.),
+                    false,
+                );
+                let plot = |p: Vec3| (px + 192. + p.x / 1.94, py + 136. + (p.z - 3.) / 1.94);
+                let (cx, cy) = plot(self.cam.eye);
+                if (px..px + 384.).contains(&cx) && (py..py + 272.).contains(&cy) {
+                    ui.p.rect(
+                        (cx - 5.) * s,
+                        (cy - 5.) * s,
+                        10. * s,
+                        10. * s,
+                        5. * s,
+                        rgba(0xffc475, 1.),
+                    );
+                }
+                for m in islands {
+                    let (x, z) = plot(m.o);
+                    ui.button(
+                        x - 15.,
+                        z - 15.,
+                        30.,
+                        30.,
+                        &(m.id + 1).to_string(),
+                        Action::SelectIsland(m.id),
+                        id == m.id,
+                    );
+                }
+                ui.label(
+                    px,
+                    top + 338.,
+                    20.,
+                    true,
+                    0xffdc98,
+                    &format!("Island {}    /    {}", id + 1, islands[id].form().name()),
+                );
+                ui.label(
+                    px,
+                    top + 370.,
+                    14.,
+                    false,
+                    0xdfbf95,
+                    "Pick a destination to go there.",
+                );
+                ui.label(
+                    px,
+                    top + 397.,
+                    14.,
+                    false,
+                    0xdfbf95,
+                    "Enter    Next stop      1–8    Ocean      M    Close",
+                );
+                let x = left + 418.;
+                ui.button(
+                    x,
+                    top + 7.,
+                    190.,
+                    34.,
+                    "Caves",
+                    Action::Panel(Menu::Caves(id)),
+                    false,
+                );
+                ui.button(
+                    x + 194.,
+                    top + 7.,
+                    190.,
+                    34.,
+                    "Land wildlife",
+                    Action::Panel(Menu::Herds(id)),
+                    true,
+                );
+                for (i, k) in (14..20).chain(6..14).chain(0..6).chain(20..22).enumerate() {
+                    ui.button(
+                        x + (i % 2) as f32 * 194.,
+                        top + 49. + (i / 2) as f32 * 34.1,
+                        190.,
+                        30.8,
+                        destination(id, k),
+                        Action::Island(atoll::stop(id, k)),
+                        false,
+                    );
+                }
+            }
+            Menu::Places if self.book.current.spec.generator >= 8 => {
+                let left = (w - 812.) * 0.5;
+                let top = y - 439.;
+                ui.panel(left, top, 812., 430.);
+                let islands = atoll::islands(self.book.current.spec.seed);
+                for (id, m) in islands.iter().enumerate() {
+                    let x = left + 14. + id as f32 * 397.;
+                    let title = if m.o.x > 0. {
+                        "East island"
+                    } else {
+                        "West island"
+                    };
+                    let expanded = self.book.current.spec.generator >= 9;
+                    if expanded {
+                        ui.label(
+                            x + 6.,
+                            top + 16.,
+                            16.,
+                            true,
+                            0xffdc98,
+                            &format!(
+                                "{}   ·   {}",
+                                if m.o.x > 0. { "East" } else { "West" },
+                                m.form().name()
+                            ),
+                        );
+                    } else {
+                        ui.label(x + 6., top + 16., 18., true, 0xffdc98, title);
+                    }
+                    ui.button(
+                        x + 191.,
+                        top + 8.,
+                        188.,
+                        33.,
+                        "Land wildlife",
+                        Action::Panel(Menu::Herds(id)),
+                        true,
+                    );
+                    for k in 0..if expanded { 22 } else { 20 } {
+                        let (name, index) = if k >= 20 {
+                            (
+                                ["Spring steps", "Root grotto"][k - 20],
+                                40 + 2 * id + k - 20,
+                            )
+                        } else if k < 6 {
+                            (upland::INLAND[k], 28 + 6 * id + k)
+                        } else if k < 14 {
+                            (upland::title(id, k - 6), 12 + id * upland::COUNT + k - 6)
+                        } else {
+                            (atoll::STOPS[k - 14], id * 6 + k - 14)
+                        };
+                        ui.button(
+                            x + (k % 2) as f32 * 193.,
+                            top + 47. + (k / 2) as f32 * if expanded { 31.4 } else { 34.6 },
+                            187.,
+                            if expanded { 28.6 } else { 31. },
+                            name,
+                            Action::Island(index),
+                            false,
+                        );
+                    }
+                }
+                ui.label(
+                    left + 18.,
+                    top + 400.,
+                    14.,
+                    false,
+                    0xdfbf95,
+                    "Enter    Next stop         1–8    Ocean views         M    Close",
+                );
+            }
+            Menu::Caves(id) => {
+                let left = (w - 714.) * 0.5;
+                let top = y - 428.;
+                let count = atoll::islands(self.book.current.spec.seed).len();
+                ui.panel(left, top, 714., 418.);
+                ui.label(
+                    left + 18.,
+                    top + 16.,
+                    18.,
+                    true,
+                    0xffdc98,
+                    &format!("Island {}    /    Caves", id + 1),
+                );
+                if count > 1 {
+                    ui.button(
+                        left + 418.,
+                        top + 8.,
+                        132.,
+                        34.,
+                        "Next island",
+                        Action::Panel(Menu::Caves((id + 1) % count)),
+                        false,
+                    );
+                }
+                ui.button(
+                    left + 561.,
+                    top + 8.,
+                    135.,
+                    34.,
+                    "All places",
+                    Action::Panel(Menu::Places),
+                    false,
+                );
+                for j in 0..4 {
+                    let row = top + 61. + j as f32 * 89.;
+                    ui.label(
+                        left + 18.,
+                        row,
+                        16.,
+                        true,
+                        if j < 2 { 0xffd88f } else { 0xf4b952 },
+                        caverns::DISTRICTS[j],
+                    );
+                    ui.label(
+                        left + 212.,
+                        row + 2.,
+                        13.,
+                        false,
+                        0xdfbf95,
+                        caverns::NOTES[j],
+                    );
+                    for a in 0..3 {
+                        let k = j * 3 + a;
+                        ui.button(
+                            left + 18. + 229. * a as f32,
+                            row + 28.,
+                            219.,
+                            38.,
+                            caverns::SITES[k],
+                            Action::Cavern(id, k),
+                            false,
+                        );
+                    }
+                }
+            }
+            Menu::Herds(id) => {
+                let left = (w - 664.) * 0.5;
+                let top = y - 438.;
+                let isles = atoll::islands(self.book.current.spec.seed);
+                ui.panel(left, top, 664., 427.);
+                ui.label(
+                    left + 21.,
+                    top + 17.,
+                    18.,
+                    true,
+                    0xffdc98,
+                    &format!(
+                        "Island {}    /    {} wildlife",
+                        id + 1,
+                        isles[id].form().name()
+                    ),
+                );
+                if isles.len() > 1 {
+                    ui.button(
+                        left + 370.,
+                        top + 9.,
+                        136.,
+                        34.,
+                        "Next island",
+                        Action::Panel(Menu::Herds((id + 1) % isles.len())),
+                        false,
+                    );
+                }
+                ui.button(
+                    left + 514.,
+                    top + 9.,
+                    130.,
+                    34.,
+                    "All places",
+                    Action::Panel(Menu::Places),
+                    false,
+                );
+                for (i, k) in wildlife::KINDS.into_iter().enumerate() {
+                    let y = top + 55. + i as f32 * 41.;
+                    ui.button(
+                        left + 18.,
+                        y,
+                        146.,
+                        36.,
+                        k.name(),
+                        Action::LandAnimal(id, i),
+                        false,
+                    );
+                    ui.label(left + 181., y + 10., 14., false, 0xdfbf95, k.note());
+                }
+                ui.label(
+                    left + 21.,
+                    top + 392.,
+                    14.,
+                    false,
+                    0xffdc98,
+                    "Choose an animal to visit. Choose it again to look for another individual.",
+                );
+            }
+            Menu::Places if self.book.current.spec.generator >= 7 => {
+                let left = (w - 812.) * 0.5;
+                let top = y - 401.;
+                ui.panel(left, top, 812., 391.);
+                let islands = atoll::islands(self.book.current.spec.seed);
+                for (id, m) in islands.iter().enumerate() {
+                    let x = left + 14. + id as f32 * 397.;
+                    let east = m.o.x > 0.;
+                    let heading = if east { "East island" } else { "West island" };
+                    ui.label(x + 6., top + 13., 18., true, 0xffdc98, heading);
+                    for k in 0..14 {
+                        let (name, index) = if k < 8 {
+                            (upland::title(id, k), 12 + id * upland::COUNT + k)
+                        } else {
+                            (atoll::STOPS[k - 8], id * 6 + k - 8)
+                        };
+                        ui.button(
+                            x + (k % 2) as f32 * 193.,
+                            top + 46. + (k / 2) as f32 * 42.,
+                            187.,
+                            38.,
+                            name,
+                            Action::Island(index),
+                            false,
+                        );
+                    }
+                }
+                ui.label(
+                    left + 20.,
+                    top + 352.,
+                    14.,
+                    false,
+                    0xdfbf95,
+                    "Enter    Next stop         1–8    Ocean views         M    Close",
+                );
+            }
             Menu::Places => {
+                if self.book.current.spec.generator >= 6 {
+                    ui.panel(a - 660., y - 358., 359., 349.);
+                    ui.label(
+                        a - 640.,
+                        y - 342.,
+                        15.,
+                        true,
+                        0xf4b952,
+                        "Island routes    ·    Enter to cycle",
+                    );
+                    for (i, tag) in ["E", "W"].iter().enumerate() {
+                        let east = atoll::islands(self.book.current.spec.seed)[0].o.x > 0.;
+                        let id = if east { i } else { 1 - i };
+                        for (k, name) in atoll::STOPS.iter().enumerate() {
+                            ui.button(
+                                a - 651. + i as f32 * 173.,
+                                y - 304. + k as f32 * 48.,
+                                168.,
+                                43.,
+                                &format!("{tag}  {name}"),
+                                Action::Island(id * 6 + k),
+                                false,
+                            );
+                        }
+                    }
+                }
                 ui.panel(a - 292., y - 358., 264., 349.);
-                ui.label(a - 272., y - 342., 15., true, 0x9cf5de, "Jump to a view");
+                ui.label(a - 272., y - 342., 15., true, 0xf4b952, "Jump to a view");
                 for (k, name) in PLACES.iter().enumerate() {
                     ui.button(
                         a - 283.,
@@ -1177,7 +1895,7 @@ impl Pilot {
             Menu::Help => {
                 let top = y - 432.;
                 ui.panel(a - 455., top, 455., 422.);
-                ui.label(a - 431., top + 17., 19., true, 0xaffae6, "Swimming");
+                ui.label(a - 431., top + 17., 19., true, 0xffdc98, "Swimming");
                 if w > 931. {
                     let panel = a - 879.;
                     ui.panel(panel, top, 414., 422.);
@@ -1186,22 +1904,23 @@ impl Pilot {
                         top + 17.,
                         19.,
                         true,
-                        0xaffae6,
+                        0xffdc98,
                         "Xbox controller",
                     );
                     for (i, (k, help)) in [
                         ("Left stick", "Swim"),
                         ("Right stick", "Look around"),
                         ("RT  /  LT", "Rise or dive"),
-                        ("Hold A or LS", "Swim faster"),
-                        ("X  /  Y", "Dives and wildlife or landmarks"),
-                        ("D-pad, A, B", "Select, confirm or go back"),
-                        ("B in water", "Toggle drift"),
-                        ("Up  /  Down", "Home or saved worlds"),
-                        ("Left  /  Right", "Sharks or dolphins"),
-                        ("LB  /  RB", "Next Moonveil view or garden"),
-                        ("RS click", "Coral close-up"),
-                        ("Menu  /  View", "Pause or hide controls"),
+                        ("Menu","Pause and controller settings"),
+                        ("Y","Equip or put away tools"),
+                        ("B / Classic A","Building plans"),
+                        ("D-pad, A, B","Select, confirm or go back"),
+                        ("LS / Classic LB","Sprint"),
+                        ("A / Classic B","Jump or rise"),
+                        ("D-pad down","Dive"),
+                        ("View","Hide controls"),
+                        ("LB / RB","Tabs on pause and plans"),
+                        ("LS / RS","Change snap point in Build"),
                         ("F12", "Dives and wildlife"),
                         ("-  /  =", "Moonveil view or next garden"),
                         ("`  /  '", "Moonveil guide or resident fish"),
@@ -1211,8 +1930,8 @@ impl Pilot {
                     .enumerate()
                     {
                         let yy = top + 54. + i as f32 * 21.4;
-                        ui.label(panel + 20., yy, 14., true, 0x94f1d9, k);
-                        ui.label(panel + 144., yy, 14., false, 0xe5f8ff, help);
+                        ui.label(panel + 20., yy, 14., true, 0xf4b952, k);
+                        ui.label(panel + 144., yy, 14., false, 0xfff1d7, help);
                     }
                 }
                 for (i, (k, help)) in [
@@ -1223,16 +1942,19 @@ impl Pilot {
                     ("F6  /  F7", "Explore ruins or visit the next district"),
                     ("F8  /  F9", "Nearby lanternfish or giants"),
                     ("L  /  K", "Landmarks or find a crab or lobster"),
-                    ("W A S D", "Move in the direction you look"),
+                    ("W A S D", "Swim or walk ashore. Space jumps on land"),
                     ("Drag or arrows", "Look around"),
                     ("Mouse wheel", "Zoom in or out"),
                     ("Space  /  C", "Rise to float or dive below the waves"),
-                    ("Shift", "Swim faster"),
-                    ("Home  /  1–8", "Return home or jump to a view"),
+                    ("Shift", "Swim faster or run on land"),
+                    (
+                        "M  /  Shift M",
+                        "Places or map scale. Enter visits next stop",
+                    ),
                     ("R  /  Y", "Weather and time / Graphics"),
                     ("F11  /  P", "Full screen or pause"),
                     ("H  /  F1", "Hide the dock or show controls"),
-                    ("V  /  B", "Record or replay in this world"),
+                    ("V  /  Shift+B", "Record or replay    B opens Build"),
                     ("Backspace", "Save a screenshot to Pictures / Moonveil"),
                     ("Page Up / Down", "Previous or next habitat"),
                 ]
@@ -1244,7 +1966,7 @@ impl Pilot {
                         top + 46. + 18.0 * i as f32,
                         14.,
                         true,
-                        0x95e5dd,
+                        0xf4b952,
                         k,
                     );
                     ui.label(
@@ -1252,7 +1974,7 @@ impl Pilot {
                         top + 46. + 18.0 * i as f32,
                         14.,
                         false,
-                        0xecf6fb,
+                        0xfff1d7,
                         help,
                     );
                 }
@@ -1286,6 +2008,14 @@ impl Pilot {
         }
         if self.menu == Menu::None && !self.book.busy() {
             self.book.navigation_bar(&mut ui, w, h, self.cam);
+            self.nav.show(
+                &mut ui,
+                self.cam,
+                self.book.current.spec,
+                w,
+                h,
+                self.book.transient,
+            );
             if self.show_notes && self.book.current.spec.generator >= 5 {
                 let y = if self.book.transient && w < 1110. {
                     225.
@@ -1294,15 +2024,15 @@ impl Pilot {
                 };
                 let lines = shoal::memory::field(self.cam, &mut self.focus_key);
                 ui.panel(21., y, 407., 99.);
-                ui.label(35., y + 9., 15., true, 0x9ef4de, &lines[0]);
-                ui.label(35., y + 35., 15., true, 0xecfffb, &lines[1]);
-                ui.label(35., y + 57., 14., false, 0xc1dce4, &lines[2]);
+                ui.label(35., y + 9., 15., true, 0xf4b952, &lines[0]);
+                ui.label(35., y + 35., 15., true, 0xfff1d7, &lines[1]);
+                ui.label(35., y + 57., 14., false, 0xdfbf95, &lines[2]);
                 ui.label(
                     35.,
                     y + 78.,
                     12.,
                     false,
-                    0x9bc6cf,
+                    0xdfbf95,
                     "Insert    Hide field notes",
                 );
             }
@@ -1359,6 +2089,14 @@ impl Pilot {
         }
     }
 }
+fn destination(id: usize, k: usize) -> &'static str {
+    match k {
+        0..=5 => atoll::STOPS[k],
+        6..=13 => upland::title(id, k - 6),
+        14..=19 => upland::INLAND[k - 14],
+        _ => ["Spring steps", "Root grotto"][k - 20],
+    }
+}
 struct Controls<'a> {
     p: &'a mut Painter,
     hits: &'a mut Vec<Hit>,
@@ -1369,7 +2107,7 @@ impl Controls<'_> {
     fn panel(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let s = self.s;
         self.p
-            .rect(s * x, s * y, w * s, h * s, 14. * s, rgba(0x061924, 0.88));
+            .wood(s * x, s * y, w * s, h * s, 5. * s, rgba(0x351d12, 0.96));
     }
     fn label(&mut self, x: f32, y: f32, size: f32, bold: bool, col: u32, txt: &str) {
         self.p.text(
@@ -1393,21 +2131,21 @@ impl Controls<'_> {
         let hover = hit.has(self.mouse);
         let bg = if on {
             if hover {
-                0xccfff5
+                0xffdc98
             } else {
-                0x94f1d9
+                0xf4b952
             }
         } else if hover {
-            0x3d6972
+            0x86522a
         } else {
-            0x183541
+            0x58311d
         };
-        self.p.rect(
+        self.p.wood(
             hit.x,
             hit.y,
             hit.w,
             hit.h,
-            s * 9.,
+            s * 4.,
             rgba(bg, if on { 1. } else { 0.94 }),
         );
         let tw = self.p.measure(14. * s, true, txt) / s;
@@ -1416,7 +2154,7 @@ impl Controls<'_> {
             y + (h - 17.) * 0.5,
             14.,
             true,
-            if on { 0x052a33 } else { 0xeaf8f7 },
+            if on { 0x1f1009 } else { 0xfff1d7 },
             txt,
         );
         self.hits.push(hit);
@@ -1444,10 +2182,10 @@ impl WindowState {
         let t = Instant::now();
         let splash = loading::Splash::start(false, smoke);
         let attrs = Window::default_attributes()
-            .with_title("Moonveil   /   Shoals 17")
+            .with_title("Moonveil   /   Shoals 32")
             .with_visible(false)
             .with_active(!smoke)
-            .with_inner_size(LogicalSize::new(1440., 810.))
+            .with_inner_size(winit::dpi::PhysicalSize::new(1920u32, 1080u32))
             .with_min_inner_size(LogicalSize::new(760., 460.))
             .with_window_icon(Icon::from_rgba(crate::sys::icon_rgba(64), 64, 64).ok());
         let w = Arc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
@@ -1513,7 +2251,34 @@ impl WindowState {
         let first_ember = pilot.book.current.updated == 0
             && pilot.book.current.spec.generator >= 5
             && std::env::args().any(|s| s == "--first-ember");
-        if first_moon {
+        let landing = pilot.book.current.updated == 0
+            && pilot.book.current.spec.generator >= 10
+            && (std::env::args_os().len() == 1 || std::env::args().any(|s| s == "--first-workshop"));
+        if landing {
+            let site = workshop::shore(pilot.book.current.cam)
+                .unwrap_or_else(|| atoll::view(pilot.book.current.cam, 0));
+            render.ensure(site)?;
+            pilot.book.current.cam = site;
+            pilot.book.current.home = site;
+            pilot.book.current.drift = false;
+        } else if pilot.book.current.updated == 0
+            && pilot.book.current.spec.generator >= 6
+            && std::env::args().any(|s| s == "--first-island" || s == "--first-upland")
+        {
+            let start = if pilot.book.current.spec.generator >= 7
+                && std::env::args().any(|s| s == "--first-upland")
+            {
+                atoll::stop(0, 7)
+            } else {
+                0
+            };
+            let view = atoll::view(pilot.book.current.cam, start);
+            render.ensure(view)?;
+            pilot.book.current.cam = view;
+            pilot.book.current.home = view;
+            pilot.book.current.drift = false;
+            pilot.island_stop = start + 1;
+        } else if first_moon {
             if let Some((approach, index, _)) =
                 nacre::visit(pilot.book.current.cam, 0, false, Some(0))
             {
@@ -1619,8 +2384,21 @@ impl WindowState {
                 eprintln!("{} arrival {:?}", atlas::NAMES[index], view.eye);
             }
         }
+        pilot.workshop.load(&pilot.book.current.settlement);
+        render.sync_site(true);
         pilot.restore(&render.blocks)?;
-        if first_moon {
+        if landing {
+            pilot.workshop.choose(5,pilot.cam);
+            pilot.tell("Xbox   Y  Inventory    B  Plans    Up  Camera     /     I  Inventory   Tab  Plans   F1  Camera".into());
+            pilot.expiry = pilot.clock + 11.;
+        }
+        if std::env::args().any(|s| s == "--first-island" || s == "--first-upland")
+            && pilot.book.current.spec.generator >= 6
+            && pilot.book.current.updated == 0
+        {
+            pilot.tell("WASD    Walk or swim       Space    Jump or rise       C    Dive       M    Places and wildlife".into());
+            pilot.expiry = pilot.clock + 13.;
+        } else if first_moon {
             pilot.moon_stop = 1;
             pilot.tell("F12   Dives and wildlife      -   Change view      =   Next garden      `   Swim guide".into());
             pilot.expiry = pilot.clock + 12.;
@@ -1743,6 +2521,21 @@ impl WindowState {
             Err(wgpu::SurfaceError::Timeout) => return Ok(()),
             Err(e) => return Err(e.to_string()),
         };
+        if let Some((id, k)) = self.ctrl.land_scout.take() {
+            if self.ctrl.book.current.spec.generator >= 8 {
+                if let Some((view, notice)) =
+                    self.render.land_animals().approach(self.ctrl.cam, k, id)
+                {
+                    self.ctrl.travel(view);
+                    self.ctrl.closeup = true;
+                    self.ctrl.tell(notice);
+                    self.render.history_reset();
+                } else {
+                    self.ctrl
+                        .tell("No clear view right now. Try the other island.".into());
+                }
+            }
+        }
         if let Some((k, 0)) = self.ctrl.scout {
             let here = self.ctrl.cam;
             let dest = if k < 8 {
@@ -1892,7 +2685,7 @@ impl WindowState {
             self.render.waiting = true;
         }
         let shown = if ready {
-            self.ctrl.cam
+            self.ctrl.shown()
         } else {
             self.render.previous
         };
@@ -1904,6 +2697,10 @@ impl WindowState {
                 && !self.ctrl.book.busy()
                 && self.ctrl.book.current.spec.generator >= 5;
             let available = !self.audio_error;
+            let action = std::mem::take(&mut self.ctrl.workshop.sound);
+            if play && action != 0 {
+                self.sound.strike(action);
+            }
             self.sound.update(
                 play,
                 surface::immersion(shown),
@@ -1924,6 +2721,16 @@ impl WindowState {
             format: Some(self.view),
             ..Default::default()
         });
+        self.ctrl.watching_land = if self.ctrl.cam.motion.foot
+            && self.ctrl.menu == Menu::None
+            && self.ctrl.hud
+            && self.ctrl.book.current.spec.generator >= 8
+        {
+            self.render.land_animals().observe(self.ctrl.cam)
+        } else {
+            None
+        };
+        self.ctrl.update_tools(&mut self.render, shown, ready);
         self.ctrl.draw(
             &mut self.render.painter,
             self.cfg.width as f32,
@@ -1978,6 +2785,7 @@ impl WindowState {
         self.sound.stop();
         self.ctrl.keys.clear();
         self.ctrl.pad.release();
+        self.ctrl.desk.right_down=None;
         self.ctrl.drag = false;
         self.ctrl.vel = Vec3::ZERO;
         self.ctrl.climb = 0;
@@ -2063,20 +2871,39 @@ impl WindowState {
                     CursorIcon::Default
                 });
             }
+            WindowEvent::MouseInput{state:ElementState::Pressed,button:MouseButton::Middle,..} if c.workshop.open&&!c.paused&&c.menu==Menu::None&&!self.render.waiting=>c.build_action(Build::Clear),
             WindowEvent::MouseInput {
                 state,
-                button: MouseButton::Left | MouseButton::Right,
+                button: button @ (MouseButton::Left | MouseButton::Right),
                 ..
             } => {
                 if state == ElementState::Pressed {
                     if let Some(a) = c.hit() {
-                        c.action(a, &self.w);
+                        if button == MouseButton::Left {
+                            c.action(a, &self.w);
+                        }
+                    } else if c.desk.sheet==Some(dashboard::Sheet::Plans) && button==MouseButton::Right {
+                        c.drag=true;
+                        c.desk.right_down=Some(c.cursor);
+                    } else if c.desk.sheet.is_some() {
+                        if button==MouseButton::Right{c.desk_action(dashboard::Cmd::Back,&self.w)}
+                    } else if c.workshop.open
+                        && c.menu == Menu::None
+                        && button == MouseButton::Left
+                        && !self.render.waiting
+                        && !c.paused
+                    {
+                        c.build_action(Build::Use);
                     } else {
                         c.stop_replay();
                         c.menu = Menu::None;
+                        if button==MouseButton::Right && c.workshop.open {c.desk.right_down=Some(c.cursor)}
                         c.drag = true;
                     }
                 } else {
+                    if button==MouseButton::Right && c.desk.right_down.take().is_some_and(|start|start.distance(c.cursor)<4.) && c.workshop.open && c.drag && !c.paused {
+                        c.desk_action(if c.desk.sheet==Some(dashboard::Sheet::Plans){dashboard::Cmd::Back}else{dashboard::Cmd::Plans},&self.w)
+                    }
                     c.drag = false;
                     self.w.set_cursor(CursorIcon::Default);
                 }
@@ -2090,7 +2917,11 @@ impl WindowState {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(q) => q.y as f32 / 48.,
                 };
-                c.cam.fov = (c.cam.fov - amount * 3.5).clamp(28., 92.);
+                if c.desk.sheet==Some(dashboard::Sheet::Plans){c.workshop.turn=(c.workshop.turn+if amount>0.{1}else{3})%4}
+                else if c.desk.sheet.is_some(){c.desk.cycle(if amount>0.{-1}else{1});}
+                else if c.workshop.open&&c.menu==Menu::None{c.build_action(if amount>0.{Build::Turn}else{Build::Reverse})}
+                else {c.closeup = false;
+                c.cam.fov = (c.cam.fov - amount * 3.5).clamp(28., 92.);}
             }
             WindowEvent::RedrawRequested => {
                 if !self.occluded && !self.covered && self.w.is_minimized() != Some(true) {
@@ -2231,7 +3062,185 @@ impl WindowState {
         Ok(())
     }
     fn smoke_test(&mut self) -> Result<(), String> {
+        if std::env::args().any(|x|x=="--workshop-smoke"){return self.check_build_keys()}
         use K::*;
+        if std::env::args().any(|a| a == "--shore-check") {
+            if std::env::var_os("MOONVEIL_WORLD_DIR").is_none() {
+                return Err("Use an isolated test folder".into());
+            }
+            let ctrl = &mut self.ctrl;
+            let start = ctrl.cam;
+            if !start.motion.foot || !world::can_swim(start, &self.render.blocks) {
+                return Err(format!("Unsafe initial quay at {:?}", start.eye));
+            }
+            ctrl.key(KeyM, true, &self.w);
+            ctrl.key(KeyM, false, &self.w);
+            let n = atoll::islands(world::active().seed).len();
+            let mut seen = std::collections::BTreeSet::new();
+            for id in 0..if world::active().generator >= 10 {
+                n
+            } else {
+                1
+            } {
+                ctrl.draw(&mut self.render.painter, 1280., 720.);
+                if world::active().generator >= 10 {
+                    let a = ctrl
+                        .hits
+                        .iter()
+                        .find(|h| matches!(h.a,Action::SelectIsland(i) if i==id))
+                        .ok_or("Missing island pin")?
+                        .a;
+                    ctrl.action(a, &self.w);
+                    ctrl.draw(&mut self.render.painter, 1024., 576.);
+                }
+                for h in &ctrl.hits {
+                    if let Action::Island(i) = h.a {
+                        if world::active().generator >= 10 && atoll::decode(i).0 != id {
+                            return Err("Pin selected the wrong island".into());
+                        }
+                        seen.insert(i);
+                    }
+                }
+            }
+            if !seen.into_iter().eq(0..atoll::stops()) {
+                return Err("Island destinations missing from Places".into());
+            }
+            if world::active().generator >= 8 {
+                for id in 0..n {
+                    if world::active().generator >= 10 {
+                        ctrl.menu = Menu::Places;
+                        ctrl.selected_island = id;
+                        ctrl.draw(&mut self.render.painter, 1024., 576.);
+                        let trigger = ctrl
+                            .hits
+                            .iter()
+                            .find(|h| matches!(h.a,Action::Panel(Menu::Caves(i)) if i==id))
+                            .ok_or("Caves button missing")?
+                            .a;
+                        ctrl.action(trigger, &self.w);
+                        ctrl.draw(&mut self.render.painter, 1024., 576.);
+                        let tours: Vec<_> = ctrl
+                            .hits
+                            .iter()
+                            .filter_map(|h| match h.a {
+                                Action::Cavern(i, k) if i == id => Some(k),
+                                _ => None,
+                            })
+                            .collect();
+                        if tours.len() != 12 {
+                            return Err("Cave list incomplete".into());
+                        }
+                        for k in tours {
+                            ctrl.action(Action::Cavern(id, k), &self.w);
+                            if !world::can_swim(ctrl.cam, &self.render.blocks) {
+                                return Err(format!("Cavern travel {id}/{k} failed"));
+                            }
+                        }
+                        ctrl.remember();
+                        let dive = library::roundtrip(&ctrl.book.current)?;
+                        if dive.cam.motion.foot || dive.cam.eye.distance(ctrl.cam.eye) > 0.001 {
+                            return Err(format!("Submerged cave save failed on island {id}"));
+                        }
+                        ctrl.travel(start);
+                        eprintln!("Island {id} cave menu and 12 visits passed");
+                    }
+                    ctrl.action(Action::Panel(Menu::Herds(id)), &self.w);
+                    ctrl.draw(&mut self.render.painter, 1024., 576.);
+                    if ctrl
+                        .hits
+                        .iter()
+                        .filter(|hit| matches!(hit.a, Action::LandAnimal(_, _)))
+                        .count()
+                        != 8
+                    {
+                        return Err("Land wildlife list missing".into());
+                    }
+                    for k in 0..8 {
+                        let (pose, _) = self
+                            .render
+                            .land_animals()
+                            .approach(start, k, id)
+                            .ok_or("Wildlife could not be sighted")?;
+                        if !world::can_swim(pose, &self.render.blocks) {
+                            return Err("Invalid sighting".into());
+                        }
+                    }
+                }
+                eprintln!("Land wildlife menus and {} live approaches passed", 8 * n);
+                if world::active().generator >= 9 {
+                    wildlife::memory::verify(&ctrl.book.current.id, ctrl.book.current.spec)?;
+                }
+                if world::active().generator >= 11 {
+                    wildlife::colonies::verify(&ctrl.book.current)?;
+                }
+            }
+            ctrl.remember();
+            let saved = library::roundtrip(&ctrl.book.current)?;
+            if !saved.cam.motion.foot || saved.cam.eye.distance(start.eye) > 0.001 {
+                return Err("Land stance lost on save".into());
+            }
+            if std::env::args().any(|s| s == "--first-upland") {
+                if ctrl
+                    .cam
+                    .eye
+                    .distance(atoll::view(start, atoll::stop(0, 7)).eye)
+                    > 0.05
+                {
+                    return Err(format!("Incorrect landing point {:?}", ctrl.cam.eye));
+                }
+                ctrl.action(Action::Island(0), &self.w);
+                self.render.ensure(ctrl.cam)?;
+                eprintln!("Meadow start, screen controls and on-foot save passed");
+            }
+            let start = ctrl.cam;
+            ctrl.key(KeyW, true, &self.w);
+            let mut apex = start.eye.y;
+            for n in 0..164 {
+                if n == 20 {
+                    ctrl.key(Space, true, &self.w);
+                }
+                if n == 30 {
+                    ctrl.key(Space, false, &self.w);
+                }
+                if n == 110 {
+                    ctrl.key(KeyC, true, &self.w);
+                }
+                ctrl.tick(1. / 60., &self.render.blocks);
+                apex = apex.max(ctrl.cam.eye.y);
+            }
+            ctrl.key(KeyW, false, &self.w);
+            ctrl.key(KeyC, false, &self.w);
+            if apex < start.eye.y + 0.32 || ctrl.cam.motion.foot || ctrl.cam.eye.y > -0.5 {
+                return Err(format!(
+                    "Dive failed from {:?} peak {apex} end {:?}",
+                    start.eye, ctrl.cam.eye
+                ));
+            }
+            eprintln!(
+                "Quay saved and restored. Jump apex {apex:.2}, dive depth {:.2}",
+                -ctrl.cam.eye.y
+            );
+            for i in 1..=atoll::stops() {
+                ctrl.key(Enter, true, &self.w);
+                ctrl.key(Enter, false, &self.w);
+                self.render.ensure(ctrl.cam)?;
+                if !world::can_swim(ctrl.cam, &self.render.blocks)
+                    || ctrl
+                        .cam
+                        .eye
+                        .distance(atoll::view(start, i % atoll::stops()).eye)
+                        > 0.9
+                {
+                    return Err(format!("Travel failed at stop {i} {:?}", ctrl.cam.eye));
+                }
+            }
+            eprintln!(
+                "All {} island stops passed with keyboard travel",
+                atoll::stops()
+            );
+            self.frame()?;
+            return Ok(());
+        }
         if std::env::args().any(|a| a == "--sites-check") {
             if std::env::var_os("MOONVEIL_WORLD_DIR").is_none() {
                 return Err("Supply an isolated review folder".into());
@@ -2767,6 +3776,7 @@ impl ApplicationHandler for App {
                 s.coverage(covered);
             }
             s.poll_controller(Instant::now());
+            if s.ctrl.desk.exit {el.exit();return}
             if s.covered {
                 el.set_control_flow(ControlFlow::WaitUntil(
                     Instant::now() + Duration::from_millis(230),

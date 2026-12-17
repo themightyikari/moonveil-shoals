@@ -36,9 +36,13 @@ const TENDRIL: u8 = 5;
 const ZERO: u8 = 0;
 
 pub(super) fn build(kind: Kind, coarse: bool) -> FishMesh {
+    tier(kind, coarse, false)
+}
+pub(super) fn tier(kind: Kind, coarse: bool, tiny: bool) -> FishMesh {
     let mut a = Rig {
         kind,
         coarse,
+        tiny,
         mesh: FishMesh {
             verts: vec![],
             idx: vec![],
@@ -59,6 +63,7 @@ pub(super) fn build(kind: Kind, coarse: bool) -> FishMesh {
 struct Rig {
     kind: Kind,
     coarse: bool,
+    tiny: bool,
     mesh: FishMesh,
 }
 impl Rig {
@@ -94,7 +99,13 @@ impl Rig {
     }
     fn ball(&mut self, o: V, r: V, m: u8, g: u8) {
         let small = r.max_element() < 0.041;
-        let n = if self.coarse {
+        let n = if self.tiny {
+            if small {
+                4
+            } else {
+                6
+            }
+        } else if self.coarse {
             if small {
                 6
             } else {
@@ -130,7 +141,13 @@ impl Rig {
         } else {
             2
         };
-        let sides = if self.coarse { (n / 3).max(5) } else { n };
+        let sides = if self.tiny {
+            (n / 5).max(3)
+        } else if self.coarse {
+            (n / 3).max(5)
+        } else {
+            n
+        };
         let rows = steps * (p.len() - 1);
         let first = self.mesh.verts.len();
         let row = |j: usize| {
@@ -839,8 +856,20 @@ impl Rig {
             v(x, y, z)
         };
         let first = self.mesh.verts.len();
-        let steps = if self.coarse { 9 } else { 31 };
-        let sides = if self.coarse { 31 } else { 112 };
+        let steps = if self.tiny {
+            5
+        } else if self.coarse {
+            9
+        } else {
+            31
+        };
+        let sides = if self.tiny {
+            15
+        } else if self.coarse {
+            31
+        } else {
+            112
+        };
         for j in 0..=steps {
             let t = (j as f32 / steps as f32).max(0.0001);
             for i in 0..sides {
@@ -966,8 +995,11 @@ mod tests {
     #[test]
     fn swim_envelopes_and_meshes_agree() {
         for k in super::super::ALL {
-            for coarse in [false, true] {
-                let m = build(k, coarse);
+            let mut count = usize::MAX;
+            for level in 0..3 {
+                let m = tier(k, level > 0, level == 2);
+                assert!(m.idx.len() < count);
+                count = m.idx.len();
                 assert!(m.radius <= k.radius(), "{k:?} {}", m.radius);
                 assert!(m.idx.len() > 550 && m.idx.len() % 3 == 0);
                 assert!(m
@@ -980,7 +1012,7 @@ mod tests {
                     assert!(a.flex == b.flex && a.flex == c.flex);
                 }
                 eprintln!(
-                    "{k:?} lod {coarse}: {} triangles, bound {:0.3}",
+                    "{k:?} lod {level}: {} triangles, bound {:0.3}",
                     m.idx.len() / 3,
                     m.radius
                 );

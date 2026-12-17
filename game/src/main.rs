@@ -61,7 +61,7 @@ fn main() {
                 MessageBoxW(
                     std::ptr::null_mut(),
                     wide(&e).as_ptr(),
-                    wide("Moonveil Shoals 17").as_ptr(),
+                    wide("Moonveil Shoals 32").as_ptr(),
                     MB_OK | MB_ICONERROR,
                 );
             }

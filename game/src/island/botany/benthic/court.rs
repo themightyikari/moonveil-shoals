@@ -158,7 +158,7 @@ impl Diner {
         );
         let start = m.vtx.len();
         animal(m, id, individual);
-        let motion = encode(p, frame.x_axis, scale, role, clock);
+        let motion = resident_motion(p, frame.x_axis, scale, role, clock, id);
         for pt in &mut m.vtx[start..] {
             pt.p = (p + frame * Vec3::from(pt.p) * scale).into();
             pt.n = (frame * Vec3::from(pt.n)).into();
@@ -176,6 +176,22 @@ fn encode(p: Vec3, axis: Vec3, scale: f32, role: u32, clock: u32) -> [f32; 4] {
     let xyz = cells * 256. + (axis * 127.).round() + Vec3::splat(127.);
     let w = ((clock * 8 + role) * 1024) as f32 + (scale * 1024.).floor();
     xyz.extend(w).to_array()
+}
+
+// The encounter clock, role and scale use 21 bits. The remaining three
+// exactly representable bits select this resident's walk and shell pattern.
+fn resident_motion(
+    p: Vec3,
+    axis: Vec3,
+    scale: f32,
+    role: u32,
+    clock: u32,
+    species: usize,
+) -> [f32; 4] {
+    debug_assert!(species < 7 && scale < 1. && role < 8 && clock < 256);
+    let mut motion = encode(p, axis, scale, role, clock);
+    motion[3] += (species << 21) as f32;
+    motion
 }
 
 fn clock_at(p: Vec3) -> (u32, u32) {
@@ -420,6 +436,12 @@ mod tests {
                 assert!(dir.dot(tangent) > 0.9999);
                 assert_eq!((rig[3] / 1024.).floor() as u32, 255 * 8 + slot);
                 assert!(((rig[3] / 1024.).fract() - 0.719).abs() < 0.001);
+                for species in 0..7 {
+                    let packed = resident_motion(root, tangent, 0.719, slot, 255, species);
+                    let high = (packed[3] / 2097152.).floor();
+                    assert_eq!(high as usize, species);
+                    assert_eq!(packed[3] - high * 2097152., rig[3]);
+                }
             }
         }
     }

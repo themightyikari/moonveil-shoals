@@ -262,6 +262,117 @@ fn vent_refraction(dir:vec3<f32>,rayLength:f32)->vec2<f32>{
  }
  return clamp(displacement,vec2<f32>(-.006),vec2<f32>(.006));
 }
+// Integrate flame and smoke only where the pixel's view ray intersects an
+// active hearth. Stop at the real surface depth so that individual branches,
+// grate bars and foreground objects cut through the light correctly.
+fn fire_segment(eye:vec3<f32>,ray:vec3<f32>,radius:vec3<f32>,limit:f32)->vec2<f32>{
+    let a=eye/radius;
+    let b=ray/radius;
+    let inv=1./dot(b,b);
+    let closest=-dot(a,b)*inv;
+    let axis=a+b*closest;
+    let disc=1.-dot(axis,axis);
+    if disc<=0.{return vec2<f32>(0.);}
+    let r=sqrt(disc*inv);
+    let start=max(.025,closest-r);
+    return vec2<f32>(start,max(0.,min(limit,closest+r)-start));
+}
+fn fire_noise(q:vec3<f32>)->f32{
+    // Oblique slices follow the rising plume with no view-aligned billboards.
+    let u=sky_noise(vec2<f32>(q.x+.54*q.z,q.y+.21*q.z));
+    let v=sky_noise(vec2<f32>(q.z-.39*q.x,q.y-.26*q.x));
+    return .56*u+.44*v;
+}
+fn hearth_volume(ray:vec3<f32>,limit:f32,background:vec3<f32>,grain:f32)->vec3<f32>{
+    if g.hearth[0].w==0.{return background;}
+    let t=g.eye.w;
+    let wind=g.wind.xy*(.045+.135*g.wind.z);
+    var color=background;
+    for(var j=0u;j<8u;j++){
+        let lamp=g.hearth[j];
+        if lamp.w==0.{break;}
+        let forge=lamp.w<0.;
+        let power=abs(lamp.w);
+        let q=g.eye.xyz-lamp.xyz;
+        // Quick rejection before any noise. Orthogonal distance to the
+        // plume also bounds the thin region of visible scattered light.
+        let smokeCentre=q-vec3<f32>(wind.x*2.,1.48,wind.y*2.);
+        let nearest=smokeCentre+ray*clamp(-dot(smokeCentre,ray),.0,limit);
+        if dot(nearest,nearest)>4.95{continue;}
+        let phase=fract(dot(lamp.xz,vec2<f32>(.153,.398)))*8.;
+        let air=smoothstep(0.,.61,power);
+        let reach=length(q);
+        let quality=1.-smoothstep(4.,16.,reach);
+        let haze=fire_segment(smokeCentre,ray,vec3<f32>(1.19,1.74,1.19),limit);
+        if haze.y>.001 && reach<41. && power>.77{
+            var mist=.0;
+            let count=select(5,10,quality>.55);
+            let stepSize=haze.y/f32(count);
+            for(var k=0;k<count;k++){
+                let pos=q+ray*(haze.x+(f32(k)+.32+.36*grain)*stepSize);
+                let y=pos.y;
+                let flow=wind*(.41+.87*y)*y;
+                let wisp=pos.xz-flow+.096*vec2<f32>(sin(2.43*y-t*2.1+phase),cos(3.11*y-1.7*t));
+                let density=fire_noise(vec3<f32>(wisp*4.,2.47*y-2.6*t+phase));
+                let radius=.061+.122*y+.24*density;
+                let cloud=1.-smoothstep(0.,max(.02,radius),length(wisp));
+                let fall=smoothstep(.32,.98,y)*(1.-smoothstep(1.17,3.05,y));
+                mist+=cloud*fall*smoothstep(.22,.74,density)*stepSize;
+            }
+            let smoke=vec3<f32>(.042,.035,.032)+g.sun.w*vec3<f32>(.235,.236,.248);
+            color=mix(color,smoke,air*(1.-exp(-mist*1.08))*(1.-smoothstep(18.,41.,reach)));
+        }
+        let scale=select(select(1.,.77,forge),select(.20,.33,power>.53),!forge&&power<.77);
+        let fireCentre=q-vec3<f32>(wind.x*.45,.56,wind.y*.45)*scale;
+        let flame=fire_segment(fireCentre,ray,vec3<f32>(.714,.91,.714)*scale,limit);
+        if flame.y>.0001{
+            // Sample dark-to-hot layers in front-to-back order. The cooler
+            // outer sheet remains transparent enough to see the ember bed.
+            let taps=select(12,21,quality>.43);
+            let stepSize=flame.y/f32(taps);
+            let wobble=.034*sin(phase+8.46*t)+.054*sin(4.36*t+.63*phase);
+            let moment=t*1.71+phase;
+            var radiance=vec3<f32>(0.);
+            var through=1.;
+            for(var k=0;k<taps;k++){
+                let pos=(q+ray*(flame.x+(f32(k)+.39+.22*grain)*stepSize))/scale;
+                let y=pos.y;
+                if y< -.065 || y>1.38{continue;}
+                let rise=y*(1.26-.32*power);
+                let body=pos.xz-wind*y*y*.9-vec2<f32>(wobble,.061*cos(moment*2.-y*6.3))*y;
+                let field=vec3<f32>(body.x*4.97,2.31*rise-moment,body.y*4.97);
+                let wave=fire_noise(field);
+                let core=body+.079*vec2<f32>(sin(7.4*y-2.3*moment),cos(5.1*y-2.7*moment))*y;
+                let turbulence=fire_noise(field.zxy*vec3<f32>(2.01,2.38,1.32)+1.84*wave);
+                let filaments=fire_noise(field.yzx*vec3<f32>(2.83,4.03,4.03)+2.17*turbulence);
+                let tongues=.28*(wave-.5)+.25*(turbulence-.5)+.11*(filaments-.5);
+                let distance=length(core);
+                let rift=length(core+vec2<f32>(.162+.053*sin(moment*4.+rise*6.),.04));
+                let spur=length(core-vec2<f32>(.243,-.077+.052*sin(moment*3.1)));
+                let plume=max(.31-.29*rise-distance+tongues*1.3,max(.191-rift-.202*rise-tongues,.164-spur-.242*rise+tongues*.78));
+                let feed=smoothstep(-.065,.096,y);
+                let coverage=smoothstep(-.007,.059,plume)*feed;
+                let density=coverage*stepSize/scale;
+                let heat=clamp(.16+plume*2.62-.27*y+.64*(turbulence-.5),0.,1.);
+                let red=vec3<f32>(3.48,.154,.006);
+                let gold=vec3<f32>(7.2,2.25,.047);
+                let cream=vec3<f32>(13.2,8.03,1.25);
+                let emission=mix(mix(red,gold,smoothstep(.01,.51,heat)),cream,smoothstep(.49,.93,heat));
+                radiance+=through*density*emission;
+                through*=exp(-density*2.15);
+            }
+            color=color*through+radiance*power;
+        }
+        // The glowing air should not shine through a solid wall. The
+        // closest visible point must come close to the emitter in 3D.
+        let hot=q-vec3<f32>(.0,.41*scale,.0);
+        let nearRay=hot+ray*clamp(-dot(hot,ray),0.,limit);
+        let d2=dot(nearRay,nearRay);
+        let scatter=exp(-d2*3.8)*.138+exp(-d2*1.43)*.031;
+        color+=vec3<f32>(1.,.284,.047)*scatter*power*(1.-.47*g.sun.w);
+    }
+    return color;
+}
 @fragment fn fs_post(@builtin(position) frag:vec4<f32>)->@location(0) vec4<f32>{
  let px=g.viewport.zw;
  var uv=frag.xy*px;
@@ -304,7 +415,7 @@ fn vent_refraction(dir:vec3<f32>,rayLength:f32)->vec2<f32>{
    let glow=max(max(tap.r,tap.g),tap.b);
    bloom+=tap*smoothstep(.51,1.6,glow)*mix(.012,.029,wet);
    let dz=z-dist(uv+d*radius*(.28+.06*i));
-   if wet>.03 && g.ocean.y>.5 && z<33.{
+   if (wet>.03 || g.lighting.w>2.5) && g.ocean.y>.5 && z<33.{
      let offsetPx=footprint*(.091+.0093*i*i);
      let scale=max(.005,offsetPx*z/g.viewport.y);
      let a=z-dist(uv+d*offsetPx);
@@ -322,13 +433,14 @@ fn vent_refraction(dir:vec3<f32>,rayLength:f32)->vec2<f32>{
  let localAO=wet*g.ocean.y*(1.-smoothstep(12.,33.,z));
  // Prevent contact darkening from tracing the pixel-scale changes
  // of a continuous sloping surface while turning the camera.
- let cavity=1.-min(.18,.034*contact)*localAO;
+ let landAO=select(0.,(1.-wet)*(1.-smoothstep(19.,33.,z)),g.lighting.w>2.5);
+ let cavity=1.-min(.18,.034*contact)*localAO-min(.32,.063*contact)*landAO;
  let relief=mix(1.-.037*ao,1.-.013*ao,localAO);
  c=c*mix(1.,relief,1.-g.ocean.y*smoothstep(18.,47.,z))*cavity+bloom+glow*(.04+wet*(.105+lowLight*(.54-.19*g.habitat.y)+smoothstep(8.,27.,-g.eye.y)*(.51-.32*g.habitat.y)));
  // Only sharpen highlights. Negative lobes outline bright ribbons in
  // dark ink after the underwater toe and temporal upscaling.
  c+=wet*.082*max(vec3<f32>(0.),c-avg);
- let storm=sea_rain(g.eye.xz);
+ let storm=sea_rain(g.eye.xz)*(1.-g.lighting.y)*(1.-.35*g.lighting.z);
  if wet>.01{
    let beam=sunshafts(dir,z/max(.21,dot(dir,g.gaze.xyz)),rot);
    let sky=smoothstep(0.,13.,z);
@@ -382,6 +494,9 @@ fn vent_refraction(dir:vec3<f32>,rayLength:f32)->vec2<f32>{
    if wet<.99{
       c+=(1.-wet)*vec3<f32>(.332,.409,.491)*(.24+.76*g.sun.w)*thrown_salt(dir,reach);
    }
+ }
+ if wet<.99 && g.hearth[0].w!=0.{
+   c=mix(c,hearth_volume(dir,z/max(.08,dot(dir,g.gaze.xyz)),c,rot),1.-wet);
  }
  if wet<.99 && storm>.001 {
    let q=vec2<f32>(frag.x/ g.viewport.y-.21*uv.y,uv.y);

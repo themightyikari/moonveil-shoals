@@ -56,6 +56,20 @@ fn fs_ui(in: UOut) -> @location(0) vec4<f32> {
         let q = abs(in.uv) - (half - vec2<f32>(r, r));
         let d = length(max(q, vec2<f32>(0.0, 0.0))) + min(max(q.x, q.y), 0.0) - r;
         let a = 1.0 - smoothstep(-0.7, 0.7, d);
+        if(mode < -0.5){
+            let uv=in.uv+half;
+            let plank=floor(uv.y/77.);
+            let x=uv.x+plank*173.;
+            let y=uv.y+1.7*sin(x*0.019+uv.y*0.031)+0.52*sin(x*0.05+uv.y*0.155);
+            let ring=length(vec2<f32>((x%239.-113.)*0.115,(y%77.-33.)*0.48));
+            let grain=y+sin(y*0.22+x*0.005)*1.9+sin(ring*2.)*2.*exp(-ring*0.24);
+            let vein=0.09*sin(grain*1.35)+0.062*cos(grain*2.52+x*0.008)+0.1*sin(grain*0.227)+0.049*sin(x*0.115+grain*4.);
+            let rim=1.-smoothstep(0.4,1.65,-d);
+            let gleam=1.-smoothstep(0.,1.,abs(d+3.));
+            let albedo=in.col.rgb*(1.03+vein-0.16*in.uv.y/half.y);
+            let tint=albedo+vec3<f32>(0.28,0.135,0.034)*(rim+0.18*gleam);
+            return vec4<f32>(tint,in.col.a*a);
+        }
         return vec4<f32>(in.col.rgb, in.col.a * a);
     } else if (mode < 1.5) {
         return vec4<f32>(in.col.rgb, in.col.a * glyph);

@@ -233,6 +233,17 @@ fn visitor_skin(i:VOut,n0:vec3<f32>,v:vec3<f32>,l:vec3<f32>,px:f32,shell:ShellFi
     }
     if (m==1. || m==19.) && k<5. {
         paint=mix(vec3<f32>(.461,.393,.276),vec3<f32>(.78,.687,.52),a.r);
+        if k<=1. && m==1. {
+            // Ten follicles on each cheek, paired with the actual staggered
+            // roots in the seal and otter rigs.
+            let j=clamp(round((p.y-.034)*375.),0.,9.);
+            let x=.463+.014*(j-2.*floor(j*.5));
+            let d=length(vec2<f32>(p.x-x,(p.y-.034-j/375.)*1.28));
+            let patchWeight=smoothstep(.022,.043,abs(p.z))*tiny_grain;
+            let bulb=1.-smoothstep(.0007,.0028,d);
+            let lip=1.-smoothstep(.0002,.0014,abs(d-.0031));
+            paint*=1.+patchWeight*(.18*lip-.72*bulb+.27*(tiny.g-.5));
+        }
     }
     if m==2.||m==7.{paint=vec3<f32>(.023,.015,.011);gloss=.14;}
     if m==3.{paint=select(vec3<f32>(.326,.183,.061),vec3<f32>(.064,.48,.34),k==3.);gloss=.56;}
@@ -241,10 +252,15 @@ fn visitor_skin(i:VOut,n0:vec3<f32>,v:vec3<f32>,l:vec3<f32>,px:f32,shell:ShellFi
     if m==6.{paint=vec3<f32>(.689,.639,.571);}
     if m==12.{paint=vec3<f32>(.084,.015,.026);gloss=.24;}
     if m==13.{paint=vec3<f32>(.836,.77,.651);}
-    if m==14.{emitted=vec3<f32>(.178,3.57,3.18)*(.77+.23*cos(g.eye.w*2.58+seed));}
+    if m==14.{
+        let pulse=.77+.23*cos(g.eye.w*2.58+seed);
+        let filaments=.5+.5*sin(305.*p.y+81.*abs(p.z)+2.*pores.g-1.7*g.eye.w);
+        emitted=mix(vec3<f32>(.178,3.57,3.18),vec3<f32>(1.23,2.76,3.78),filaments*detail)*pulse;
+    }
     if m==3. {
         let fleck=smoothstep(.27,.74,tiny.b+.33*pores.g);
         paint*=.76+.72*fleck;
+        paint+=vec3<f32>(.128,.094,.031)*fleck*detail*glancing;
     }
     let sun=sun_light(i.wpos);
     let light=ambient_light(n,i.wpos)+vec3<f32>(.181,.188,.205)*(.77+.23*n.y)+sun*(.066+.91*max(0.,dot(n,l)));

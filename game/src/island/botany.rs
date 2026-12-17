@@ -1,11 +1,16 @@
 //! Vegetation in the island study. All roots are sampled from the finished
 //! geology. Clusters share pigments, but individual fronds grow independently.
-use super::{terrain, world, Mesh};
+use super::{atoll, terrain, world, Mesh};
 pub(crate) mod benthic;
 mod colonies;
 pub(crate) use colonies::{drum, ledge, tidepool};
+mod caves;
+pub(super) use caves::animal_model;
 pub(crate) mod ecology;
 mod forest;
+mod terrestrial;
+mod wayside;
+mod scans;
 pub(super) use forest::seabed_light;
 mod water;
 use crate::util::Rng;
@@ -109,6 +114,35 @@ fn twig(m: &mut Mesh, p: Vec3, q: Vec3, r: f32, s: f32, a: Vec3, b: Vec3, mat: f
         (p.lerp(q, t), r + (s - r) * t, a.lerp(b, t), 0.76 + 0.24 * t)
     });
 }
+// Keep the four stipe channels available for wind, contact and
+// clearance. Store blade coordinates and the original blue pigment in
+// 24 exact integer bits, decoded before interpolation in vs_land.
+// Negative blue is reserved for this family of kelp vertices.
+fn lamina(mut color: Vec3, across: f32, along: f32) -> Vec3 {
+    let x = (64. + across.clamp(-1., 1.) * 63.).round() as u32;
+    let y = (along.clamp(0., 1.) * 127.).round() as u32;
+    let blue = (color.z * 512.).round().clamp(0., 1023.) as u32;
+    color.z = -((1 + x + (y << 7) + (blue << 14)) as f32);
+    color
+}
+
+#[test]
+fn moving_blade_coordinates_preserve_pigment_and_endpoints() {
+    // Mirror the WGSL unpacking at the largest representable code too.
+    for x in [-1.0f32, -0.87, -0.22, 0., 0.22, 0.87, 1.] {
+        for t in [0.0f32, 0.38, 0.71, 1.] {
+            for blue in [0.0f32, 0.011, 0.52, 1., 1.99, 1023. / 512.] {
+                let c = lamina(vec3(0.19, 0.79, blue), x, t);
+                let code = (-c.z - 1.) as u32;
+                assert!(c.z < 0. && c.x == 0.19 && c.y == 0.79);
+                assert!(((code & 127) as f32 - 64. - x * 63.).abs() <= 0.501);
+                assert!((((code >> 7) & 127) as f32 - t * 127.).abs() <= 0.501);
+                assert!(((code >> 14) as f32 / 512. - blue).abs() <= 0.001);
+            }
+        }
+    }
+}
+
 // A curved, keeled blade. A brighter central rib and asymmetric lower edges
 // remain visible on the reverse side of a frond.
 fn blade(
@@ -144,9 +178,28 @@ fn blade(
         let c = base.lerp(tip, t.sqrt());
         let w = side * 0.39;
         let ridge = n * breadth.length() * 0.235;
-        let l = m.v(mid - breadth, (n - w).normalize_or_zero(), c * 0.83, mat, f);
-        m.v(mid + ridge, n, c, mat, f);
-        m.v(mid + breadth, (n + w).normalize_or_zero(), c * 0.91, mat, f);
+        let paint = |color: Vec3, x: f32| {
+            if mat == KELP {
+                lamina(color, x, t)
+            } else {
+                color
+            }
+        };
+        let l = m.v(
+            mid - breadth,
+            (n - w).normalize_or_zero(),
+            paint(c * 0.83, -1.),
+            mat,
+            f,
+        );
+        m.v(mid + ridge, n, paint(c, 0.), mat, f);
+        m.v(
+            mid + breadth,
+            (n + w).normalize_or_zero(),
+            paint(c * 0.91, 1.),
+            mat,
+            f,
+        );
         if i > 0 {
             m.quad(prior, prior + 1, l + 1, l);
             m.quad(prior + 1, prior + 2, l + 2, l + 1)
@@ -214,7 +267,7 @@ fn grass_blade(
                 0.
             };
             let ink = color.lerp(light, vein * t.sqrt()) * (1. + 0.044 * wave - 0.12 * edge);
-            let i = m.v(q, normal, ink, KELP, amp * t);
+            let i = m.v(q, normal, lamina(ink, x, t), KELP, amp * t);
             m.motion([p.x, p.z, 1., height]);
             if row > 0 && k > 0 {
                 m.quad(i - cuts - 2, i - 1, i, i - cuts - 1);
@@ -250,7 +303,19 @@ fn rooted_grass_tracks_short_shoot_instead_of_canopy() {
 }
 
 fn palm(m: &mut Mesh, p: Vec3, h: f32, lean: Vec3, g: &mut Rng) {
-    if ecology::reserved(p + Y * h * 0.45, h * 0.74) {
+    let first = m.vtx.len();
+    palm_mesh(m,p,h,lean,g);
+    if m.vtx.len() > first && world::active().generator >= 7 {
+        m.tree_record(address(0x44, p.x, p.z, 0), first, m.blocks.len(), p, h, "Palm", None);
+    }
+}
+
+fn palm_mesh(m: &mut Mesh, p: Vec3, h: f32, lean: Vec3, g: &mut Rng) {
+    if crate::island::temples::reserved(p)
+        || crate::island::temples::reserved(p + lean * h)
+        || crate::island::littoral::sample(p,1.).is_some_and(|b| b.scrub < 0.36)
+        || ecology::reserved(p + Y * h * 0.45, h * 0.74)
+    {
         return;
     }
     let phase = g.f32() * TAU;
@@ -355,7 +420,7 @@ fn palm(m: &mut Mesh, p: Vec3, h: f32, lean: Vec3, g: &mut Rng) {
 
 // Wind-sheared pandanus and bird's nest ferns, mixed with red bracts.
 fn tuft(m: &mut Mesh, p: Vec3, r: f32, g: &mut Rng) {
-    if ecology::reserved(p, r * 1.28) {
+    if crate::island::temples::reserved(p) || crate::island::littoral::sample(p,1.).is_some() || ecology::reserved(p, r * 1.28) {
         return;
     }
     let start = g.f32() * TAU;
@@ -383,6 +448,7 @@ fn tuft(m: &mut Mesh, p: Vec3, r: f32, g: &mut Rng) {
     }
     if g.chance(0.115) {
         let q = p + Y * 1.28 * r;
+        let stem = m.vtx.len();
         twig(
             m,
             p,
@@ -393,6 +459,14 @@ fn tuft(m: &mut Mesh, p: Vec3, r: f32, g: &mut Rng) {
             rgb(0xec4a24),
             BARK,
         );
+        if world::active().generator >= 7 {
+            // A flower stalk should not turn a low rosette into a bollard.
+            for v in &mut m.vtx[stem..] {
+                v.mat = LEAF;
+                v.aux = 0.025;
+                v.motion = [0.71, 0.5, 2., -7.];
+            }
+        }
         for j in 0..8 {
             let t = j as f32 / 8.;
             let a = start + GOLD * j as f32;
@@ -423,7 +497,7 @@ fn island_strand(seed: u64, p: Vec3) -> bool {
 // A pandanus in the gap beneath two palms. Aerial roots find their own
 // points on the dry bank while the forked stem leans out toward the sun.
 fn screw_pine(m: &mut Mesh, p: Vec3, d: Vec3, h: f32, g: &mut Rng) {
-    if ecology::reserved(p + Y * h * 0.43, h) {
+    if crate::island::temples::reserved(p) || crate::island::littoral::sample(p,1.).is_some() || ecology::reserved(p + Y * h * 0.43, h) {
         return;
     }
     let phase = g.f32() * TAU;
@@ -667,9 +741,17 @@ fn ribbon(
             } else {
                 color * (0.79 + 0.086 * wave + 0.075 * e)
             };
-            let i = m.v(pos, normal, pigment, KELP, flex + amp * t);
+            // Natural marginal tears cut through the ochre edge of mature blades.
+            // Keep the midrib continuous and the hinge positions intact.
+            let id = m.v(pos, normal, lamina(pigment, u, t), KELP, flex + amp * t);
             if row > 0 && col > 0 {
-                stitch(m, i, 7);
+                let torn = (col == 1 || col == 6)
+                    && t > 0.42
+                    && t < 0.87
+                    && (phase * 3.5 + t * 32.3 + u * 4.27).sin() > 0.85;
+                if !torn {
+                    stitch(m, id, 7);
+                }
             }
         }
     }
@@ -1252,6 +1334,7 @@ fn fan(m: &mut Mesh, p: Vec3, axis: Vec3, width: Vec3, c: Vec3, tip: Vec3, lit: 
             } else {
                 0.
             };
+            v.mat = colonies::tissue(2);
             v.motion = [reach * t * t, p.x * 0.41 + p.z * 0.24, 0.79, glow];
         }
     }
@@ -1603,7 +1686,204 @@ fn bull_kelp(m: &mut Mesh, g: &mut Rng) {
     }
 }
 
+// Windbreaks on the high rim give way to low ferns along the sand ramps.
+// Leave the processional way, the plunge pool and both channel axes open.
+
+// Climbing figs and small shade-loving plants use the real stone crowns.
+// The step below an overhanging block tells us which way to drape a stem.
+fn wall_gardens(m: &mut Mesh, isle: atoll::Island) {
+    let mut g = Rng::new(world::key(isle.seed, 0x46494753, 0, 0, isle.id as u64));
+    let with_trails = world::active().generator >= 7;
+    for i in 0..1040 {
+        let (u, v, probe) = if i < 615 {
+            let sign = if i % 2 == 0 { 1. } else { -1. };
+            (g.sym() * 14., (31. + g.sym() * 11.) * sign, isle.b * sign)
+        } else {
+            let sign = if i % 2 == 0 { 1. } else { -1. };
+            let dir = if i % 4 < 2 { sign } else { -sign };
+            let u = if dir == sign {
+                (isle.rim + g.sym() * 2.2) * sign
+            } else {
+                (18.5 + g.sym() * 2.2) * sign
+            };
+            (u, isle.stream(u) + g.sym() * 7., isle.a * dir)
+        };
+        if u.abs() < 1.65 && i < 615 {
+            continue;
+        }
+        if with_trails && super::upland::sample(isle, u, v).trail > 0.03 {
+            continue;
+        }
+        let q = isle.point(u, v, 0.);
+        let (p, n) = terrain::bed_contact(q.x, q.z);
+        if p.y < 0.86 || n.y < 0.44 {
+            continue;
+        }
+        let dist = g.range(0.12, 0.79);
+        let test = p + probe * dist;
+        let gap = p.y - terrain::rock_top(test.x, test.z);
+        if gap > 1.22 && p.y > 2.9 {
+            let outer = test + probe * 0.16;
+            let top = p - Y * 0.065;
+            let d = (outer - top).normalize_or_zero();
+            let base = rgb(0x32502c);
+            twig(m, top, outer, 0.043, 0.024, base, base, BARK);
+            let height = g.range(0.78, 3.25).min(gap - 0.19);
+            let len = (height * 7.).ceil() as i32;
+            let across = d.cross(Y).normalize_or_zero();
+            let mut last = outer;
+            for k in 1..=len {
+                let t = k as f32 / len as f32;
+                let a = outer - Y * height * t + across * (t * 4.1).sin() * 0.11 + probe * 0.07 * t;
+                twig(
+                    m,
+                    last,
+                    a,
+                    0.023 - 0.013 * t,
+                    0.019 - 0.012 * t,
+                    base,
+                    base,
+                    BARK,
+                );
+                let dir = across * if k % 2 == 1 { -1. } else { 1. };
+                let tint = rgb([0x579b34, 0xacc73f, 0x308447, 0x6ab747][g.below(4)]);
+                blade(
+                    m,
+                    a,
+                    (dir * 0.18 - Y * 0.21 + probe * 0.06) * (1.29 - t * 0.55),
+                    Y * 0.14,
+                    (dir + Y * 0.72) * 0.081,
+                    base,
+                    tint,
+                    LEAF,
+                    0.,
+                    0.14,
+                    4,
+                );
+                last = a;
+            }
+            tuft(m, p, g.range(0.34, 0.78), &mut g);
+        } else if u.abs() > 2.4 && g.chance(if u.abs() > 8. { 0.71 } else { 0.35 }) {
+            let size = if p.y > 4.5 || u.abs() < 7. {
+                g.range(0.17, 0.61)
+            } else {
+                g.range(0.35, 1.18)
+            };
+            tuft(m, p - Y * 0.068, size, &mut g);
+        }
+    }
+}
+
+fn island_groves(m: &mut Mesh) {
+    let spec = world::active();
+    for isle in atoll::islands(spec.seed) {
+        let mut rng = Rng::new(world::key(
+            spec.seed,
+            0x52494d47415244,
+            isle.id as i32,
+            0,
+            0,
+        ));
+        let wall_start = m.vtx.len();
+        wall_gardens(m, isle);
+        if spec.generator >= 7 {
+            // Both climbing fig twigs and their leaves bend out of the way.
+            // Wall gardens contain no solid trunks or masonry.
+            for v in &mut m.vtx[wall_start..] {
+                if v.mat == BARK {
+                    v.mat = LEAF;
+                    v.aux = 0.042;
+                }
+                if v.mat == LEAF {
+                    v.motion = [0.71, v.aux, 1., -7.];
+                }
+            }
+        }
+        let mut trunks: Vec<Vec3> = Vec::new();
+        for _ in 0..if spec.generator >= 7 { 0 } else { 108 } {
+            let angle = TAU * rng.f32();
+            let dist = rng.range(19., 57.);
+            let (u, v) = (angle.cos() * dist, angle.sin() * dist);
+            if u.abs() < 4. || (u.abs() < 11. && (v.abs() - 31.).abs() < 11.) {
+                continue;
+            }
+            let center = isle.point(u, v, 0.);
+            for j in 0..8 {
+                let q = center + ray(rng.f32() * TAU) * rng.range(0.35, 5.7);
+                let (u, v) = isle.local(q);
+                if u.abs() < 3.5 || (u.abs() < 11. && (v.abs() - 31.).abs() < 10.) {
+                    continue;
+                }
+                let (p, n) = terrain::bed_contact(q.x, q.z);
+                if p.y < 0.55 || n.y < 0.55 {
+                    continue;
+                }
+                if j < 2
+                    && trunks.len() < 61
+                    && n.y > 0.67
+                    && trunks.iter().all(|root| root.distance_squared(p) > 10.)
+                {
+                    let lean = (n.with_y(0.) + ray(rng.f32() * TAU) * 0.46).normalize_or_zero()
+                        * rng.range(0.11, 0.34);
+                    let h = rng.range(5.6, 11.6);
+                    let start = m.vtx.len();
+                    palm(m, p, h, lean, &mut rng);
+                    if m.vtx.len() > start {
+                        trunks.push(p);
+                        for k in 0..8 {
+                            let t = k as f32 * 0.34 / h;
+                            m.block(p + Y * (t * h) + lean * h * (1.1 * t * t - 0.1 * t), 0.18);
+                        }
+                    }
+                } else {
+                    tuft(m, p - Y * 0.11, rng.range(0.49, 1.82), &mut rng);
+                }
+            }
+        }
+        for side in [-1., 1.] {
+            for i in 0..32 {
+                let u = side * (18. + i as f32 * 1.21);
+                let sign = if rng.chance(0.5) { 1. } else { -1. };
+                let v = isle.stream(u) + sign * (isle.width(u) - rng.range(0.3, 1.6));
+                let q = isle.point(u, v, 0.);
+                let p = q.with_y(terrain::floor(q.x, q.z) - 0.12);
+                if p.y > -2.1 {
+                    continue;
+                }
+                let s = rng.range(0.54, 1.54);
+                let col = if side < 0. {
+                    (0x6232a1, 0xaa97ff)
+                } else {
+                    (0x0c7572, 0x55ffe3)
+                };
+                if i % 3 == 0 {
+                    antlers(m, p, s, rgb(col.0), rgb(col.1), true, &mut rng)
+                } else {
+                    stack(m, p, s, rgb(col.0), rgb(col.1), true, &mut rng)
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn understory(m: &mut Mesh) {
+    let spec = world::active();
+    if spec.generator >= 10 {
+        caves::populate(m, spec);
+        terrestrial::verges(m, spec);
+        if spec.generator >= 11 { scans::add(m, spec); }
+    }
+}
 pub fn build(m: &mut Mesh) {
+    if world::active().generator >= 7 {
+        terrestrial::generate(m, world::active());
+        if world::active().generator >= 9 {
+            wayside::add(m, world::active());
+        }
+    }
+    if world::active().generator >= 6 {
+        island_groves(m);
+    }
     const SEED: u64 = 0xc08a_7510_9a4e_6723;
     let mut g = Rng::new(SEED);
     // Independent random streams keep the dive stable when placement
@@ -1618,7 +1898,17 @@ pub fn build(m: &mut Mesh) {
         colonies::islands(m);
     }
     grotto(m, &mut habitat());
+    let canopy_start = m.vtx.len();
     canopy(m, &mut Rng::new(SEED));
+    if world::active().generator >= 7 {
+        // Apply the same walking rule to the original island understorey.
+        // Keep old palm trunks, pandanus roots and woody branches solid.
+        for v in &mut m.vtx[canopy_start..] {
+            if v.mat == LEAF && v.motion[3] == 0. {
+                v.motion = [0.71, v.aux, 2., -7.];
+            }
+        }
+    }
     wrack(m, &mut habitat());
     bull_kelp(m, &mut habitat());
     if world::active().generator >= 3 {

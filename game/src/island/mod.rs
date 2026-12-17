@@ -1,7 +1,9 @@
 //! Island pilot. The classic Cove renderer and its settings are kept independent.
 mod atlas;
+mod atoll;
 mod botany;
 mod caldera;
+mod caverns;
 mod clearance;
 mod coast;
 mod discoveries;
@@ -10,9 +12,11 @@ mod ember;
 mod fouling;
 mod habitat;
 mod hollows;
+mod karst;
 mod lagoon;
 mod library;
 mod lithic;
+mod littoral;
 mod mantle;
 mod midnight;
 mod nacre;
@@ -29,11 +33,25 @@ mod shoal;
 mod streets;
 mod surf_audio;
 mod surface;
+mod temples;
 mod terns;
 mod terrain;
 mod tidepool;
 mod track;
+mod trenches;
+mod upland;
+mod walking;
+mod construction;
+mod logging;
+mod hearth;
+mod husbandry;
+mod homestead;
+mod camp;
+mod campart;
+mod castaway;
+mod foragers;
 mod weather;
+mod wildlife;
 mod world;
 use crate::cove::loading::{self, complete, Step};
 use crate::gfx::{
@@ -44,6 +62,49 @@ use crate::gfx::{
 use glam::{vec2, vec3, Mat4, Vec2, Vec3};
 use std::{sync::Arc, time::Instant};
 use wgpu::util::DeviceExt;
+
+// The instanced and hand-modelled plants share a flowering range. Use a
+// slowly curving moisture field with a narrower belt of established seed.
+fn bloom_patch(p: Vec3, ny: f32, salt: u64) -> f32 {
+    use crate::util::{smoothstep as ramp, vnoise2};
+    if ny <= 0.78 || p.y <= 1.8 || p.y >= 31. {
+        return 0.;
+    }
+    let s = world::mix(salt ^ 0xbadc_8057) as u32;
+    let u = p.x + 0.44 * p.z;
+    let v = p.z - 0.44 * p.x;
+    let eddy = vnoise2(u * 0.047, v * 0.08, s ^ 710);
+    let band = vnoise2(u * 0.041 + eddy * 0.55, v * 0.078 - eddy * 0.91, s);
+    if band < 0.48 {
+        return 0.;
+    }
+    let local = vnoise2(u * 0.173, v * 0.241, s ^ 12);
+    let h = ramp(1.8, 5.1, p.y) * (1. - ramp(18., 31., p.y) * 0.88);
+    ramp(0.78, 0.92, ny) * ramp(0.59, 0.83, 0.79 * band + 0.21 * local) * h
+}
+
+#[test]
+fn shared_bloom_field_keeps_long_grassy_spans() {
+    for seed in [405, 693417, 2036] {
+        let mut gaps = 0;
+        let mut bright = 0;
+        for x in -60..60 {
+            for z in -60..60 {
+                let p = vec3(x as f32, 8., z as f32);
+                let chance = bloom_patch(p, 0.98, seed);
+                gaps += usize::from(chance == 0.);
+                bright += usize::from(chance > 0.55);
+                assert_eq!(bloom_patch(p, 0.78, seed), 0.);
+                assert_eq!(bloom_patch(p.with_y(1.7), 1., seed), 0.);
+                assert!(bloom_patch(p.with_y(28.), 0.98, seed) <= chance);
+            }
+        }
+        assert!(
+            gaps > 8200 && bright > 250 && bright < 4150,
+            "{seed} gaps {gaps}, bright {bright}"
+        );
+    }
+}
 
 pub fn requested() -> bool {
     !std::env::args().any(|a| a == "--classic")
@@ -77,6 +138,20 @@ pub fn requested() -> bool {
                     || s.eq_ignore_ascii_case("Moonveil Shoals 15")
                     || s.eq_ignore_ascii_case("Moonveil Shoals 16")
                     || s.eq_ignore_ascii_case("Moonveil Shoals 17")
+                    || s.eq_ignore_ascii_case("Moonveil Shoals 18")
+                    || s.eq_ignore_ascii_case("Moonveil Shoals 19")
+                    || s.eq_ignore_ascii_case("Moonveil Shoals 20")
+                    || s.eq_ignore_ascii_case("Moonveil Shoals 21")
+                    || s.eq_ignore_ascii_case("Moonveil Shoals 22")
+                    || s.eq_ignore_ascii_case("Moonveil Shoals 23")
+                    || s.eq_ignore_ascii_case("Moonveil Shoals 24")
+                    || s.eq_ignore_ascii_case("Moonveil Shoals 25")
+                    || s.eq_ignore_ascii_case("Moonveil Shoals 26")
+                    || s.eq_ignore_ascii_case("Moonveil Shoals 27")
+                    || s.eq_ignore_ascii_case("Moonveil Shoals 28")
+                    || s.eq_ignore_ascii_case("Moonveil Shoals 29")
+                    || s.eq_ignore_ascii_case("Moonveil Shoals 30")
+                    || s.eq_ignore_ascii_case("Moonveil Shoals 32") || s.eq_ignore_ascii_case("Moonveil Shoals 31")
             })
         }))
 }
@@ -107,6 +182,9 @@ struct Vertex {
 }
 #[derive(Default)]
 pub struct Mesh {
+    trees: Vec<logging::Tree>,
+    plants: Vec<logging::Plant>,
+    specimen_pines: Vec<(Vec3, f32, f32)>,
     vtx: Vec<Vertex>,
     idx: Vec<u32>,
     blocks: Vec<(Vec3, f32)>,
@@ -164,6 +242,20 @@ struct Camera {
     float: bool,
     motion: surface::State,
     sky: weather::Sky,
+}
+#[test]
+fn light_cache_holds_across_small_reversals_but_not_cascade_changes() {
+    let mut c = Camera::new();
+    for (spacing, y) in [(128.0_f32, -24.), (48., 14.)] {
+        let a = vec3(-2. * spacing, y, 0.);
+        let b = a + Vec3::X * spacing;
+        c.eye = a.lerp(b, 0.5) + Vec3::X * 0.33;
+        assert!(c.reuse_shadow(a, b));
+        assert!(c.reuse_shadow(b, a));
+        assert!(!c.reuse_shadow(a, b.with_y(0.)));
+        c.eye = b;
+        assert!(!c.reuse_shadow(a, b));
+    }
 }
 impl Camera {
     fn new() -> Self {
@@ -349,6 +441,7 @@ impl Camera {
             {
                 break;
             }
+            if !construction::swimmable(p) { break; }
             self.eye = p;
             if !tides && self.eye.y > line + 0.8 {
                 self.float = false;
@@ -360,11 +453,27 @@ impl Camera {
         }
     }
     fn shadow_center(self) -> Vec3 {
+        if world::active().generator >= 10 && self.eye.y > 0.5 {
+            let snap = |x: f32| (x / 48.).round() * 48.;
+            return vec3(snap(self.eye.x), 14., snap(self.eye.z));
+        }
         if world::active().generator >= 4 {
             let snap = |x: f32| (x / 128.).round() * 128.;
             return vec3(snap(self.eye.x), -24., snap(self.eye.z));
         }
         vec3(0., -17., 0.)
+    }
+    // Keep the cached sun projection across small reversals around a snap
+    // line. Rebuild on world/light changes and whenever the cascade changes.
+    fn reuse_shadow(self, old: Vec3, requested: Vec3) -> bool {
+        if old == requested {
+            return true;
+        }
+        if old.y != requested.y {
+            return false;
+        }
+        let band = if requested.y > 0. { 30.0 } else { 80.0 };
+        (self.eye.x - old.x).abs() < band && (self.eye.z - old.z).abs() < band
     }
     fn uniform(self, w: u32, h: u32) -> Frame {
         let d = self.dir();
@@ -373,6 +482,47 @@ impl Camera {
         let sun = self.sun();
         let s = world::active();
         let [habitat, water, physical, biomes, depths] = atlas::lighting(self.eye, s);
+        let mut limestone = [[0.; 4]; 2];
+        let mut lighting = [
+            [1., 0.40, 0.][surface::caustics() as usize],
+            0.,
+            0.,
+            if s.generator >= 10 {
+                3.
+            } else if s.generator >= 9 {
+                2.
+            } else if s.generator >= 8 {
+                1.
+            } else {
+                0.
+            },
+        ];
+        if s.generator >= 7 {
+            let m = atoll::islands(s.seed)
+                .into_iter()
+                .min_by(|a, b| {
+                    self.eye
+                        .distance_squared(a.o)
+                        .total_cmp(&self.eye.distance_squared(b.o))
+                })
+                .expect("Each seed has a landing");
+            if self.eye.distance(m.o) < 137. {
+                limestone[0] = [m.o.x, m.o.z, m.a.x, m.a.z];
+                limestone[1] = [
+                    karst::axis(m, 26.4),
+                    karst::axis(m, -26.4),
+                    upland::sign(m),
+                    m.phase,
+                ];
+            }
+            if let Some(m) = atoll::near(s.seed, self.eye.x, self.eye.z) {
+                let (u, v) = m.local(self.eye);
+                lighting[1] = karst::shelter(m, u, v, self.eye.y);
+                if self.eye.y > 0.8 {
+                    lighting[2] = upland::sample(m, u, v).forest;
+                }
+            }
+        }
         let sky_seed = world::key(s.seed, world::WEATHER, 0, 0, 1);
         let climate = if s.generator >= 3 {
             [
@@ -389,7 +539,13 @@ impl Camera {
         } else {
             vec3(4., -5., 6.)
         };
-        let extent = if s.generator >= 3 { 255. } else { 111. };
+        let extent = if s.generator >= 10 && c.y > 0. {
+            116.
+        } else if s.generator >= 3 {
+            255.
+        } else {
+            111.
+        };
         let reach = if s.generator >= 3 { 448. } else { 204. };
         let light = Mat4::orthographic_rh(-extent, extent, -extent, extent, 1., 2. * reach + 52.)
             * Mat4::look_at_rh(c + sun * reach, c, Vec3::Y);
@@ -403,7 +559,10 @@ impl Camera {
             habits: [[0.; 4]; 20],
             jets: [[0.; 4]; 16],
             visibility: [surface::particles() as f32, 0., 0., 0.],
-            lighting: [[1., 0.40, 0.][surface::caustics() as usize], 0., 0., 0.],
+            lighting,
+            limestone,
+            hearth: hearth::lights(),
+            wash: terrain::digging::wash(self.t),
             vp: vp.to_cols_array_2d(),
             inv: vp.inverse().to_cols_array_2d(),
             eye: self.eye.extend(self.t).into(),
@@ -449,4 +608,7 @@ struct Frame {
     jets: [[f32; 4]; 16],
     visibility: [f32; 4],
     lighting: [f32; 4],
+    limestone: [[f32; 4]; 2],
+    hearth: [[f32; 4]; 8],
+    wash:[f32;4],
 }

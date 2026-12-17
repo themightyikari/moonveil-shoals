@@ -439,6 +439,11 @@ impl Outfit<'_> {
         for t in [0.08, 0.69, 0.73, 0.96] {
             let p = a + axis * t;
             self.rod(p, p + axis * 0.024, 0.098, dye(0xb89566), 20.);
+            // Raised seizings with a salt-darkened groove under each turn.
+            for offset in [0.001, 0.009, 0.017] {
+                let turn = p + axis * offset;
+                self.rod(turn, turn + axis * 0.005, 0.105, dye(0x725039), 21.);
+            }
         }
         self.blister(b, Vec3::splat(0.102), self.vessel.trim, dye(0x9e693d), 20.);
     }

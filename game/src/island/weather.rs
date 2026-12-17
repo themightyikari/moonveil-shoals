@@ -138,6 +138,7 @@ impl Sky {
             enabled: true,
             hour: DEFAULT_HOUR,
             day_length: 2,
+            clock: 1,
             intensity: 10,
             wind_scale: 8,
             direction: (0.02 + 0.96 * hash(seed, 5)) * TAU,

@@ -88,10 +88,18 @@ fn driftbed_point(v:Model,p:vec3<f32>)->vec3<f32>{
 }
 @vertex fn vs_shadow(v:Model,@builtin(instance_index) id:u32)->@builtin(position) vec4<f32>{
  var p=v.pos+origin(id);
+ // The fine grass filaments do not fill their envelopes. Leave the
+ // ground shadow to solid blades, leaves and stems in the same bed.
+ if v.data.x==5. && v.motion.w== -7. && v.motion.z>=7. && v.motion.z<9. {
+    return vec4<f32>(0.,0.,2.,1.);
+ }
  if v.data.x>=25. && v.data.x<29.5{p=algae_sway(v,p);}
  if v.data.x>=80. && v.data.x<80.5 {p=driftbed_point(v,p);}
  if v.data.x>=81. && v.data.x<=82. {return vec4<f32>(0.,0.,2.,1.);}
- if v.data.x==22. || v.data.x==23. || v.data.x==24.{return vec4<f32>(0.,0.,2.,1.);}
+ // Masked leaves cannot write a rectangular shadow to the depth-only pass.
+ if v.data.x==100. {return vec4<f32>(0.,0.,2.,1.);}
+ if v.data.x>=90. && v.data.x<94. {return vec4<f32>(0.,0.,2.,1.);}
+ if v.data.x==83. || v.data.x==22. || v.data.x==23. || v.data.x==24.{return vec4<f32>(0.,0.,2.,1.);}
  if v.data.x==13.{p+=benthos(v,p);}
  if v.data.x==4.25 && v.motion.y<0.{p+=canvas_shift(p,-v.motion.y);}
  if v.data.x>=70. && v.data.x<80.{p=tide_point(v,p);}
@@ -141,11 +149,45 @@ fn kelp_joint(rest:vec3<f32>,motion:vec4<f32>)->vec3<f32>{
  var n=v.normal;
  let t=g.eye.w;
  let mat=v.data.x;
+ // The rigid substrate has no skeletal articulation. Preserve the four
+ // contact channels in exactly the layout used by the material pass.
+ if mat<3.5 {
+    let terrainTag=select(0.,v.motion.y+16.,v.motion.y<= -19.);
+    return Surface(g.vp*vec4<f32>(p,1.),p-g.eye.xyz,n,v.color,v.data,terrainTag,v.motion.xwz);
+ }
+ if mat>=105. && mat<=110.{
+    return Surface(g.vp*vec4<f32>(p,1.),p-g.eye.xyz,n,v.color,v.data,0.,v.motion.xyz);
+ }
+ if mat==100. || mat==101. {
+    if mat==100. {
+        let phase=v.motion.z+.52*p.x+.17*p.z;
+        p+=v.motion.w*vec3<f32>(.027*sin(phase+t*1.4),.009*sin(t*1.62+phase),.015*cos(phase+t));
+    }
+    return Surface(g.vp*vec4<f32>(p,1.),p-g.eye.xyz,n,v.color,v.data,0.,vec3<f32>(v.motion.xy,0.));
+ }
+ if mat>=90. && mat<=98.{return cave_motion(v,p);}
  if mat>=25. && mat<29.5{return algae_surface(v,p);}
  let a=v.data.y;
  if mat>=70. && mat<80.{return tide_surface(v,p);}
  // Sulfide chimneys are solid. Fine mineral smoke and drifting cinders
  // carry a single source point and travel in the same local current.
+ if mat==83. {
+    let phase=v.motion.z;
+    let moment=t*(.76+.23*cos(phase))+phase;
+    let wing=p.xz-v.motion.xy;
+    let cruise=smoothstep(-.65,.65,sin(moment*.89));
+    let slide=cos(moment*1.27+.43*sin(moment));
+    let rise=sin(moment*1.61);
+    let stroke=.58+(.22+.48*cruise)*sin(moment*26.+1.5*slide);
+    let yaw=moment+sin(1.6*moment);
+    let plane=spin(vec2<f32>(wing.x*cos(stroke),wing.y),yaw);
+    let offset=vec2<f32>(slide+.4*sin(2.7*moment),rise+.36*cos(3.1*moment))*(.12+1.07*cruise);
+    let xz=v.motion.xy+offset+plane;
+    p=vec3<f32>(xz.x,p.y+cruise*(.67+.32*rise)+.077*sin(6.*moment)+abs(wing.x)*sin(stroke),xz.y);
+    let horiz=spin(vec2<f32>(-v.motion.w*sin(stroke),0.),yaw);
+    n=vec3<f32>(horiz.x,cos(stroke),horiz.y);
+    return Surface(g.vp*vec4<f32>(p,1.),p-g.eye.xyz,n,v.color,v.data,0.,vec3<f32>(abs(wing.x),wing.y,0.));
+ }
  if mat==24. {
     let seed=v.motion.z;
     let speed=v.motion.w;
@@ -250,7 +292,7 @@ fn kelp_joint(rest:vec3<f32>,motion:vec4<f32>)->vec3<f32>{
        p+=wave;
     }
     // Original Cove material family carried through the solid geometry pass.
-    let stock=v.motion.y>32. && (v.motion.x==21. || v.motion.x==25.);
+    let stock=v.motion.y>32. && (v.motion.x==21. || v.motion.x==25. || v.motion.x==34. || v.motion.x==35.);
     let grainSpace=select(v.pos+origin(id),v.motion.yzw-vec3<f32>(64.,0.,0.),stock);
     return Surface(g.vp*vec4<f32>(p,1.),p-g.eye.xyz,n,v.color,vec2<f32>(30.+v.motion.x,a),select(v.motion.w,0.,stock),grainSpace);
  }
@@ -357,7 +399,15 @@ fn kelp_joint(rest:vec3<f32>,motion:vec4<f32>)->vec3<f32>{
           n=normalize(n+away*(.37*strength));
        }
  }
- if mat==6.{
+ // Decode lamina() after the stem has used both hinge and contact data.
+ if mat==7. && v.color.z<0. {
+    let code=u32(-v.color.z-1.);
+    let across=(f32(code & 127u)-64.)/63.;
+    let along=f32((code >> 7u) & 127u)/127.;
+    let pigment=vec3<f32>(v.color.xy,f32(code >> 14u)/512.);
+    return Surface(g.vp*vec4<f32>(p,1.),p-g.eye.xyz,n,pigment,vec2<f32>(mat,across),-1.-along,v.pos+origin(id));
+ }
+ if mat>=6. && mat<6.01 {
     let sway=v.motion;
     if sway.z<=-16384. {
        if g.ocean.y>.5 {p=plate_contact(p,sway);}
@@ -392,7 +442,8 @@ fn kelp_joint(rest:vec3<f32>,motion:vec4<f32>)->vec3<f32>{
     let joint=floor(abs(a));
     let accent=select(.024,.094,joint==4.);
     let size=max(.1,fract(v.motion.w/1024.));
-    return Surface(g.vp*vec4<f32>(p,1.),p-g.eye.xyz,n,v.color,vec2<f32>(13.,joint),accent,crab_coords(v,center,size));
+    let species=floor(v.motion.w/2097152.);
+    return Surface(g.vp*vec4<f32>(p,1.),p-g.eye.xyz,n,v.color,vec2<f32>(13.,joint+species/32.),accent,crab_coords(v,center,size));
  }
  if mat==12. {
     let k=v.motion;
@@ -459,8 +510,11 @@ fn kelp_joint(rest:vec3<f32>,motion:vec4<f32>)->vec3<f32>{
  }
  // Terrain has no articulated rest pose. Reuse its interpolator to carry
  // the local canopy footprint across the actual triangles of the shelf.
- let rest=select(v.pos+origin(id),v.motion.xwz,mat<3.5);
- return Surface(g.vp*vec4<f32>(p,1.),p-g.eye.xyz,n,v.color,v.data,select(0.,v.motion.w,mat==6.),rest);
+ let leaf=mat==5. && v.motion.w== -7.;
+ let trunk=mat==4. && v.motion.w== -8.;
+ let tag=select(select(0.,v.motion.w,mat>=6. && mat<6.01),v.motion.w,leaf||trunk)-select(0.,v.motion.x,trunk);
+ let rest=select(select(v.pos+origin(id),v.motion.xwz,mat<3.5),v.motion.xyz,leaf);
+ return Surface(g.vp*vec4<f32>(p,1.),p-g.eye.xyz,n,v.color,v.data,select(tag,-3.,v.motion.y== -19. && mat<3.5),rest);
 }
 fn grit(x:vec2<f32>)->f32{
  var m=fract(vec3<f32>(x.xyx)*vec3<f32>(.1031,.11369,.13787));
@@ -612,6 +666,32 @@ fn shadow(p:vec3<f32>,n:vec3<f32>)->f32{
  let e=textureSampleCompareLevel(sunmap,compareSun,uv+vec2<f32>(.00001,-.00022),pos.z-bias);
  return mix((a+b+c+e)*.25,1.,smoothstep(.90,.995,edge));
 }
+// The same lights reach ground, posts, buildings, foliage and meadow
+// instances. Accumulate in scene-linear space so that actual albedo and
+// relief respond to the flicker before the shared air and water haze.
+fn hearth_bounce(p:vec3<f32>,n:vec3<f32>,v:vec3<f32>,albedo:vec3<f32>,leaf:bool)->vec3<f32>{
+ var sum=vec3<f32>(0.);
+ if g.hearth[0].w==0. || p.y< -1.5{return sum;}
+ for(var j=0u;j<8u;j++){
+   let lamp=g.hearth[j];
+   if lamp.w==0.{break;}
+   let centre=lamp.xyz+vec3<f32>(0.,select(.48,.31,lamp.w<0.),0.);
+   let d=centre-p;
+   let d2=dot(d,d);
+   if d2>56.{continue;}
+   let l=d*inverseSqrt(max(.0001,d2));
+   let fall=(1.-smoothstep(13.,56.,d2))/(.86+.39*d2);
+   let h=normalize(l+v+vec3<f32>(.0001));
+   let spec=pow(clamp(dot(n,h),0.,1.),19.);
+   let wrap=select(max(0.,dot(n,l)),abs(dot(n,l)),leaf);
+   let incidence=.14+.86*wrap;
+   let tint=mix(vec3<f32>(1.,.315,.062),vec3<f32>(1.,.48,.157),smoothstep(.75,1.23,abs(lamp.w)));
+   let power=abs(lamp.w)*fall*(3.84-1.47*g.sun.w);
+   let heat=albedo*incidence+vec3<f32>(.049*spec+.007);
+   sum+=power*heat*tint;
+ }
+ return sum;
+}
 @fragment fn fs_land(i:Surface)->@location(0) vec4<f32>{
  // Interpolate local metres to keep sub-millimetre derivatives stable even
  // on the far shore, while the strata stay fixed in world space.
@@ -622,7 +702,7 @@ fn shadow(p:vec3<f32>,n:vec3<f32>)->f32{
  // Perspective interpolation can perturb even constant IDs by a few
  // ulps. Quantize discrete animal materials, leaving mixed sediment,
  // flexible vegetation and fractional animation tags intact.
- let mat=select(i.info.x,round(i.info.x),i.info.x>69.5 || abs(i.info.x-13.)<.001);
+ let mat=select(i.info.x,round(i.info.x),i.info.x>69.5 || abs(i.info.x-13.)<.001 || abs(i.info.x-63.)<.001);
  let foliage=abs(mat-5.)<.4 || abs(mat-7.)<.4;
  let fish=mat>9.5 && mat<20.;
  let relic=mat>=29.5 && mat<70.;
@@ -646,7 +726,9 @@ fn shadow(p:vec3<f32>,n:vec3<f32>)->f32{
  let footprint=max(.0001,max(length(dx),length(dy)));
  // Thin rails and beams can expose several timber coordinates in a pixel.
  let stockPixel=length(fwidth(i.rest.xy))*.64;
+ let bladePixel=fwidth(vec2<f32>(i.info.y,i.lum));
  let bodyPixel=max(length(dpdx(i.rest)),length(dpdy(i.rest)));
+ let atlasDx=dpdx(i.rest.xy);let atlasDy=dpdy(i.rest.xy);
  let tri=facing*facing*facing*facing;
  let wt=tri/max(dot(tri,vec3<f32>(1.)),.0001);
  let up=clamp(n.y,0.,1.);
@@ -676,7 +758,17 @@ fn shadow(p:vec3<f32>,n:vec3<f32>)->f32{
  var mineral=select(select(0.,1.,mat>=.65),smoothstep(.04,.99,mat+.21*(rA-.5)+.17*(rB-.5)),g.ocean.y>.5 && mat<1.001);
  let pigment=base;
  let normal0=n;
- if bed6 {
+ // Shore distance is baked into the shelf. A porous edge blends the
+ // woodland and reef coats into the dune and intertidal sediment.
+ let castaway=abs(mat-3.25)<.0005;
+ let beachMix=select(0.,smoothstep(.02,.945,(-i.lum-3.)*.125+.094*(rA-.5)+.055*(rB-.5)),bed6 && i.lum< -3.001);
+ let mainland=!castaway && beachMix<.999;
+ if castaway {
+    base*=.92+.19*rC+.08*(rB-.5);
+    bump=.0016*rC+.0011*rB;
+    gloss=.067+.32*(1.-smoothstep(.07,.62,p.y));
+    rough=39.;
+ }else if bed6 && mainland {
    // Graded transition from wave-sorted sands to the lithified shelf.
    // Orient the fractured bands along the regional dip of the bed.
    let seaSeed=vec3<f32>(g.climate.x,0.,g.climate.y)*71.;
@@ -991,6 +1083,93 @@ fn shadow(p:vec3<f32>,n:vec3<f32>)->f32{
  }else if mat<4.5{
    let ring=sin(p.y*32.+rA*3.);
    base*=.95+.19*ring+.52*(rB-.5);bump=rC*.006+ring*.004;
+   if i.lum< -7.5 && g.lighting.w<=1.5 {
+      let fibre=stone_noise(p*vec3<f32>(19.,1.85,19.)+rA*2.1);
+      let flake=stone_noise(p*vec3<f32>(53.,19.,53.)+fibre);
+      let dark=smoothstep(.6,.82,fibre+.18*(flake-.5));
+      let moss=smoothstep(.49,.7,rA*.54+rB*.3+flake*.16);
+      base*=.76+.6*flake+.33*fibre-.52*dark;
+      base=mix(base,vec3<f32>(.073,.124,.033)*(.5+flake),moss*.86);
+      bump=.022*fibre+.004*flake-.009*dark;
+   } else if i.lum< -7.5 {
+      let wood=bark_plates(p,pigment,n,footprint);
+      base=wood.xyz;
+      bump=wood.w;
+      gloss=.052+rain*.12; rough=19.;
+   }
+ }else if i.lum< -6.5 && abs(mat-5.)<.1 && i.rest.z>6.5 {
+   let spray=shoot_material(i.rest,base,bodyPixel,atlasDx,atlasDy);
+   if spray.w<0. {discard;}
+   base=spray.xyz;
+   bump=spray.w;
+   gloss=.068+rain*.21; rough=30.;
+ }else if i.lum< -6.5 && abs(mat-5.)<.1 && g.lighting.w<=1.5 {
+   let uvLeaf=i.rest.xy;
+   let across=abs(uvLeaf.x);
+   let petal=i.rest.z>2.5;
+   let fern=i.rest.z>1.5 && !petal;
+   let tLeaf=uvLeaf.y;
+   let scaleL=select(11.,17.,fern);
+   let grain=noise(uvLeaf*vec2<f32>(32.,66.));
+   let rib=abs(fract((tLeaf-.15*across-.065*uvLeaf.x*uvLeaf.x)*scaleL+.06*grain)-.5);
+   let detail=1.-smoothstep(.015,.125,bodyPixel);
+   let ribs=detail*(1.-smoothstep(.012,.095,rib));
+   let vein=(1.-smoothstep(.009,.054,across))*(1.-tLeaf);
+   let edge=smoothstep(.74,1.,across);
+   let cells=noise(uvLeaf*vec2<f32>(5.,9.)+grain*.19);
+   let striae=cos(uvLeaf.x*39.-2.7*grain)*detail;
+   base*=.73+.4*tLeaf+.34*(cells-.5)+.29*(grain-.5)*detail+select(.18*ribs+.46*vein,.13*striae,petal);
+   base+=vec3<f32>(.088,.106,.014)*(vein+.29*ribs+.41*edge)*select(1.,.35,petal);
+   bump=.0017*vein+.00039*ribs+.0006*cells;
+   gloss=.087+rain*.13; rough=34.;
+ }else if i.lum< -6.5 && abs(mat-5.)<.1 {
+   // UVs are fixed to the frond, including split edges and folded petals.
+   // Fade the secondary vein and seed detail before it falls below a pixel.
+   let uvLeaf=i.rest.xy;
+   let across=abs(uvLeaf.x);
+   let tissueID=round(i.rest.z);
+   let petal=tissueID==3.;
+   let strands=tissueID==2. || tissueID==5. || tissueID==6.;
+   let tLeaf=clamp(uvLeaf.y,0.,1.);
+   let detail=1.-smoothstep(.014,.088,bodyPixel);
+   let closeLeaf=1.-smoothstep(.003,.036,bodyPixel);
+   let mottled=noise(uvLeaf*vec2<f32>(4.1,7.3)+tissueID);
+   let pores=noise(uvLeaf*vec2<f32>(35.,64.)+mottled*1.17);
+   let flex=across*(.17+.092*tLeaf)+.044*across*across;
+   let angleL=tLeaf-flex+.015*mottled;
+   let ribs=abs(fract(angleL*select(9.,15.,tissueID==4.))-.5);
+   let rib=detail*(1.-smoothstep(.012,.094,ribs));
+   let edge=smoothstep(.74,.99,across);
+   let vein=(1.-smoothstep(.01,.076-.05*tLeaf,across))*detail;
+   let fuzz=cos(uvLeaf.x*30.+.97*mottled+2.*pores)*detail;
+   let curl=sin(tLeaf*4.+across*.9);
+   let rimColor=vec3<f32>(.16,.164,.045);
+   base*=.84+.31*tLeaf+.11*curl+.39*(mottled-.5)+.43*(pores-.5)*closeLeaf;
+   if petal {
+      let throat=1.-smoothstep(.05,.7,tLeaf);
+      let freckle=smoothstep(.54,.81,pores)*throat*detail;
+      base*=.95+.119*fuzz+.13*edge-.61*freckle;
+      base=mix(base,vec3<f32>(.59,.17,.013),.34*throat*throat);
+      base+=vec3<f32>(.063,.051,.051)*edge;
+   } else if strands {
+      let bristle=cos((tLeaf-.12*across)*89.+2.6*mottled)*detail;
+      let awn=select(.034,.19,tissueID==6.);
+      base*=1.+.13*fuzz+awn*bristle+.15*vein;
+      base+=rimColor*(.19*vein+.12*edge);
+   } else {
+      let filled=tissueID==4.;
+      let sideVein=.5+.5*cos(165.*angleL+9.*across+.92*pores);
+      let fleck=smoothstep(.62,.79,mottled*.37+pores*.63)*closeLeaf;
+      base*=1.+.18*rib+.35*vein+.19*sideVein*closeLeaf-.37*fleck;
+      let veinNet=abs(fract(across*16.+.46*pores+1.8*angleL)-.5);
+      let lace=(1.-smoothstep(.008,.079,veinNet))*(1.-rib)*closeLeaf;
+      base+=rimColor*(.52*vein+.23*edge+select(.19,.36,filled)*rib+.13*lace);
+   }
+   bump=.0013*vein+.00041*rib+.0009*mottled+.00021*pores*closeLeaf;
+   gloss=select(.076,.14,tissueID==4.)+rain*.13; rough=36.;
+ }else if abs(mat-7.)<.1 && i.lum< -0.95 {
+   let alga=kelp_skin(i,base,bladePixel);
+   base=alga.rgb;bump=alga.w;gloss=.132;rough=42.;
  }else if foliage{
    let st=i.rest;
    let fold=stone_noise(st*vec3<f32>(14.,3.3,15.));
@@ -1005,6 +1184,118 @@ fn shadow(p:vec3<f32>,n:vec3<f32>)->f32{
    }
    base*=1.+.12*gritFade*rib+.24*(rB-.5)+.16*(rC-.5);
    gloss=.11;rough=38.;
+ }else if mat==98. && i.lum< -1. {
+    let folds=cave_cap(i,bodyPixel);
+    base=folds.xyz;bump=folds.w;
+    gloss=select(.066,.218,i.lum< -2.5);rough=select(24.,55.,i.lum< -2.5);
+ }else if mat==96. && i.lum< -4.5 {
+    let tStone=i.rest.z;
+    let stoneAngle=atan2(i.rest.y,i.rest.x+.000001);
+    let fluting=cos(stoneAngle*13.+2.8*tStone+.35*sin(7.*stoneAngle));
+    let drip=stone_noise(p*vec3<f32>(19.,1.6,19.));
+    let fineStone=1.-smoothstep(.031,.124,bodyPixel);
+    let rippleStone=cos(117.*tStone+1.8*drip+.87*fluting);
+    let ring=pow(.5+.5*rippleStone,3.)*fineStone;
+    let calcite=1.-smoothstep(.049,.39,abs(drip-.59));
+    let crust=vec3<f32>(.93,.76,.5)*(.41+.28*rC+.11*fluting*fineStone);
+    base=mix(base,crust,.34*calcite+.24*ring);
+    base*=.89+.21*drip+fineStone*(.18*fluting+.13*ring);
+    bump=.0039*drip+.0023*ring+.0031*fluting*fineStone;
+    gloss=.12+.11*calcite;rough=45.;
+ }else if mat==95. {
+    let pearl=stone_noise(p*35.);
+    base*=.74+.49*pearl;
+    bump=.00083*pearl;gloss=.46;rough=94.;
+ }else if mat==97. {
+    let fiber=stone_noise(p*vec3<f32>(30.,4.5,30.)+rA);
+    let cork=stone_noise(p*vec3<f32>(56.,12.,56.)+fiber*1.9);
+    let split=1.-smoothstep(.03,.13,abs(fiber+.15*cork-.39));
+    let velour=smoothstep(.48,.71, .6*rA+.4*cork);
+    let atten=1.-smoothstep(.008,.074,footprint);
+    base*=.94+atten*(.64*(cork-.4)-.52*split);
+    base=mix(base,vec3<f32>(.062,.146,.026)*(.61+cork),velour*.57);
+    bump=.008*fiber+.0021*cork*atten;gloss=.061;rough=31.;
+ }else if mat==94. && i.lum< -3. {
+    let along=i.rest.y;
+    let across=abs(i.rest.x);
+    let vein=1.-smoothstep(.011,.059+bodyPixel,across);
+    let lattice=along*17.5-.91*across-.46*across*across+.16*sin(along*19.);
+    let pin=pow(max(0.,cos(6.28318*lattice)),6.)*(1.-smoothstep(.014,.05,bodyPixel));
+    let stipple=noise(i.rest.xy*vec2<f32>(17.,45.));
+    let margin=smoothstep(.83,1.,across);
+    base*=.63+.35*stipple+.19*along+.18*pin;
+    base+=i.color*vec3<f32>(.122,.151,.032)*(.72*vein+.41*margin+.17*pin);
+    gloss=.071+.072*stipple;rough=43.;
+    bump=.0017*vein+.00057*pin+.0004*stipple;
+ }else if mat==102.{
+    let id=i32(round(i.rest.z));
+    // Matching screen-door masks swap boughs without drawing translucent
+    // halos or sorting large collections of cutout leaves every frame.
+    let mask=fract(52.982*fract(dot(floor(i.clip.xy),vec2<f32>(.06711,.005837))));
+    if select(mask>=i.lum,mask< -i.lum,i.lum<0.){discard;}
+    if id>=128{
+       let skinData=reserve_skin(i,id,n,s,atlasDx,atlasDy,dx,dy,rain);
+       base=skinData.pigment;n=skinData.up;rough=skinData.specularPower;gloss=skinData.gloss;
+    }else if id==63{
+       base=vec3<f32>(1.,.43,.19)*i.color;rough=18.;gloss=.055;
+    }else{
+      let texel=textureSampleGrad(strataMaps,strataWrap,i.rest.xy,id,atlasDx,atlasDy);
+      let fade=smoothstep(.003,.025,bodyPixel);
+      let pigment=texel.rgb*texel.rgb*i.color;
+      if stand_cut(id) {
+        if texel.a<mix(.32,.16,fade){discard;}
+        let low=select(.79,1.,id>=48);
+        let rim=pow(max(0.,dot(-s,n)),1.5);
+        base=pigment*mix(vec3<f32>(1.08,1.25,1.17),vec3<f32>(1.42,1.68,1.39),low);
+        base+=pigment*vec3<f32>(.97,.83,.29)*rim;
+        base*=vec3<f32>(.63,.61,.66);
+        n=normalize(n*.71+vec3<f32>(0.,.48,0.));
+        gloss=.054+.038*rain;rough=26.;
+      }else{
+        let offsetN=textureSampleGrad(strataMaps,strataWrap,i.rest.xy,id+1,atlasDx,atlasDy).xy*2.-1.;
+        let signUV=select(-1.,1.,atlasDx.x*atlasDy.y>atlasDx.y*atlasDy.x);
+        let basisU=signUV*(dx*atlasDy.y-dy*atlasDx.y);
+        let basisV=signUV*(dy*atlasDx.x-dx*atlasDy.x);
+        n=normalize(n+(.85-.34*fade)*(offsetN.x*basisU*inverseSqrt(max(1.e-14,dot(basisU,basisU)))-offsetN.y*basisV*inverseSqrt(max(1.e-14,dot(basisV,basisV)))));
+        base=pigment*select(1.47,1.24,id==50);
+        rough=34.;gloss=.062+.084*rain;
+      }
+    }
+ }else if mat==100. || mat==101. {
+    let green=mat==100.;
+    let surfaceID=select(14,12,green);
+    let chart=textureSampleGrad(strataMaps,strataWrap,i.rest.xy,surfaceID,atlasDx,atlasDy);
+    if green && chart.a<mix(.42,.17,smoothstep(.004,.02,bodyPixel)) {discard;}
+    // The fern and the stone atlases have independent tangent frames.
+    let reliefMap=textureSampleGrad(strataMaps,strataWrap,i.rest.xy,surfaceID+1,atlasDx,atlasDy).xy*2.-1.;
+    let handed=select(-1.,1.,atlasDx.x*atlasDy.y>atlasDx.y*atlasDy.x);
+    let tangent=handed*(dx*atlasDy.y-dy*atlasDx.y);
+    let bitangent=handed*(dy*atlasDx.x-dx*atlasDy.x);
+    let du=tangent*inverseSqrt(max(1.e-14,dot(tangent,tangent)));
+    let dv=bitangent*inverseSqrt(max(1.e-14,dot(bitangent,bitangent)));
+    n=normalize(n+(reliefMap.x*du-reliefMap.y*dv)*select(.91,.54,green));
+    base=chart.rgb*chart.rgb*i.color*select(1.28,1.52,green);
+    if green {base+=vec3<f32>(.028,.072,.006)*pow(max(dot(-s,n),0.),1.5);}
+    gloss=select(.057,.084,green)+rain*.093;rough=select(32.,26.,green);
+ }else if mat==99. {
+    let growth=(i.info.y-.58)*2.44;
+    let stria=sin(growth*85.+rB*2.83+.68*rC);
+    let velvet=stone_noise(p*95.);
+    let rippleRing=.26*stria*(1.-smoothstep(.004,.018,footprint));
+    base*=.78+.32*velvet+.17*rB+rippleRing;
+    base=mix(base,vec3<f32>(.52,.28,.109),.56*smoothstep(.945,.996,growth));
+    bump=.0018*velvet+.0026*rippleRing;
+    gloss=.027;rough=16.;
+ }else if mat==84. {
+    let pit=stone_noise(p*57.+rB);
+    let calc=stone_noise(p*19.+pit*.57);
+    base*=.62+.43*calc+.34*pit;
+    base=mix(base,vec3<f32>(.107,.128,.049),smoothstep(.6,.82,calc+.12*(pit-.5))*.75);
+    bump=.005*calc+.0016*pit; gloss=.038+rain*.071;
+ }else if mat==63. {
+    let quartzFinish=quartz_skin(p,n,v,base,footprint);
+    base=quartzFinish.xyz;
+    rough=92.;gloss=.51;bump=quartzFinish.w;
  }else if relic{
    let finish=salvage_finish(style,p,i.rest,n,base,depth,footprint,stockPixel);
    base=max(finish.albedo,vec3<f32>(.0001));
@@ -1031,16 +1322,31 @@ fn shadow(p:vec3<f32>,n:vec3<f32>)->f32{
    let barb=sin(1348.*st.z+29.*abs(vane))*(1.-smoothstep(.0005,.0025,bodyPixel));
    let nap=stone_noise(st*vec3<f32>(117.,131.,47.));
    base*=1.+close*(.19*(nap-.5)+plume*(.15*quill-.39*edge+.064*barb));
+   let coverts=smoothstep(.064,.139,span)*(1.-smoothstep(.24,.42,span));
+   let trailing=1.-smoothstep(-.102,.031,st.z);
+   let scallop=pow(.5+.5*cos(209.*st.z+2.2*abs(vane)+1.17*nap),6.);
+   let tip=smoothstep(.29,.51,span);
+   base*=1.-close*(.21*scallop*coverts+.27*tip*trailing);
+   base+=vec3<f32>(.074,.091,.137)*quill*plume*close;
    let eye=length(st.yz-vec2<f32>(.058,.147));
    let iris=1.-smoothstep(.005,.008+bodyPixel*.12,eye);
    base=mix(base,vec3<f32>(.007,.009,.013),iris*close);
    bump=.00034*close*(nap+plume*(quill-edge));
+   bump-=.00038*close*scallop*coverts;
    gloss=.09+.63*iris*close;rough=54.;
  }else if mat==13. {
    let shell=chitin(i,base,bodyPixel);
    let eye=abs(i.info.y-6.)<.35;
    base=shell.rgb; bump=shell.w;
    gloss=select(.26,.84,eye);rough=select(46.,91.,eye);
+ }else if (abs(mat-6.)<.01 || abs(mat-9.)<.1) && footprint<.12 {
+   let cell=lithic_polyp(i,base,footprint);
+   let fade=1.-smoothstep(.029,.12,footprint);
+   base=mix(base,cell.rgb,fade);
+   bump=mix(rC*.005,cell.w,fade);
+   let bubble=polyp_family(mat)==4.;
+   gloss=select(.124,.34,bubble);
+   rough=select(38.,73.,bubble);
  }else if abs(mat-6.03125)<.001 {
    gloss=.31; rough=68.;bump=0.;
  }else if mat>=70. && mat<80. && mat!=74. {
@@ -1058,6 +1364,194 @@ fn shadow(p:vec3<f32>,n:vec3<f32>)->f32{
    base*=1.+.3*(rC-.5)+.16*(rB-.5)-pores*.32;
    bump=rC*.005+pores*.002;gloss=.095;
  }
+ // Forest duff, trail gravel and sunlit grass share their edges with the seeded plant maps.
+ if mainland && i.lum< -1.5 && mat<3.5 && p.y>.33 {
+    let blot=noise(p.xz*.77+rA*.79);
+    let litter=noise(p.xz*6.2+blot);
+    let fibre=noise(p.xz*vec2<f32>(39.,19.)+litter*1.6);
+    let gritL=(fibre-.5)*(1.-smoothstep(.022,.11,footprint));
+    let canopy=smoothstep(.14,.89,i.rest.x+.25*(blot-.5));
+    let pathL=smoothstep(.14,.75,i.rest.z+.34*(litter-.5)+.23*(blot-.5));
+    let dry=vec3<f32>(.34,.215,.078);
+    let green=mix(vec3<f32>(.18,.235,.048),vec3<f32>(.042,.114,.024),smoothstep(.25,.87,i.rest.y*.66+blot*.43));
+    let duff=mix(vec3<f32>(.091,.049,.021),vec3<f32>(.051,.101,.028),smoothstep(.23,.71,blot*.6+litter*.4));
+    let turf=mix(green,duff,canopy);
+    let chips=smoothstep(.66,.81,litter+.17*gritL);
+    let cover=smoothstep(.36,1.63,p.y+.37*(blot-.5))*smoothstep(.53,.9,up+.27*(litter-.5))*smoothstep(.035,.21,i.rest.y);
+    let earth=mix(turf,dry*(1.-canopy*.54),pathL)*(.62+.58*litter+.67*gritL+.33*(blot-.31))+chips*vec3<f32>(.146,.099,.052);
+    base=mix(base,earth,cover);
+    bump=mix(bump,litter*.024+gritL*.009+chips*.004,cover);
+    gloss=mix(gloss,.022+rain*.077,cover);
+    seamShade*=1.-.32*cover*canopy;
+    if g.lighting.w>.5{
+        // Wind-scoured crests break into angular bedding. Banks shelter
+        // warm grass at lower elevations and retain moss in the gullies.
+        let belt=smoothstep(11.,23.,p.y+3.6*(blot-.5)+1.9*(litter-.5));
+        let grain=stone_noise(p*vec3<f32>(2.1,7.4,2.9)+rB*.27);
+        let strataH=p.y*3.5+p.z*.64+p.x*.49+grain*.81+blot*1.7;
+        let laminaH=1.-smoothstep(.02,.21,abs(fract(strataH)-.5));
+        let slabs=smoothstep(.28,.73,.57*grain+.43*litter+.4*(.94-up));
+        let deposit=mix(vec3<f32>(.071,.086,.113),vec3<f32>(.324,.329,.288),.57*grain+.43*blot);
+        let shale=deposit*(1.13-.38*laminaH+.54*gritL-.18*chips);
+        let scree=belt*smoothstep(.14,.78,slabs+.44*(1.-up))*(1.-.66*pathL);
+        let windward=(1.-belt)*(1.-canopy)*(1.-pathL)*cover*(1.-smoothstep(.19,.56,i.rest.y));
+        base=mix(base,vec3<f32>(.326,.227,.061)*(.47+.79*litter+.57*gritL),windward*.71);
+        base=mix(base,shale,scree*.91);
+        bump+=scree*(.013*grain-.006*laminaH);
+    }
+ }
+   if mainland && g.lighting.w>1.5 && mat<3.5 && p.y> -0.7 {
+       // Per-triangle pigments, water retention and woody litter come from
+       // the same habitat map used to place trees and vegetation.
+       let coverMap=clamp(-i.lum-2.,0.,1.);
+       let crest=smoothstep(11.,23.,p.y);
+       let trail=smoothstep(.08,.81,i.rest.z+.36*(rA-.5)+.22*(rB-.5));
+       let damp=clamp(i.rest.y,0.,1.);
+       let canopy=smoothstep(.21,.85,i.rest.x);
+       let swath=noise(spin(p.xz,.91)*vec2<f32>(.67,1.81)+.37*rA);
+       let roughness=noise(p.xz*8.1+.46*swath);
+       let cover=smoothstep(.39,1.71,p.y)*smoothstep(.41,.87,up)*coverMap;
+       let hue=mix(base,pigment,.74);
+       let meadows=(1.-canopy)*(1.-trail)*(1.-crest);
+       let turf=hue*(.68+.51*swath+.22*rC+.32*(roughness-.5));
+       let track=mix(vec3<f32>(.294,.171,.064),vec3<f32>(.083,.055,.037),damp*.65+.34*canopy);
+       let dapple=clamp(.87+.41*(rB-.5)+.62*(roughness-.5)+.38*(rC-.5),.42,1.52);
+       let layer=mix(turf,track*dapple,trail*.81);
+       let natural=mix(layer,base,.15+.27*crest);
+       let carpet=fallen(p.xz,footprint,canopy,damp,swath,meadows*.15);
+       let litter=natural*(1.-carpet.w)+carpet.rgb;
+       var stone=trail_chips(p.xz,footprint,clamp(.21+.54*trail+.54*crest+.48*(rA-.5),0.,1.));
+       if g.lighting.w>2.5 && cover>.002 {
+          let bank=noise(p.xz*.95+vec2<f32>(.73*swath,.64*rB));
+          let gully=smoothstep(.29,.84,.68*bank+.34*swath+.21*crest+.24*(roughness-.5));
+          let gravel=scree(p.xz,footprint,gully*(.15+.54*trail+.26*crest)*(1.-.56*canopy));
+          stone=stone*(1.-gravel.a)*(.11+.73*gully)+gravel;
+          let veins=noise(spin(p.xz,-.23)*vec2<f32>(6.2,1.87)+.53*bank);
+          let moss=smoothstep(.49,.76,bank*.48+veins*.42+swath*.23+.31*(rC-.5)-.42*trail);
+          let blades=noise(p.xz*47.+rB)-.5;
+          let shoots=mix(vec3<f32>(.136,.165,.037),vec3<f32>(.027,.079,.023),clamp(.76*canopy+damp*.41,0.,1.));
+          let tone=mix(vec3<f32>(.088,.053,.031),vec3<f32>(.30,.221,.126),smoothstep(.22,.85,bank*.72+.31*roughness));
+          let flecks=1.-smoothstep(.008,.042,footprint);
+          let carpetBase=mix(tone,shoots,moss)*(1.+.53*(roughness-.5)+.43*blades*flecks);
+          let coverWeight=clamp(.34*trail+.68*moss,0.,.76)*(1.-carpet.w);
+          stone=stone+vec4<f32>(carpetBase,1.)*coverWeight*(1.-stone.w);
+          bump+=cover*(.034*veins+.0045*blades*flecks+.007*gravel.w);
+       }
+       var ground=litter*(1.-stone.w)+stone.rgb;
+       if cover>.014 && g.lighting.w>2.5 {
+          let mulch=forest_floor(p.xz,dx.xz,dy.xz,footprint,damp,canopy,trail,swath);
+          let fleck=mown_grass(p.xz,footprint,swath,damp)*meadows;
+          ground=ground*(1.-mulch.w)+mulch.rgb;
+          ground=ground*(1.-fleck.w)+fleck.rgb;
+          bump+=cover*(.0032*mulch.w+.0014*fleck.w);
+          // Contact darkening in the thatch and light travelling across
+          // the short grass between the individually modelled clumps.
+          let wind=mix(vec2<f32>(.85,.52),g.wind.xy,g.solar.w);
+          let roll=sin(dot(p.xz,wind)*.49-g.eye.w*1.82+1.1*sin(dot(p.xz,vec2<f32>(-wind.y,wind.x))*.34-.4*g.eye.w));
+          let matting=meadows*smoothstep(.18,.75,swath*.48+damp*.37+roughness*.39);
+          let color=mix(vec3<f32>(.126,.162,.023),vec3<f32>(.029,.091,.023),damp);
+          ground=mix(ground,color*(.51+.69*roughness+.12*roll),.45*matting);
+          seamShade*=1.-.23*cover*matting;
+       }
+       base=mix(base,ground,cover*.89);
+       let soilgrain=pore_noise(p.yzx,wt.yzx,footprint,141.);
+       bump+=cover*(.0021*carpet.w+.008*stone.w+.0018*soilgrain+.0021*roughness);
+       let ledge=max(1.-smoothstep(.43,.91,up),crest*.77*(1.-trail)*smoothstep(.32,.81,swath));
+       let reach=ledge*smoothstep(-.7,.71,p.y);
+       if reach>.001 {
+           var finish=mountain_finish(p,wt,up,footprint,hue,base,swath,damp);
+           if g.lighting.w>2.5 { finish=scarp_face(p,wt,up,footprint,damp,finish.rgb); }
+           base=mix(base,finish.rgb,.89*reach);
+           bump+=finish.w*reach;
+       }
+       gloss=mix(gloss,.025+rain*.15,.73*cover);
+   }
+ if beachMix>.001 {
+   // The retreating wave leaves dark packed sand and a thin glint. The
+   // high water band is fixed to the beach, even between passing swells.
+   let bankNoise=noise(spin(q,.67)*.237+vec2<f32>(rA,rB)*.16);
+   let gravel=smoothstep(.19,.86,i.rest.x+.31*(bankNoise-.5)+.22*(rB-.5));
+   let wrack=smoothstep(.13,.84,i.rest.z+.34*(rA-.5));
+   let high=smoothstep(.23,.61,i.rest.y);
+   let pack=1.-smoothstep(.07,.68,p.y-.12*(bankNoise-.5)-.064*(rB-.5)-max(shore,0.)*.41);
+   let film=1.-smoothstep(.025,.22,abs(p.y-shore));
+   let salt=vec3<f32>(.89,.742,.491);
+   let quartz=mix(vec3<f32>(.61,.439,.253),salt,.71*bankNoise+.15+.1*high);
+   let mixStone=mix(vec3<f32>(.128,.114,.107),vec3<f32>(.32,.35,.34),rA);
+   var strand=mix(quartz,mixStone,gravel);
+   let scanSand=scan(30,q*.53,dx.xz*.53,dy.xz*.53,1);
+   let scanShell=scan(33,q*.86,dx.xz*.86,dy.xz*.86,1);
+   let bits=clamp(.67*gravel+.55*wrack+.52*smoothstep(.55,.89,.46*bankNoise+.29*rB+.25*rA),0.,1.);
+   let sorting=deposit(scanSand,scanShell,bits);
+   let tint=dot(sorting.pigment,vec3<f32>(.27,.58,.15));
+   let saltEdge=pow(clamp(1.-abs(.49-p.y+.13*bankNoise+.057*rA)*5.,0.,1.),2.);
+   let windRidges=sin(p.y*52.+8.*bankNoise+3.*noise(q*.67))*(1.-smoothstep(.014,.075,footprint));
+   let sift=clamp(.85+.78*(tint-.28)+.23*(rC-.5)+.33*(rB-.5)+.27*grain*gritFade,.48,1.37);
+   strand*=sift*(1.-.14*saltEdge+.032*windRidges*(1.-gravel));
+   let driedKelp=smoothstep(.29,.71,.27*rB+.51*bankNoise+.22*rA)*wrack;
+   strand=mix(strand,vec3<f32>(.164,.091,.031)*(.56+.93*rC),.74*driedKelp);
+   var stone=vec4<f32>(0.);
+   if footprint<.085 && gravel+wrack>.22 {
+      stone=scree(q*1.74,footprint*1.74,clamp(.94*gravel+.29*wrack,0.,1.));
+      strand=strand*(1.-stone.a)+stone.rgb;
+   }
+   strand*=mix(vec3<f32>(1.),vec3<f32>(.48,.53,.58),max(pack*.85,.43*rain));
+   base=mix(base,strand,beachMix);
+   mineral=mix(mineral,.51*gravel,beachMix);
+   let slopes=sorting.slope-normal0*dot(normal0,sorting.slope);
+   n=normalize(mix(n,normal0+.79*slopes,beachMix));
+   let grainHeight=.0034*rC+.0017*rB+.008*stone.a+.0016*windRidges;
+   bump=mix(bump,grainHeight,beachMix);
+   gloss=mix(gloss,.036+.14*pack+.37*film+.10*rain,beachMix);
+   rough=mix(rough,37.+78.*pack,beachMix);
+   seamShade=mix(seamShade,1.-.11*driedKelp,beachMix);
+   glazes*=1.-beachMix;
+ }
+ var coals=vec3<f32>(0.);
+ if mat==105.{
+    let grains=stone_noise(p*23.);
+    let sand=stone_noise(p*77.+grains);
+    let cleft=1.-smoothstep(.004,.038+footprint*.37,abs(grains-.38+.11*sand));
+    let flecks=smoothstep(.73,.89,sand)*gritFade;
+    base*=max(.38,.68+.54*grains+.21*sand-.32*cleft+.63*flecks+.16*grain*gritFade);
+    bump=.004*grains+.002*sand-.0013*cleft;
+    gloss=.057+.22*rain;
+ }else if mat==106.{
+    let scale=stone_noise(p*28.+rB);
+    base*=.66+.54*scale+.13*grain*gritFade;
+    bump=.0011*scale;
+    gloss=.44;
+    rough=57.;
+ }else if mat==107.{
+    let k=i.rest.xy;
+    let grooves=noise(k*vec2<f32>(33.,4.)+.59*rB);
+    let scorch=1.-smoothstep(.19,.45,abs(k.y-.5)+.12*(grooves-.5));
+    let cracks=1.-smoothstep(.002,.065,abs(grooves-.37+.08*rC));
+    base*=vec3<f32>(.72+.36*grooves+.16*rC)*(1.-.88*scorch);
+    let fire=.52+.31*sin(5.24*g.eye.w+5.*rA)+.11*sin(9.32*g.eye.w+.91*rB);
+    coals=vec3<f32>(2.5,.245,.012)*cracks*fire*scorch;
+    bump=.0038*grooves+.0008*rC-.0017*cracks;
+ }else if mat==108.{
+    let radius=length(i.rest.xy);
+    let rings=sin(radius*53.+2.1*rC);
+    let pith=1.-smoothstep(.008,.048,abs(i.rest.x+.2*i.rest.y+.036*rB));
+    base*=(1.-.41*pith+.13*rings)*mix(1.,.25,smoothstep(.81,.96,radius));
+    bump=rings*.00084-.0008*pith;
+ }else if mat==109.{
+    let ash=stone_noise(p*35.+rB);
+    let ragged=smoothstep(.30,.61,ash+.17*rC);
+    let pulse=.77+.19*sin(g.eye.w*4.6+15.*rB);
+    base=vec3<f32>(.016,.013,.012)*(.56+rC);
+    coals=i.color*pulse*(.21+3.56*ragged);
+    bump=.0014*ash;
+ }
+ if g.lighting.w>2.5 && bed6 && p.y>-.3 {
+   // Let the material's dry layer take over the displaced ocean floor.
+   // Otherwise distant cliff faces alias into a moving dither.
+   let dryLand=smoothstep(-.3,.68,p.y);
+   let falloff=1.-smoothstep(.019,.19,footprint);
+   bump*=mix(1.,.56+.44*falloff,dryLand);
+ }
  let r1=cross(dy,n);let r2=cross(n,dx);let det=dot(dx,r1);
  // A soft inverse near tangency avoids checkerboard seams where a
  // smooth normal diverges from the geometric normal of a steep face.
@@ -1069,6 +1563,82 @@ fn shadow(p:vec3<f32>,n:vec3<f32>)->f32{
  // independently made the sharpest shell and fracture normals line up.
  let relief=slope*inverseSqrt(1.02+1.34*dot(slope,slope));
  n=normalize(n-select(clamp(slope,vec3<f32>(-.39),vec3<f32>(.39))*.69,relief,bed6));
+ if mainland && g.lighting.w>2.5 && range<122. && (mat==96. || (bed6 && (p.y>-.55 || (rock && p.y> -11.))) || (abs(mat-4.)<.001 && p.y>.3)){
+   let dryMask=select(smoothstep(-.55,.75,p.y),1.,rock || mat>3.5);
+   var layer:Coat;
+   if mat==4. && i.lum< -8.5 {
+      layer=tree_coat(p,wt,dx,dy,base,i.lum< -9.5);
+   } else {
+      layer=islandCoat(p,normal0,wt,dx,dy,base,i.rest,i.lum< -1.5,mat>3.5 && mat<4.5);
+   }
+   let opacity=(1.-beachMix)*dryMask*(1.-smoothstep(75.,122.,range))*mix(.49,1.,smoothstep(-4.,.5,p.y));
+   base=mix(base,layer.pigment,opacity);
+   let detail=layer.slope-normal0*dot(normal0,layer.slope);
+   n=normalize(n+detail*opacity);
+ }
+ // Close relief is fixed to the substrate. Blend by the local bank
+ // instead of a hard material ID at the edge of a habitat.
+ if mainland && g.lighting.w>2.5 && range<66. && (bed6||mat==96.||relic) {
+   let clarity=(1.-smoothstep(22.,66.,range))*(1.-smoothstep(.015,.085,footprint));
+   let facet=abs(normal0);
+   let upWeight=smoothstep(.43,.91,facet.y);
+   let drift=clamp(.44*rA+.35*rB+.21*rC,0.,1.);
+   var detail=Coat(base,vec3<f32>(0.));
+   var weight=0.;
+   if bed6 && p.y < .26 {
+      let sand=.78*smoothstep(.43,.96,normal0.y)*(1.-mineral);
+      let skin=scan(30,p.xz*.48,dx.xz*.48,dy.xz*.48,1);
+      let rubble=scan(33,p.zx*.65,dx.zx*.65,dy.zx*.65,1);
+      let shells=deposit(skin,rubble,smoothstep(.33,.68,drift+.11*g.biomes.y-.12*g.biomes.w));
+      let flow=vec3<f32>(.48,.32,.48);
+      let plates=sampleCliff(32,p*flow,wt,dx*flow,dy*flow);
+      let pits=sampleCliff(31,p*.61,wt,dx*.61,dy*.61);
+      let exposure=clamp(.27+.93*(drift-.4)+.19*g.biomes.z-.35*g.biomes.w,.03,.93);
+      detail=deposit(deposit(plates,pits,exposure),shells,sand);
+      weight=clarity*(1.-smoothstep(-.81,.26,p.y))*.77;
+   }else if mat==96. || (bed6 && p.y>.36) {
+      let exposed=mat==96. || i.lum> -2.5 || upWeight<.16;
+      if exposed {
+        detail=sampleCliff(46,p*.32,wt,dx*.32,dy*.32);
+        weight=.73*clarity;
+      }else{
+        // Displace the colour transitions at a much larger wavelength than the
+        // photographed leaves. A path can open naturally into litter or turf.
+        let canopy=smoothstep(.12,.81,i.rest.x+.39*(drift-.5));
+        let footpath=smoothstep(.21,.83,i.rest.z+.34*(rC-.4));
+        let wet=smoothstep(.02,.63,i.rest.y+.36*(rA-.5));
+        let meadow=scan(select(43,42,wet>.37),p.xz*.47,dx.xz*.47,dy.xz*.47,1);
+        let leaves=scan(44,p.zx*.59,dx.zx*.59,dy.zx*.59,1);
+        let tinting=deposit(meadow,leaves,canopy);
+        let dirt=scan(47,p.xz*.53,dx.xz*.53,dy.xz*.53,1);
+        detail=deposit(tinting,dirt,footpath);
+        weight=clarity*upWeight*smoothstep(.32,.98,p.y);
+        base=mix(base,detail.pigment*vec3<f32>(1.12,1.25,.88),.36*weight*(1.-beachMix));
+      }
+   }else if relic && (style==21.||style==22.||style==18.||style==20.||style==27.||style==28.||style==31.){
+      // Pore detail on old stone and oxide below the larger, object-space
+      // panel breaks. The model carries local plank grain under its growth.
+      if style==22. && p.y> -4. {
+        let stone=sampleCliff(41,p*.31,wt,dx*.31,dy*.31);
+        let moss=sampleCliff(40,p*.46,wt,dx*.46,dy*.46);
+        let blocks=deposit(stone,moss,smoothstep(.39,.73,drift+.15*(rA-.5)));
+        let paving=scan(45,p.xz*.36,dx.xz*.36,dy.xz*.36,1);
+        detail=deposit(blocks,paving,upWeight);
+        weight=clarity*.92;
+        base=mix(base,detail.pigment*vec3<f32>(1.32,1.21,.94),.38*weight);
+      }else{
+        detail=sampleCliff(select(31,34,style==22.),p*.84,wt,dx*.84,dy*.84);
+        weight=clarity*select(.36,.64,style==22.)*(.76+.22*drift);
+      }
+   }
+   weight*=1.-beachMix;
+   let surfaceLum=dot(detail.pigment,vec3<f32>(.23,.67,.1));
+   let tint=detail.pigment/(surfaceLum+.047);
+   let value=clamp(.69+.42*sqrt(max(surfaceLum,0.))+.57*surfaceLum,.67,1.4);
+   base*=mix(vec3<f32>(1.),value*(.86+.14*tint),weight);
+   let projected=detail.slope-normal0*dot(detail.slope,normal0);
+   n=normalize(n+.83*weight*projected);
+ }
  // A pore normal should not move the shadow receiver through the ground.
  let light=shadow(p,normal0);
  let field=q+s.xz*depth*.44+vec2<f32>(p.y*.38,p.y*.26);
@@ -1275,7 +1845,22 @@ fn shadow(p:vec3<f32>,n:vec3<f32>)->f32{
      color+=vec3<f32>(.61,.335,.104)*(.19+rim)*occlusion*gloss;
    }else if style==32.{
      let tide=.83+.17*sin(1.57*g.eye.w-p.y*.94+.19*p.x);
-     color+=vec3<f32>(.047,.77,1.11)*tide*(.8+.36*twilight)*(.64+.36*occlusion);
+     let blueGlass=vec3<f32>(.047,.77,1.11);
+     var lantern=blueGlass;
+     if p.y>.05{
+       // Keep the upper amber lanterns distinguishable from the lower
+       // blue lamps. A cloudy glass core and a polished lip catch light
+       // from different angles. Fade the smallest inclusions at distance.
+       let dye=max(i.color*i.color,vec3<f32>(.007));
+       let tint=dye/max(max(dye.x,dye.y),dye.z);
+       let flecks=smoothstep(.69,.91,stone_noise(p*63.))*(1.-smoothstep(.004,.026,footprint));
+       let cloudy=stone_noise(p*vec3<f32>(16.,7.,16.));
+       let fresnel=pow(1.-clamp(dot(n,v),0.,1.),1.84);
+       let core=.56+.29*cloudy+.17*flecks+.23*fresnel;
+       let glow=mix(tint,vec3<f32>(1.,.96,.82),.042+.115*fresnel+.34*flecks);
+       lantern=mix(blueGlass,glow*core,smoothstep(.05,.47,p.y));
+     }
+     color+=lantern*tide*(.8+.36*twilight)*(.64+.36*occlusion);
    }else if style==19. || style==23.{
      color+=vec3<f32>(.15,.43,.61)*(.07+rim*.64);
    }else if midnight>.001{
@@ -1287,7 +1872,7 @@ fn shadow(p:vec3<f32>,n:vec3<f32>)->f32{
  if fish{
    color+=base*vec3<f32>(.31,.4,.46)*(.34+.66*lum)+rim*vec3<f32>(.06,.13,.17)*bright;
  }
- if abs(mat-9.)<.1 || abs(mat-6.)<.001 {color=coral_skin(i,color,n,v,footprint);}
+ if abs(mat-9.)<.1 || abs(mat-6.)<.01 {color=coral_skin(i,color,n,v,footprint);}
  if mat>24.5 && mat<29.5 {color=algae_light(i,base,color,n,v);}
  if mat>=70. && mat<80.{color=tide_color(i,color,n,v,bodyPixel);}
  if abs(mat-6.03125)<.001 {color=bell_light(i,color,n,v,bodyPixel);}
@@ -1374,6 +1959,85 @@ fn shadow(p:vec3<f32>,n:vec3<f32>)->f32{
    let life=1.-smoothstep(.53,1.,i.info.y);
    color=base*(1.63+2.9*life)*(.74+.26*dot(n,v));
  }
+ if i.lum< -6.5 && foliage {
+    let edge=pow(1.-abs(clamp(dot(v,n),-1.,1.)),2.);
+    let back=pow(clamp(-dot(v,s),0.,1.),3.)*(.18+.82*light);
+    let thin=mix(.36,1.,smoothstep(.04,.88,i.rest.y));
+    let scatterLeaf=(.074+edge*.39+thin*.71*back)*(.19+.81*lum);
+    color+=base*scatterLeaf*vec3<f32>(1.25,1.04,.56);
+ }
+ // Pin the light from the mouths, oculus and mineral beds to the rock.
+ // Projecting into island space keeps the tint stable when crossing the threshold.
+ if g.limestone[1].z!=0. && p.y> -3. && p.y<14. {
+    let atlas0=g.limestone[0];
+    let atlas1=g.limestone[1];
+    let delta=p.xz-atlas0.xy;
+    let u=dot(delta,atlas0.zw);
+    let b=dot(delta,vec2<f32>(-atlas0.w,atlas0.z));
+    let z=abs(b);
+    let axis=mix(atlas1.y,atlas1.x,smoothstep(-9.,9.,b));
+    let gate=1.-smoothstep(29.,38.,z);
+    let cross=1.-smoothstep(5.1,9.2,abs(u-axis));
+    let turn=1.-smoothstep(1.9,5.9,length(vec2<f32>(u-46.7,b-atlas1.z*clamp(b*atlas1.z,6.,21.))));
+    let span=max(turn,1.-smoothstep(2.,5.,length(vec2<f32>(u-clamp(u,31.,46.7),b-21.*atlas1.z))));
+    let wet=smoothstep(-3.,2.,p.y);
+    let hall=gate*wet*max(cross,span)*(1.-smoothstep(9.,13.,p.y))*smoothstep(3.,11.,z);
+    if hall>.001 {
+        let di=length(vec2<f32>(abs(u-axis)-3.74,z-25.5));
+        let lamp=exp(-.115*di*di-.078*(p.y-4.5)*(p.y-4.5));
+        let sunwell=vec2<f32>(u-axis+1.4,b+21.*atlas1.z);
+        let pool=exp(-.088*dot(sunwell,sunwell))*(.56+.44*lum);
+        let glow=vec3<f32>(.091,.43,.66)*span;
+        let gilt=select(vec3<f32>(1.4,.57,.16),vec3<f32>(.12,.88,1.13),b>0.);
+        let indirect=gilt*lamp+glow+vec3<f32>(1.,.81,.49)*pool;
+        let bounce=base*(vec3<f32>(.042,.073,.114)+indirect*(.49+.56*up));
+        let compartment=color*vec3<f32>(.35,.39,.56)+bounce+indirect*.024;
+        color=mix(color,compartment,hall);
+    }
+ }
+ if mat==63. {
+    let quartz=.35+pow(max(0.,1.-abs(dot(n,v))),2.)+.31*rB;
+    color+=base*quartz*1.24;
+ }
+ if mat==83. {
+    let radius=length(i.rest.xy);
+    let angle=atan2(i.rest.y,max(.0001,i.rest.x));
+    let vein=smoothstep(.92,1.,cos(angle*13.+i.rest.x*32.));
+    let fine=1.-smoothstep(.00064,.0036,bodyPixel);
+    let silk=.5+.5*cos(vec3<f32>(.36,2.1,4.8)+angle*3.+dot(n,v)*7.);
+    let fleck=stone_noise(i.rest*437.);
+    let dots=pow(.5+.5*cos(23.*angle+.62*fleck),4.)
+            *(1.-smoothstep(.0009,.0057,abs(radius-.054+.008*cos(angle*5.))));
+    color+=base*(.24+.36*lum);
+    color*=1.-vein*.43+.19*fine*(fleck-.5);
+    color+=fine*(vec3<f32>(.88,.62,.26)*dots*.63+silk*base*.27);
+ }
+ if g.lighting.w>2.5 && p.y>-.28 {
+    // Cool fill beneath the canopy and warm edges on exposed ledges.
+    // Work in scene-linear space before the common distance haze.
+    let inland=smoothstep(-.28,.46,p.y);
+    let noon=smoothstep(.14,.63,lum)*(1.-.6*rain);
+    let skyFill=vec3<f32>(.72,.83,.98);
+    let lit=mix(skyFill,vec3<f32>(1.14,1.073,.993),clamp(light*(.48+.67*diffuse),0.,1.));
+    let indirect=mix(.81,1.,light);
+    let trans=pow(max(vec3<f32>(.0001),color),vec3<f32>(1.061));
+    let warm=trans*lit*indirect;
+    color=mix(color,warm,.87*inland*noon);
+ }
+ if g.lighting.w>2.5{color=vaultLight(p,n,v,i.color,color,mat,rC);}
+ color+=coals+hearth_bounce(p,n,v,base,foliage||mat==100.);
+ if mat==110.{color=i.color;}
  return vec4<f32>(water_fog(color,p),1.);
 }
 
+
+@vertex fn vs_placement(v:Model)->Surface{
+ return Surface(g.vp*vec4<f32>(v.pos,1.),v.pos-g.eye.xyz,v.normal,v.color,v.data,0.,vec3<f32>(0.));
+}
+@fragment fn fs_placement(i:Surface)->@location(0) vec4<f32>{
+ let n=normalize(i.n+vec3<f32>(.00001));
+ let edge=pow(1.-abs(dot(n,normalize(i.p))),2.);
+ let shade=.54+.54*max(0.,dot(n,normalize(vec3<f32>(.34,.86,-.29))));
+ let color=mix(vec3<f32>(1.48,.034,.013),vec3<f32>(.034,1.3,.12),i.info.y);
+ return vec4<f32>(color*(shade+.15*dot(i.color,vec3<f32>(.33))+edge),.315+.32*edge);
+}

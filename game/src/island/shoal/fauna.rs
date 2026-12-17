@@ -82,6 +82,9 @@ impl Kind {
     pub(super) fn mesh(self, coarse: bool) -> meshgen::FishMesh {
         rig::build(self, coarse)
     }
+    pub(super) fn silhouette(self) -> meshgen::FishMesh {
+        rig::tier(self, true, true)
+    }
     pub(super) fn resident(self, i: i32, j: i32) -> Option<Swimmer> {
         let spec = world::active();
         if spec.generator < 5 || !(-16..16).contains(&i) || !(-16..16).contains(&j) {
@@ -233,11 +236,10 @@ pub(super) fn shader(base: &str) -> String {
     let flank_width=max(length(dpdx(in.aux.xy)),length(dpdy(in.aux.xy)));
     var shell=ShellFinish(vec3<f32>(0.),0.,0.);
     if in.part>20.5 {shell=chelonian(in,animal_pixel);}
+    else if in.part>15.5 {shell.height=visitor_relief(in,animal_pixel);}
     let ridge=vec2<f32>(dpdx(shell.height),dpdy(shell.height));
     if in.part>15.5 {
-        if in.part>20.5 {
-            n=shell_normal(n,dx,dy,ridge,animal_pixel);
-        }
+        n=shell_normal(n,dx,dy,ridge,animal_pixel);
         return visitor_skin(in,n,v,l,animal_pixel,shell);
     }"#,
     );

@@ -12,6 +12,7 @@ pub(super) struct Surf {
     output: Ambient,
     levels: Arc<AtomicU32>,
     thunder: Arc<AtomicU32>,
+    event: Arc<AtomicU32>,
 }
 
 impl Surf {
@@ -29,7 +30,9 @@ impl Surf {
         }
         self.publish(immersion, rain, depth, thunder);
         self.output.set_source(100, || {
-            Coast::new(self.levels.clone(), self.thunder.clone())
+            let mut source = Coast::new(self.levels.clone(), self.thunder.clone());
+            source.event = self.event.clone();
+            source
         });
     }
     // Publishing is independent of whether an audio device is open. A
@@ -40,7 +43,11 @@ impl Surf {
         self.levels
             .store(Conditions::pack(immersion, rain, depth), Ordering::Release);
     }
+    pub(super) fn strike(&self, event: u32) {
+        self.event.store(event, Ordering::Release);
+    }
     pub(super) fn stop(&mut self) {
+        self.event.store(0, Ordering::Release);
         self.thunder.store(0, Ordering::Release);
         self.output.set(0, true);
     }
@@ -134,6 +141,8 @@ struct Coast {
     gain: f32,
     phase: f32,
     surge: f32,
+    event: Arc<AtomicU32>,
+    cue: &'static [u8],
     foam: [Foam; 3],
     ping_left: u32,
     ping_phase: f32,
@@ -158,6 +167,8 @@ impl Coast {
             phase: 0.,
             surge: 1.,
             foam: Default::default(),
+            event: Default::default(),
+            cue: &[],
             ping_left: 0,
             ping_phase: 0.,
             ping_rate: 0.,
@@ -220,7 +231,29 @@ impl Stereo for Coast {
             self.surge = 1.;
         }
         let dt = 1. / RATE as f32;
+        // Only the latest interaction is eligible after a busy frame.
+        // No filesystem or audio device work runs on the input thread.
+        let action = self.event.swap(0, Ordering::AcqRel);
+        if action != 0 {
+            self.cue = match action {
+                1 => include_bytes!("../../assets/shore-sfx/wood_hit_02.pcm"),
+                2 => include_bytes!("../../assets/shore-sfx/wood_hit_06.pcm"),
+                3 => include_bytes!("../../assets/shore-sfx/wood_hit_08.pcm"),
+                4 => include_bytes!("../../assets/shore-sfx/wood_falling_03.pcm"),
+                5 => include_bytes!("../../assets/shore-sfx/mud02.pcm"),
+                6 => include_bytes!("../../assets/shore-sfx/gravel.pcm"),
+                7 => include_bytes!("../../assets/shore-sfx/wood_hammer_02.pcm"),
+                8 => include_bytes!("../../assets/shore-sfx/wood_breaking_02.pcm"),
+                _ => include_bytes!("../../assets/shore-sfx/wood_cracking_02.pcm"),
+            };
+        }
         for stereo in samples.chunks_exact_mut(2) {
+            let contact = if let [lo, hi, rest @ ..] = self.cue {
+                self.cue = rest;
+                i16::from_le_bytes([*lo, *hi]) as f32 / 32768.
+            } else {
+                0.
+            };
             self.gain += (level - self.gain).clamp(-dt / 0.15, dt / 0.51);
             self.mix.approach(target);
             // Ignore tiny reversals while the eye rides the meniscus.
@@ -257,7 +290,7 @@ impl Stereo for Coast {
                 self.rumble * (self.low - self.echo) * 3.45 / (1. + 0.034 * self.mix.depth);
             for (i, pcm) in stereo.iter_mut().enumerate() {
                 let near = if i == 0 { self.pan } else { 1. - self.pan };
-                let v = 0.77 * sound[0] + 0.55 * sound[i + 1] + near * ping + thunder;
+                let v = 0.77 * sound[0] + 0.55 * sound[i + 1] + near * ping + thunder + contact;
                 let a = v * self.gain * 0.33;
                 *pcm = (a / (1. + a.abs()) * 32767.).round() as i16;
             }

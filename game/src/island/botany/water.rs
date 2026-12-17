@@ -8,6 +8,7 @@ use crate::util::{smoothstep as ramp, vnoise2};
 const GROWTH: u64 = 0x696e_7465_7274_6964;
 const TIDE: u64 = 0x6d69_6772_616e_7473;
 mod gardens;
+mod tableaux;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Form {
@@ -313,6 +314,14 @@ fn plan(seed: u64, x: i32, z: i32, slot: u64, zoned: bool, nursery: &[Nursery]) 
         return None;
     }
     let (p, normal) = terrain::bed_contact(x, z);
+    // A ruin can project beyond the island footprint. Reject here,
+    // before building its plants and clearance volumes at either LOD.
+    if p.y > 0. && crate::island::temples::reserved(p) {
+        return None;
+    }
+    if zoned && world::active().generator >= 6 && atoll::reserved(seed, p) {
+        return None;
+    }
     if zoned && super::super::hollows::gap(p) < 1.4 {
         return None;
     }
@@ -777,15 +786,21 @@ fn scroll(
             let radial = (b * 11. + a * 4. + 0.65 * width).sin();
             let aspect = 0.82 + 0.175 * (a * 1.73).cos();
             let sway = (b + a * 0.72).sin();
+            // Older fans develop bays between growth fronts and a curled
+            // calcium lip. Erode inwards to respect the reserved radius.
+            let bay = (0.5 + 0.5 * (b * 5. - a * 2.1 + 0.62 * radial).cos()).powi(6);
             let w = width
                 * r
-                * (0.84 + 0.106 * lobe + 0.024 * radial)
+                * (0.84 + 0.106 * lobe + 0.024 * radial - 0.134 * bay * width.powi(3))
                 * (1. - (1. - aspect) * sway * sway);
             let sculpt = 0.165 * lobe + 0.314 * (b - a).sin() + 0.045 * radial;
             let q = p + d * w + Y * h * (lift + width.powi(2) * sculpt);
             let rim = ramp(0.90, 1., width);
-            let pigment = c.lerp(tip, 0.18 * width + 0.71 * rim);
-            let color = pigment * (0.57 + 0.43 * lift + 0.091 * radial * width);
+            let stratum = (width * 19. + 0.81 * radial + 1.74 * bay + a).cos() * width;
+            let pigment = c
+                .lerp(tip, 0.18 * width + 0.71 * rim + 0.087 * stratum)
+                .lerp(rgb(0xffffde), rim * (0.25 - 0.19 * bay));
+            let color = pigment * (0.51 + 0.49 * lift + 0.121 * radial * width + 0.087 * stratum);
             let k = m.v(
                 q,
                 (d * width * (1.21 - 1.96 * t) + Y * normal + d.cross(Y) * (radial * width * 0.19))
@@ -1755,8 +1770,17 @@ fn grow(m: &mut Mesh, a: &Patch, fine: bool) {
                         let fluting = (a * 9. + crest - 1.72 * u).sin();
                         let normal =
                             (normal + d.cross(Y) * (0.14 * fluting * w)).normalize_or_zero();
-                        let color = hue * (1. + w * (0.075 * groove + 0.057 * fluting));
-                        let k = m.v(pos, normal, color, CORAL, 0.62 + 0.34 * u);
+                        let encrusted = 0.5 + 0.5 * (a * 4. - crest + u * 2.7).sin();
+                        let color = hue.lerp(
+                            rgb(0xffefad),
+                            if vent {
+                                0.
+                            } else {
+                                (0.075 + 0.26 * encrusted) * (w * 0.92).min(1.) * u.powi(5)
+                            },
+                        ) * (1. + w * (0.12 * groove + 0.094 * fluting));
+                        let mat = if vent { CORAL } else { colonies::tissue(5) };
+                        let k = m.v(pos, normal, color, mat, 0.62 + 0.34 * u);
                         if vent && (row == 3 || row == 4) {
                             m.vtx.last_mut().unwrap().mat = LIGHT;
                         } else if row == 3 || row == 4 {
@@ -1788,6 +1812,7 @@ fn grow(m: &mut Mesh, a: &Patch, fine: bool) {
             } else {
                 3
             };
+            let mut prior_arm: Option<(Vec3, Vec3)> = None;
             for j in -branches..=branches {
                 if !fine && j % 2 != 0 {
                     continue;
@@ -1805,14 +1830,50 @@ fn grow(m: &mut Mesh, a: &Patch, fine: bool) {
                 twig(m, start, joint, width * 1.51, width, c * 0.63, c, CORAL);
                 twig(m, joint, last, width, 0.39 * width, c, tip, CORAL);
                 if fine {
+                    // Trabeculae across the web. These share the branch
+                    // hinge at both ends. Reuse the silhouette's random
+                    // draws even when a fork is replaced with a bridge.
                     for b in 0..5 {
                         let t = b as f32 * 0.14 + 0.12;
                         let q = joint.lerp(last, t);
                         let sign = if b % 2 == 0 { 1. } else { -1. };
+                        let variation = g.sym();
+                        if let Some((a, z)) = prior_arm {
+                            if (b == 1 || b == 3 || (b == 2 && variation > 0.23))
+                                && variation > -0.84
+                            {
+                                let to = a.lerp(z, t + variation * 0.114 + 0.062);
+                                let bow = (normal * variation - Y * 0.65) * r * 0.085;
+                                pipe(m, 3, CORAL, 2, |s| {
+                                    let belly = s * (1. - s);
+                                    (
+                                        q.lerp(to, s) + bow * belly,
+                                        width * (0.44 - 0.86 * belly),
+                                        c.lerp(tip, 0.14 * t + 0.88 * belly),
+                                        0.67 + 0.71 * belly,
+                                    )
+                                });
+                                continue;
+                            }
+                        }
                         let end = q
-                            + broad * r * 0.111 * sign
-                            + normal * r * g.sym() * 0.12
-                            + Y * 0.11 * stem;
+                            + broad * r * (0.096 + 0.015 * variation) * sign
+                            + normal * r * variation * 0.12
+                            + Y * (0.096 + 0.014 * variation) * stem;
+                        if b >= 2 && variation > 0.09 {
+                            let hue = c.lerp(tip, 0.32);
+                            let fork = q.lerp(end, 0.48);
+                            let bud =
+                                end - broad * sign * r * 0.081 + normal * variation * r * 0.041;
+                            pipe(m, 4, CORAL, 1, |s| {
+                                (
+                                    fork.lerp(bud, s),
+                                    width * (0.38 - 0.19 * s),
+                                    hue.lerp(tip, s),
+                                    0.8 + 0.2 * s,
+                                )
+                            });
+                        }
                         twig(
                             m,
                             q,
@@ -1829,12 +1890,14 @@ fn grow(m: &mut Mesh, a: &Patch, fine: bool) {
                             v.motion[3] = lit;
                         }
                     }
+                    prior_arm = Some((joint, last));
                 }
             }
             // All neighbouring branches sample the same flex at a joint.
             let reach = (0.114 * stem).min(0.26);
             for v in &mut m.vtx[first..] {
                 let t = ((v.p[1] - start.y) / stem.max(0.01)).clamp(0., 1.);
+                v.mat = colonies::tissue(2);
                 v.motion = [reach * t * t, phase, 1.08, v.motion[3]];
             }
         }
@@ -3192,7 +3255,6 @@ pub fn tile(i: i32, j: i32, detail: bool) -> Mesh {
     } else {
         0
     };
-    let mut local = Vec::new();
     for z in -halo..16 + halo {
         for x in -halo..16 + halo {
             for slot in 0..if spec.generator >= 5 { 3 } else { 1 } {
@@ -3208,16 +3270,18 @@ pub fn tile(i: i32, j: i32, detail: bool) -> Mesh {
                     spec.generator >= 5,
                     &nursery,
                 ) {
-                    if (a.p.x / 64.).floor() as i32 == i && (a.p.z / 64.).floor() as i32 == j {
-                        local.push(field.len());
-                    }
                     field.push(a);
                 }
             }
         }
     }
-    for idx in local {
-        let a = field[idx];
+    if spec.generator >= 9 {
+        tableaux::arrange(spec.seed, i, j, &nursery, &mut field);
+    }
+    for &a in &field {
+        if (a.p.x / 64.).floor() as i32 != i || (a.p.z / 64.).floor() as i32 != j {
+            continue;
+        }
         if a.form == Form::Garden {
             if let Some(b) = gardens::space(a, &field) {
                 anchor(&mut m, &b, detail);
@@ -3356,6 +3420,32 @@ mod tests {
             h: height,
             r: 1.37,
             spread: 2.11,
+        }
+    }
+
+    #[test]
+    fn sea_fan_webs_share_their_hinge_at_both_lods() {
+        for seed in 1..=7 {
+            let mut a = stalk(seed, 2.8);
+            a.form = Form::Bough;
+            a.bed = 2;
+            for fine in [false, true] {
+                let mut mesh = Mesh::default();
+                anchor(&mut mesh, &a, fine);
+                assert!(mesh.idx.iter().all(|&i| (i as usize) < mesh.vtx.len()));
+                // Companion colonies on the flanks can have other phases.
+                let mut fan = mesh
+                    .vtx
+                    .iter()
+                    .filter(|v| v.mat == colonies::tissue(2) && v.motion[2] == 1.08);
+                let phase = fan.next().expect("missing gorgonian").motion[1];
+                for v in fan {
+                    assert_eq!(v.motion[1], phase);
+                    assert!(v.motion[0].is_finite() && (0.0..=0.26).contains(&v.motion[0]));
+                    assert!(Vec3::from(v.p).is_finite());
+                    assert!(Vec3::from(v.n).is_finite());
+                }
+            }
         }
     }
 

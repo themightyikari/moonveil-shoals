@@ -13,6 +13,36 @@ pub struct Spec {
     pub revision: u32,
 }
 pub const DEFAULT: Spec = Spec {
+    generator: 11,
+    revision: 11,
+    ..V10
+};
+pub const V10: Spec = Spec {
+    generator: 10,
+    revision: 10,
+    ..V9
+};
+pub const V9: Spec = Spec {
+    generator: 9,
+    revision: 9,
+    ..V8
+};
+pub const V8: Spec = Spec {
+    generator: 8,
+    revision: 8,
+    ..V7
+};
+pub const V7: Spec = Spec {
+    generator: 7,
+    revision: 7,
+    ..V6
+};
+pub const V6: Spec = Spec {
+    generator: 6,
+    revision: 6,
+    ..V5
+};
+pub const V5: Spec = Spec {
     generator: 5,
     revision: 5,
     ..V4
@@ -177,6 +207,18 @@ pub fn command_spec() -> Option<Spec> {
             V3
         } else if args.iter().any(|s| s == "--v4") {
             V4
+        } else if args.iter().any(|s| s == "--v5") {
+            V5
+        } else if args.iter().any(|s| s == "--v6") {
+            V6
+        } else if args.iter().any(|s| s == "--v10") {
+            V10
+        } else if args.iter().any(|s| s == "--v9") {
+            V9
+        } else if args.iter().any(|s| s == "--v8") {
+            V8
+        } else if args.iter().any(|s| s == "--v7") {
+            V7
         } else {
             DEFAULT
         }
@@ -279,6 +321,9 @@ pub fn cell(p: Vec3) -> u32 {
 }
 pub fn can_swim(c: Camera, blocks: &[(Vec3, f32)]) -> bool {
     let p = c.eye;
+    if c.motion.foot {
+        return active().generator >= 6 && walking::valid(c);
+    }
     p.is_finite()
         && p.x.abs() <= bound()
         && p.z.abs() <= bound()
@@ -304,6 +349,10 @@ pub fn recover(c: &mut Camera, blocks: &[(Vec3, f32)]) -> bool {
     c.bob();
     if can_swim(*c, blocks) {
         return false;
+    }
+    if c.motion.foot {
+        c.motion = Default::default();
+        c.float = false;
     }
     let origin = c.eye.clamp(
         vec3(-bound() + 1., -121., -bound() + 1.),

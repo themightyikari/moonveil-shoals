@@ -174,6 +174,10 @@ thread_local! {
     });
 }
 pub(super) fn offshore(g: &Geology, x: f32, z: f32) -> f32 {
+    let base = offshore_raw(g, x, z);
+    super::super::trenches::elevation(g.seed, g.generator, g.relief, x, z, base)
+}
+pub(super) fn offshore_raw(g: &Geology, x: f32, z: f32) -> f32 {
     let base = eroded(g, x, z);
     if g.generator >= 5 {
         let base = super::super::pacific::elevation(g.seed, x, z, base);

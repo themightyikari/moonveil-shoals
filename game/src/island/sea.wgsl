@@ -718,6 +718,24 @@ fn tide_glints(p:vec2<f32>,h:f32,d:f32,foot:f32,rain:f32)->vec3<f32> {
     return vec3<f32>(.04,.86,1.57)*bloom*glow*(.038+frost*.47+dust*1.74)*pulse;
 }
 
+// As the water table breaks through, carry suspended sand behind a
+// moving lip of foam. The ordinary sea grid is the actual water surface.
+fn cut_wash(p:vec2<f32>)->vec4<f32>{
+    let t=g.wash.w;
+    let q=p-g.wash.xy;
+    let rr=dot(q,q);
+    if t<=0. || rr>7.5 {return vec4<f32>(0.);}
+    let dir=vec2<f32>(cos(g.wash.z),sin(g.wash.z));
+    let run=dot(q,dir);
+    let side=dot(q,vec2<f32>(-dir.y,dir.x));
+    let life=(1.-smoothstep(.16,2.6,t))*(1.-smoothstep(2.1,7.5,rr));
+    let front=run+1.38-2.72*t+.17*sin(5.*side+1.9*t);
+    let foam=(1.-smoothstep(.06,.45,abs(front)))*life;
+    let sediment=(1.-smoothstep(-.49,.16,front))*life;
+    let crest=sin(8.*front)*exp(-abs(front)*1.2)*life;
+    return vec4<f32>(dir*(crest*.16),foam,sediment);
+}
+
 @fragment
 fn fs_water(o:SeaOut)->@location(0) vec4<f32> {
     let p=o.world.xz;
@@ -731,7 +749,8 @@ fn fs_water(o:SeaOut)->@location(0) vec4<f32> {
     let rain=sea_rain(p);
     let deep=select(smoothstep(2.,21.,dist),0.,air);
     let hits=sea_impact(p,size,rain*g.solar.w);
-    var slope=sea_swell(p)+sea_ripples(p,size,rain)+hits.xy;
+    let wash=cut_wash(p);
+    var slope=sea_swell(p)+sea_ripples(p,size,rain)+hits.xy+wash.xy;
     if(deep>.001){
         // Along a long water path the pupil sees a spread of incident
         // directions. Suppress regular trains, retaining broad deflections
@@ -892,6 +911,39 @@ fn fs_water(o:SeaOut)->@location(0) vec4<f32> {
     }
     var color=mix(bottom,sky,mix(fres,.38,smoothstep(65.,380.,dist)*(1.-high)));
     color=mix(color,bottom+vec3<f32>(.022,.084,.085)*(1.-smoothstep(1.,22.,depth))*day,high*.91);
+    if g.lighting.w>1.5 && g.eye.y>3. {
+        // From a ridge the raw depth buffer can jump directly from a
+        // shallow crown to a trench. Integrate suspended sediment over
+        // the ray, leaving a softer, blue-green shelf shoulder. Keep some
+        // reflected sky even on steep rays and a little capillary shimmer.
+        let wind=vec2<f32>(p.x*.71+p.y*.705,p.y*.71-p.x*.705);
+        let bank=sea_noise(wind*.041+sea_noise(p*.016)*1.45);
+        // Relate the underwater silhouette to the water plane, not a
+        // fixed screen radius. Reject samples in front of the waterline.
+        let shadeDepth=max(depth,.54*column);
+        var shoal=exp(-(.061+.038*bank)*shadeDepth);
+        if high>.22 && shadeDepth>3. && ci>.19 {
+            var sum=0.;
+            var weights=0.;
+            let radius=clamp(2.3/max(.02,size),1.,14.);
+            for (var j=0; j<10; j++){
+                let a=f32(j)*2.399963;
+                let at=uv+vec2<f32>(cos(a),sin(a))*radius*sqrt(.1+f32(j)*.10)*g.viewport.zw;
+                let delta=sea_depth(at)-clip.w;
+                let w=sea_border(at)*smoothstep(0.,1.8,delta);
+                let d=clamp(delta*(dist/max(.1,clip.w))*max(.54,ci),0.,65.);
+                sum+=w*exp(-(.068+.024*bank)*d);
+                weights+=w;
+            }
+            shoal=mix(shoal,sum/max(weights,.001),.66*smoothstep(1.,6.,weights));
+        }
+        let turbid=mix(vec3<f32>(.006,.083,.155),vec3<f32>(.026,.331,.322),shoal);
+        let mirror=vec3<f32>(.033,.075,.102)+sky*.071;
+        let tint=(turbid*(.85+.23*bank)+mirror*.51)*(.14+.86*day)*(1.-.49*rain);
+        let veil=smoothstep(3.,34.,g.eye.y)*smoothstep(1.1,7.8,shadeDepth)*(.48+.28*smoothstep(54.,231.,dist));
+        color=mix(color,tint,veil);
+        // Subpixel wind streaks are already integrated in the sky term.
+    }
     let shore=1.-smoothstep(.025,.51,depth);
     let crest=smoothstep(.32,.66,o.world.y)*g.weather.x;
     if(g.ocean.y>.5){
@@ -915,6 +967,12 @@ fn fs_water(o:SeaOut)->@location(0) vec4<f32> {
         color+=ringLight*(hits.z*.41+hits.w*.84)*(.39+.61*ci);
         color+=sky_flash()*vec3<f32>(.112,.191,.27)*(.41+.59*ci);
         color=mix(color,sky_haze(),1.-exp(-dist*(.018*g.forecast.z+.0023*g.forecast.w)));
+    }
+    if wash.z+wash.w>.001 {
+        let grit=sea_noise(p*10.7-g.wash.w*1.6);
+        let lit=(.13+.87*day)*(1.-.31*rain);
+        color=mix(color,vec3<f32>(.53,.36,.17)*lit,(.14+.21*grit)*wash.w);
+        color=mix(color,vec3<f32>(.85,.96,1.)*lit,(.18+.67*grit)*wash.z);
     }
     let mist=1.-exp(-dist*(.0017+.006*rain));
     color=mix(color,sky*.70,mist*.73*(1.-high*.89));

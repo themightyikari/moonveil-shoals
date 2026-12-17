@@ -85,6 +85,7 @@ fn acropora(
     seed: u64,
 ) {
     let mut g = Rng::new(seed);
+    let growth = m.vtx.len();
     let count = 8 + g.below(5);
     let lean = ray(phase) * width * 0.074;
     let stem = |t: f32| p + Y * (h * (0.42 * t - 0.035)) + lean * t;
@@ -109,8 +110,9 @@ fn acropora(
             |t| {
                 (
                     start.lerp(top, t) + belly * t * (1. - t),
-                    width * (1. - 0.45 * t.powi(3)),
-                    tint.lerp(ink.lip, 0.08 * t + 0.79 * t.powi(4)),
+                    width * (1. - 0.46 * t.powi(3) - 0.079 * (t * PI * 1.52).sin()),
+                    tint.lerp(ink.lip, 0.08 * t + 0.79 * t.powi(4))
+                        .lerp(rgb(0xfff5cb), 0.28 * t.powi(7)),
                     0.73 + 0.27 * t,
                 )
             },
@@ -172,6 +174,9 @@ fn acropora(
                 tuft(m, side, f + step - Y * h * 0.039, scale * 0.033, hue);
             }
         }
+    }
+    for v in &mut m.vtx[growth..] {
+        v.mat = colonies::tissue(1);
     }
 }
 
@@ -264,6 +269,7 @@ fn gorgonian(
     }
     for v in &mut m.vtx[first..] {
         let d = Vec3::from(v.p) - p;
+        v.mat = colonies::tissue(2);
         let bend = ((d.y / h).max(0.) + d.dot(across).abs() / width * 0.33).min(1.);
         v.motion = [
             (h * 0.084).min(0.17) * bend * bend,
@@ -296,16 +302,23 @@ fn whorl(m: &mut Mesh, p: Vec3, width: f32, h: f32, phase: f32, ink: Dye, fine: 
                 let d = ray(angle);
                 let ridge = (angle * 13. + 1.1 * t).cos();
                 let edge = (angle * 5. + 0.34 * phase).sin();
-                let scallop = 0.94 + 0.05 * edge + 0.022 * ridge;
+                let fold = (a + angle * 7. + t * 2.2 + ridge * 0.29).sin();
+                let notch = (0.5 + 0.5 * fold).powi(5);
+                let scallop = 0.94 + 0.05 * edge + 0.022 * ridge - notch * 0.137 * t.powi(2);
                 let drift = 1. - 0.26 * u.powi(4);
                 let r = drift * scallop * len * (t * 1.61).sin();
                 let y = rise * (0.33 * t + 0.67 * t * t)
                     + h * t * (0.07 * edge + 0.022 * ridge - 0.08 * u * u + 0.10 * u);
                 let norm = (Y * (1.1 - 0.84 * t) - d * (0.26 + 0.53 * t)
-                    + d.cross(Y) * (0.22 * ridge))
+                    + d.cross(Y) * (0.22 * ridge + 0.38 * fold * t))
                     .normalize();
                 let rim = t.powi(8);
-                let col = ink.bark.lerp(ink.body, t.sqrt()).lerp(ink.lip, 0.83 * rim);
+                let band = (t * 17.2 + a + notch + 0.63 * ridge).sin();
+                let col = ink
+                    .bark
+                    .lerp(ink.body, t.sqrt())
+                    .lerp(ink.lip, 0.83 * rim + 0.12 * t * (1. + band) * (1. - rim))
+                    .lerp(rgb(0xfff3d8), rim * (0.18 + 0.13 * fold));
                 let id = m.v(
                     p + d * r + Y * y,
                     norm,
@@ -493,7 +506,7 @@ mod tests {
                     assert!(d.with_y(0.).length() + sway < a.spread, "seed={i}, d={d:?}");
                     assert!(Vec3::from(v.n).is_normalized());
                     assert!(v.motion.iter().all(|f| f.is_finite()));
-                    if v.mat == CORAL {
+                    if (CORAL..CORAL + 0.01).contains(&v.mat) {
                         if sway > 0. {
                             forms[1] = true;
                         } else if v.motion[2] < -16384. {

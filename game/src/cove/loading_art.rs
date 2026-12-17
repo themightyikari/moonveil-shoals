@@ -1,6 +1,6 @@
 //! CPU-only title card. A frame remains drawable before a graphics adapter exists.
-//! The two embedded PNGs are size-matched copies of docs/cove/moonveil.webp and
-//! docs/art/mark.svg. Fonts come from Windows, just like the aquarium dock.
+//! Shoals uses an in-engine view from the western ridge of seed 405.
+//! Fonts come from Windows, just like the aquarium dock.
 
 use crate::gfx::ui::load_font;
 use fontdue::Font;
@@ -11,10 +11,12 @@ const MARGIN: i32 = 42;
 const BAR: i32 = 356;
 const TRACK: i32 = WIDTH - 2 * MARGIN;
 const PHOTO: &[u8] = include_bytes!("../../assets/loading/cove.png");
+const RIDGE: &[u8] = include_bytes!("../../assets/loading/shoals.png");
 const MARK: &[u8] = include_bytes!("../../assets/loading/mark.png");
 const MINT: u32 = 0x8effeb;
 
 pub(super) struct Art {
+    shoals: bool,
     scene: Canvas,
     frame: Canvas,
     font: Option<Font>,
@@ -87,16 +89,26 @@ impl Canvas {
 
 impl Art {
     pub(super) fn new() -> Self {
+        Self::for_mode(crate::island::requested())
+    }
+    fn for_mode(shoals: bool) -> Self {
         let blank = || Canvas(vec![255; (WIDTH * HEIGHT * 4) as usize]);
         let mut scene = blank();
-        // Place the jellyfish and pearl on the right, with clear water for the title.
-        let photo = decode(PHOTO, WIDTH as u32, HEIGHT as u32, 3);
+        let photo = if shoals {
+            decode(RIDGE, 1280, 720, 4)
+        } else {
+            decode(PHOTO, WIDTH as u32, HEIGHT as u32, 3)
+        };
         for y in 0..HEIGHT {
             let foot = ease((y as f32 - 264.) / 110.);
             for x in 0..WIDTH {
                 let dest = (y * WIDTH + x) as usize * 4;
                 if let Some(p) = &photo {
-                    let i = (y * WIDTH + WIDTH - 1 - x) as usize * 3;
+                    let i = if shoals {
+                        ((y * 720 / HEIGHT) * 1280 + x * 1280 / WIDTH) as usize * 4
+                    } else {
+                        (y * WIDTH + WIDTH - 1 - x) as usize * 3
+                    };
                     scene.0[dest..dest + 3].copy_from_slice(&[p[i + 2], p[i + 1], p[i]]);
                 }
                 let side = ease((x as f32 - 18.) / 485.);
@@ -148,7 +160,7 @@ impl Art {
             let italic = load_font(&["georgiai.ttf", "timesi.ttf"]);
             scene.text(
                 italic.as_ref().unwrap_or(label),
-                "Cove",
+                if shoals { "Shoals" } else { "Cove" },
                 [39, 232],
                 80.,
                 -1.,
@@ -156,6 +168,7 @@ impl Art {
             );
         }
         Self {
+            shoals,
             scene,
             frame: blank(),
             font,
@@ -183,7 +196,7 @@ impl Art {
             }
         }
         // Suspended plankton and the soft pulse of the pearl.
-        for n in 0..58 {
+        for n in 0..if self.shoals { 14 } else { 58 } {
             let seed = n as f32 * 13.765;
             let x = 15. + (seed * 17.67) % 690. + 8. * (t * 0.5 + seed).sin();
             let y = 305. - (seed * 4.683 + t * (4. + seed.cos() * 2.)) % 305.;
@@ -194,14 +207,36 @@ impl Art {
             frame.light(x, y, 1.6, c, intensity);
         }
         let pulse = 0.5 + 0.5 * (t * 2.6).sin();
-        frame.light(519., 138., 42., 0x91e3ff, (1. - pulse) * 0.22);
-        frame.light(446., 304., 36., 0xffd586, pulse * 0.3);
-        frame.light(446., 304., 13., 0xfff4c0, 0.6 + pulse * 0.4);
+        if !self.shoals {
+            frame.light(519., 138., 42., 0x91e3ff, (1. - pulse) * 0.22);
+            frame.light(446., 304., 36., 0xffd586, pulse * 0.3);
+            frame.light(446., 304., 13., 0xfff4c0, 0.6 + pulse * 0.4);
+        }
         frame.light(63., 42., 8., MINT, pulse * 0.45);
 
         let fraction = progress.clamp(0., 1.);
         let end = MARGIN + (fraction * TRACK as f32).round() as i32;
         if let Some(face) = self.font.as_ref() {
+            if self.shoals {
+                let tips = [
+                    "Shift + M changes the scale of the map or hides it.",
+                    "Choose Temple on the map to visit the landing.",
+                    "Choose Trench to explore a deep passage.",
+                    "A turquoise line on the map traces a flooded tunnel.",
+                    "Look behind the stone guardians for a way around the bridge.",
+                ];
+                let hint = tips[(t / 6.) as usize % tips.len()];
+                frame.text(face, hint, [MARGIN, 387], 13., 0., 0xc2dee1);
+                let secs = t as u32;
+                frame.text(
+                    face,
+                    &format!("{:02}:{:02}", secs / 60, secs % 60),
+                    [WIDTH - MARGIN - 38, 387],
+                    13.,
+                    0.,
+                    MINT,
+                );
+            }
             let width = |s: &str, size: f32| {
                 s.chars()
                     .map(|c| face.metrics(c, size).advance_width)
@@ -244,6 +279,25 @@ impl Art {
 mod tests {
     use super::*;
 
+    #[test]
+    fn shoals_loading_frame() {
+        assert!(decode(RIDGE, 1280, 720, 4).is_some());
+        let mut art = Art::for_mode(true);
+        let mut frame = art.draw(0.62, "Growing the island meadows", 15.5).to_vec();
+        assert_eq!(frame.len(), (WIDTH * HEIGHT * 4) as usize);
+        if let Some(path) = std::env::var_os("SHOALS_LOADING_PROOF") {
+            for c in frame.chunks_exact_mut(4) {
+                c.swap(0, 2)
+            }
+            crate::gfx::renderer::save_png(
+                std::path::Path::new(&path),
+                WIDTH as u32,
+                HEIGHT as u32,
+                &frame,
+            )
+            .unwrap();
+        }
+    }
     #[test]
     fn loaded_scene_is_a_top_down_opaque_frame() {
         assert!(decode(PHOTO, WIDTH as u32, HEIGHT as u32, 3).is_some());

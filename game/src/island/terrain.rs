@@ -1,6 +1,7 @@
 //! South beach, basalt headland and the flooded sinkhole. All three height
 //! queries and the swimmer collision use the same triangles as the renderer.
 use super::{
+    atoll, karst, upland,
     world::{active, key},
     Mesh,
 };
@@ -42,6 +43,13 @@ struct Field {
     geo: Geology,
     open_walls: std::ops::Range<u32>,
     drip_roots: Vec<(u32, Vec3, f32)>,
+    necropolis: Arc<[super::temples::Site]>,
+    littoral: Arc<super::littoral::Survey>,
+    shelf_vertices: usize,
+    edits: std::sync::OnceLock<digging::Live>,
+    // Sorted ranges of closed, detached talus meshes. Structural cliffs
+    // and cave roofs never become individual quarry blocks.
+    quarry: Vec<digging::Block>,
     ground_end: u32,
     rock_start: u32,
 }
@@ -63,6 +71,18 @@ fn field() -> Arc<Field> {
         )))
     }))
 }
+pub(super) fn sites() -> Arc<[super::temples::Site]> {
+    field().necropolis.clone()
+}
+pub(super) fn littoral() -> Arc<super::littoral::Survey> {
+    field().littoral.clone()
+}
+pub(super) fn in_temple(p: Vec3) -> bool {
+    WORLD.try_read().is_ok_and(|s| {
+        s.as_ref()
+            .is_some_and(|f| f.necropolis.iter().any(|s| s.guard(p)))
+    })
+}
 pub fn reset() {
     *WORLD.write().unwrap_or_else(|e| e.into_inner()) = None;
 }
@@ -76,16 +96,25 @@ pub(super) fn sand_salt(seed: u64) -> u32 {
 const RIDGE: u64 = 0x7269_6467_6500_0002;
 const STACK: u64 = 0x7374_6163_6b00_0002;
 const TILE: u64 = 0x7469_6c65_0000_0002;
+mod antiquities;
 #[path = "terrain/archipelago.rs"]
 mod archipelago;
+pub(super) mod digging;
 #[path = "terrain/ocean.rs"]
 mod ocean;
+mod scarps;
+mod vaults;
 pub fn tile(i: i32, j: i32, detail: bool) -> Mesh {
     let spec = active();
     let g = Geology::new(spec.seed, spec.generator, spec.relief);
     ocean::tile(&g, i, j, detail)
 }
 pub(super) use archipelago::coast_type;
+// Surveying a trench must not recursively request the modified seabed.
+pub(super) fn trench_source(seed: u64, generator: u32, relief: u32) -> impl Fn(f32, f32) -> f32 {
+    let g = Geology::new(seed, generator, relief);
+    move |x, z| ocean::offshore_raw(&g, x, z)
+}
 // Read the parent plate before erosion and small-scale reef growth. Pacific
 // shelf placement cannot depend on a terrain cache it helps populate.
 pub(super) fn pacific_plate(seed: u64, relief: u32) -> impl Fn(Vec3) -> f32 {
@@ -298,11 +327,69 @@ impl Geology {
     }
 }
 
+fn shelf_vertex(mesh: &mut Mesh, geo: &Field, i: usize, v: &Point) -> u32 {
+    let id = mesh.v(v.p, v.n, v.color, v.mat, v.ao);
+    if geo.geo.generator >= 7 && i < geo.shelf_vertices && v.p.y > -0.1 {
+        if let Some(m) = atoll::near(geo.geo.seed, v.p.x, v.p.z) {
+            let (u, w) = m.local(v.p);
+            let habitat = upland::sample(m, u, w);
+            let open = 1. - karst::shelter(m, u, w, v.p.y + 1.);
+            // The same patch of earth continues under its plants, including
+            // the ground seen through canopy gaps. Interpolate colour
+            // over the actual mesh to avoid hard habitat boundaries.
+            if geo.geo.generator >= 9 && v.p.y > 0.18 && open > 0.05 {
+                use upland::Kind::*;
+                let stain: u32 = match upland::zone(m, u, w).kind {
+                    CloudForest => 0x53602e,
+                    FernGully => 0x597739,
+                    OrchidWood => 0x765332,
+                    Grassland => 0xa99f45,
+                    Wildflowers => 0x87a53e,
+                    Savanna => 0xc19449,
+                    Crags => 0x898384,
+                    AlpineMeadow => 0x729045,
+                    PineRidge => 0x796644,
+                    Dunes => 0xe7c88b,
+                    PalmBay => 0xc7b572,
+                    SaltScrub => 0x988e56,
+                    CliffGarden => 0x969477,
+                    Sinkhole => 0x516540,
+                    Limestone => 0xc3beaa,
+                };
+                let c = vec3(
+                    (stain >> 16) as f32,
+                    ((stain >> 8) & 255) as f32,
+                    (stain & 255) as f32,
+                ) / 255.;
+                mesh.vtx[id as usize].col = v
+                    .color
+                    .lerp(c, open * ramp(0.18, 1.48, v.p.y) * ramp(0.36, 0.87, v.n.y))
+                    .into();
+            }
+            mesh.motion([
+                habitat.forest * open,
+                -19.,
+                habitat.trail * open,
+                habitat.moisture * open,
+            ]);
+        }
+    }
+    if i < geo.shelf_vertices && geo.geo.generator >= 11 {
+        if let Some(beach) = geo.littoral.sample(v.p, v.n.y) {
+            beach.apply(&mut mesh.vtx[id as usize].motion);
+        }
+    }
+    id
+}
+
 pub fn build(mesh: &mut Mesh) {
     let geo = field();
+    if geo.geo.generator >= 11 {
+        geo.littoral.landings();
+    }
     let mut first = 0;
     for (i, v) in geo.v.iter().enumerate() {
-        let id = mesh.v(v.p, v.n, v.color, v.mat, v.ao);
+        let id = shelf_vertex(mesh, &geo, i, v);
         if i == 0 {
             first = id;
         }
@@ -311,15 +398,90 @@ pub fn build(mesh: &mut Mesh) {
     for &[a, b, c] in &geo.t {
         mesh.tri(first + a, first + b, first + c);
     }
+    if geo.geo.generator >= 11 {
+        geo.littoral.decorate(mesh);
+    }
 }
 
 pub fn height(x: f32, z: f32) -> f32 {
     let s = field();
     s.sample(x, z, s.rock_start)
 }
+/// Return the surface under the feet rather than the ceiling of a buried
+/// trail. Down-facing surfaces are never a candidate for support.
+/// Log the actual triangle and layer when a branch walk collides.
+pub(super) fn branch_contact(site: super::temples::Site, p: Vec3) {
+    let s = field();
+    for dy in [0., 0.52, 1.10] {
+        let q = p - Vec3::Y * dy;
+        let mut best = 0.31;
+        let mut face = None;
+        for j in bin(p.z - 0.31)..=bin(p.z + 0.31) {
+            for i in bin(p.x - 0.31)..=bin(p.x + 0.31) {
+                for &ix in &s.bins[j * N + i] {
+                    let [a, b, c] = s.xyz(ix);
+                    let dist = q.distance(nearest(q, a, b, c));
+                    if dist < best {
+                        best = dist;
+                        face = Some(ix);
+                    }
+                }
+            }
+        }
+        if let Some(ix) = face {
+            let a = s.v[s.t[ix as usize][0] as usize];
+            eprintln!(
+                "Contact dy={dy}, d={best:.3}, mat {} later={} local {:?}",
+                a.mat,
+                ix >= s.rock_start,
+                s.xyz(ix).map(|pt| site.local(pt))
+            );
+        }
+    }
+}
+pub(super) fn walking_height(p: Vec3) -> f32 {
+    let s = field();
+    let (x, z) = (p.x, p.z);
+    if s.geo.generator < 7 || x.abs().max(z.abs()) >= ocean::EDGE {
+        return s.sample(x, z, s.rock_start);
+    }
+    let mut best = s.sample(x, z, s.ground_end);
+    for &i in &s.bins[bin(z) * N + bin(x)] {
+        if i >= s.rock_start {
+            break;
+        }
+        if i < s.ground_end {
+            continue;
+        }
+        let [a, b, c] = s.xyz(i);
+        if a.y.min(b.y).min(c.y) > p.y || a.y.max(b.y).max(c.y) <= best {
+            continue;
+        }
+        let (u, v) = (b - a, c - a);
+        let det = u.x * v.z - u.z * v.x;
+        if det >= -1e-7 {
+            continue;
+        }
+        let (x, z) = (x - a.x, z - a.z);
+        let f = (x * v.z - z * v.x) / det;
+        let g = (z * u.x - x * u.z) / det;
+        if f >= -0.00002 && g >= -0.00002 && f + g <= 1.00002 {
+            let y = a.y + f * u.y + g * v.y;
+            if y <= p.y {
+                best = best.max(y)
+            }
+        }
+    }
+    best
+}
 pub fn floor(x: f32, z: f32) -> f32 {
     let s = field();
     s.sample(x, z, s.ground_end)
+}
+// Lowest ray hit on the actual roof, excluding loose masonry and talus.
+pub(super) fn soffit(p: Vec3) -> Option<f32> {
+    let s = field();
+    s.intersection(p.x, p.z, s.ground_end, s.rock_start, -1.)
 }
 pub fn rock_top(x: f32, z: f32) -> f32 {
     field().sample(x, z, u32::MAX)
@@ -340,6 +502,43 @@ pub fn bed_contact(x: f32, z: f32) -> (Vec3, Vec3) {
         (vec3(x, y, z), normal)
     } else {
         (vec3(x, ground(&s.geo, x, z), z), Vec3::Y)
+    }
+}
+
+/// Immutable parent shelf and cave vaults for conservative renderer occlusion.
+/// Only accept unanimated, opaque triangles whose indices are pinned at all
+/// three render levels. Every face belongs to precisely one centroid bin.
+pub(super) fn opaque_near(
+    eye: Vec3,
+    spec: super::world::Spec,
+    mut emit: impl FnMut([u32; 3], [Vec3; 3]),
+) {
+    let Some(s) = WORLD.read().unwrap_or_else(|e| e.into_inner()).clone() else {
+        return;
+    };
+    if (s.geo.seed, s.geo.generator, s.geo.relief) != (spec.seed, spec.generator, spec.relief) {
+        return;
+    }
+    for bz in bin(eye.z - 32.)..=bin(eye.z + 32.) {
+        for bx in bin(eye.x - 32.)..=bin(eye.x + 32.) {
+            for &i in &s.bins[bz * N + bx] {
+                if i >= s.rock_start {
+                    break;
+                }
+                let a = s.t[i as usize];
+                // The undistorted shelf includes grassy floors. The terrain
+                // shader only changes their tint, and the shelf spacing
+                // exceeds the largest compact() edge step at every LOD.
+                if i >= s.ground_end && a.iter().any(|&index| s.v[index as usize].mat > 1.) {
+                    continue;
+                }
+                let v = s.xyz(i);
+                let p = (v[0] + v[1] + v[2]) / 3.;
+                if bin(p.x) == bx && bin(p.z) == bz && p.distance_squared(eye) < 32. * 32. {
+                    emit(a, v)
+                }
+            }
+        }
     }
 }
 
@@ -378,6 +577,12 @@ pub fn visit_faces(i: i32, j: i32, mut visit: impl FnMut([Vec3; 3], Vec3)) {
 /// centre and clear of the terrain on every side. Schools deliberately
 /// avoid enclosed passages. The camera uses resolve() for those instead.
 pub fn sphere_clear(p: Vec3, r: f32) -> bool {
+    clear_volume(p, r, true)
+}
+pub(super) fn chamber_clear(p: Vec3, r: f32) -> bool {
+    safe(p) && clear_volume(p, r, false)
+}
+fn clear_volume(p: Vec3, r: f32, open_water: bool) -> bool {
     if !p.is_finite() || !r.is_finite() || r < 0. {
         return false;
     }
@@ -390,12 +595,19 @@ pub fn sphere_clear(p: Vec3, r: f32) -> bool {
     if streaming && extent + r >= ocean::EDGE && !ocean::sphere_clear(&s.geo, p, r) {
         return false;
     }
+    if s.geo.generator >= 11
+        && extent + r >= ocean::EDGE
+        && !super::trenches::clear(p, r, open_water)
+    {
+        return false;
+    }
     if streaming && extent - r >= ocean::EDGE {
         return true;
     }
     let low = p.y - r;
-    if (!streaming || extent < ocean::EDGE)
-        && s.tops[bin(p.z) * N + bin(p.x)] >= low
+    if open_water
+        && (!streaming || extent < ocean::EDGE)
+        && s.current_top(bin(p.z) * N + bin(p.x)) >= low
         && s.sample(p.x, p.z, u32::MAX) >= low
     {
         return false;
@@ -403,7 +615,7 @@ pub fn sphere_clear(p: Vec3, r: f32) -> bool {
     for j in bin(p.z - r)..=bin(p.z + r) {
         for i in bin(p.x - r)..=bin(p.x + r) {
             let k = j * N + i;
-            if s.tops[k] < low {
+            if s.current_top(k) < low {
                 continue;
             }
             for &id in &s.bins[k] {
@@ -422,6 +634,30 @@ pub fn sphere_clear(p: Vec3, r: f32) -> bool {
 
 // Contact at sharp edges uses the closest point on the triangle, so swimming
 // into a vertical surface allows a sideways slide rather than an upward jump.
+// Diagnostic used only when a recorded trail cannot advance.
+pub(super) fn describe_contact(p: Vec3) {
+    let f = field();
+    let h = walking_height(p);
+    for height in [0.52, 1.10, 1.62] {
+        let at = p.with_y(h + height);
+        let mut best = (1e4, 0);
+        for z in bin(at.z - 0.4)..=bin(at.z + 0.4) {
+            for x in bin(at.x - 0.4)..=bin(at.x + 0.4) {
+                for &ix in &f.bins[z * N + x] {
+                    let [a, b, c] = f.xyz(ix);
+                    let d = at.distance(nearest(at, a, b, c));
+                    if d < best.0 {
+                        best = (d, ix);
+                    }
+                }
+            }
+        }
+        let ix = best.1;
+        eprintln!("Foot probe {at:?} dist {:.3} {ix}/{} rock {} vertices {:?} mat {} normal {:?} valid {} push {:?}",
+           best.0,f.ground_end,f.rock_start,f.xyz(ix),f.v[f.t[ix as usize][0] as usize].mat,
+           f.v[f.t[ix as usize][0] as usize].n, f.safe(at), f.resolve(at,0.23)-at);
+    }
+}
 pub fn resolve(p: Vec3, radius: f32) -> Vec3 {
     field().resolve(p, radius)
 }
@@ -453,7 +689,16 @@ impl Field {
     fn resolve_pass(&self, mut p: Vec3, r: f32) -> Vec3 {
         let s = self;
         if s.geo.generator >= 4 && p.x.abs().max(p.z.abs()) >= ocean::EDGE + r {
-            return ocean::resolve(&s.geo, p, r);
+            let bed = ocean::resolve(&s.geo, p, r);
+            if s.geo.generator < 11 {
+                return bed;
+            }
+            let rock = super::trenches::resolve(bed, r);
+            return if rock == bed {
+                bed
+            } else {
+                ocean::resolve(&s.geo, rock, r)
+            };
         }
         for _ in 0..4 {
             let last = p;
@@ -585,7 +830,12 @@ fn old_coast(x: f32, z: f32) -> f32 {
 fn ground(geo: &Geology, x: f32, z: f32) -> f32 {
     let weathering_edge = if geo.generator >= 5 { 126. } else { 254. };
     if geo.generator >= 4 && x.abs().max(z.abs()) >= weathering_edge {
-        return ocean::offshore(geo, x, z);
+        let h = ocean::offshore(geo, x, z);
+        return if geo.generator >= 6 {
+            super::atoll::elevation(geo.seed, geo.generator, x, z, h)
+        } else {
+            h
+        };
     }
     let h = geo.shore(x, z);
     let h = if geo.generator >= 4 {
@@ -595,6 +845,11 @@ fn ground(geo: &Geology, x: f32, z: f32) -> f32 {
     };
     let h = if geo.generator >= 5 {
         super::lagoon::elevation(geo.seed, x, z, h)
+    } else {
+        h
+    };
+    let h = if geo.generator >= 6 {
+        super::atoll::elevation(geo.seed, geo.generator, x, z, h)
     } else {
         h
     };
@@ -615,20 +870,60 @@ fn ground(geo: &Geology, x: f32, z: f32) -> f32 {
 
 // The small map evaluates exactly the land function used for the shelf.
 // It can preview another seed without replacing the active collision data.
+pub(super) fn chart_height(spec: super::world::Spec, x: f32, z: f32) -> f32 {
+    let h = preview(spec.seed, spec.generator, spec.relief, x, z);
+    if spec.generator < 10 {
+        return h;
+    }
+    if let Some(m) = atoll::islands_for(spec.seed, spec.generator)
+        .iter()
+        .find(|m| (x - m.o.x).abs() < 80. && (z - m.o.z).abs() < 80.)
+    {
+        let (u, v) = m.local(vec3(x, 0., z));
+        if karst::roof(*m, u, v) > 0. {
+            return h.max(karst::ceiling(*m, u, v) + 3.5);
+        }
+    }
+    h
+}
 pub fn preview(seed: u64, generator: u32, relief: u32, x: f32, z: f32) -> f32 {
+    // The chart must reproduce the cliff cuts even before the user
+    // commits to loading a world. Reuse an installed plan when possible.
+    struct Chart {
+        geo: Geology,
+        sites: Arc<[super::temples::Site]>,
+    }
     thread_local! {
-        static LAST: std::cell::Cell<Option<Geology>>=const {std::cell::Cell::new(None)};
+        static LAST:std::cell::RefCell<Option<Chart>>=const {std::cell::RefCell::new(None)};
     }
     LAST.with(|memo| {
-        let geo = match memo.get() {
-            Some(g) if (g.seed, g.generator, g.relief) == (seed, generator, relief) => g,
-            _ => {
-                let g = Geology::new(seed, generator, relief);
-                memo.set(Some(g));
-                g
-            }
-        };
-        ground(&geo, x, z)
+        let mut value = memo.borrow_mut();
+        if value.as_ref().is_none_or(|v| {
+            (v.geo.seed, v.geo.generator, v.geo.relief) != (seed, generator, relief)
+        }) {
+            let geo = Geology::new(seed, generator, relief);
+            let installed = WORLD.try_read().ok().and_then(|guard| {
+                let f = guard.as_ref()?;
+                ((f.geo.seed, f.geo.generator, f.geo.relief) == (seed, generator, relief))
+                    .then(|| f.necropolis.clone())
+            });
+            let sites = installed.unwrap_or_else(|| {
+                if generator < 11 {
+                    return Arc::from([]);
+                }
+                let axis = Field::shelf_axis(generator);
+                let snap = |x: f32| axis[axis.partition_point(|v| *v < x).min(axis.len() - 1)];
+                super::temples::plans(seed, generator, |p| ground(&geo, snap(p.x), snap(p.z)))
+                    .into()
+            });
+            *value = Some(Chart { geo, sites });
+        }
+        let chart = value.as_ref().unwrap();
+        let mut p = vec3(x, ground(&chart.geo, x, z), z);
+        for site in chart.sites.iter() {
+            p = super::temples::bed(*site, p)
+        }
+        p.y
     })
 }
 
@@ -654,7 +949,8 @@ impl Field {
         } else {
             255.
         };
-        if !p.is_finite() || p.x.abs() > limit || p.z.abs() > limit || p.y > 2. || p.y < -122. {
+        let sky = if self.geo.generator >= 6 { 110. } else { 2. };
+        if !p.is_finite() || p.x.abs() > limit || p.z.abs() > limit || p.y > sky || p.y < -122. {
             return false;
         }
         if self.resolve(p, 0.27).distance_squared(p) > 0.000_001 {
@@ -762,20 +1058,63 @@ impl Field {
             t: Vec::with_capacity(1_500_000),
             bins: vec![vec![]; N * N],
             tops: vec![f32::NEG_INFINITY; N * N],
+            shelf_vertices: 0,
+            edits: std::sync::OnceLock::new(),
+            quarry: Vec::new(),
             ground_end: 0,
+            necropolis: Arc::from([]),
+            littoral: Arc::default(),
             rock_start: 0,
         };
         s.shelf();
         let shelf_count = s.v.len();
+        s.shelf_vertices = shelf_count;
         s.ground_end = s.t.len() as u32;
         s.bridge(false);
+        if s.geo.generator >= 6 {
+            s.island_roofs();
+        }
+        if s.geo.generator >= 11 {
+            s.temple_complexes();
+            // Trace the shore on the excavated shelf. A ceiling or temple
+            // interrupts the beach without altering the floor or collision.
+            let heights: Vec<_> = s.v[..shelf_count]
+                .iter()
+                .map(|pt| {
+                    let p = pt.p;
+                    if (-4.0..5.).contains(&p.y)
+                        && (s.necropolis.iter().any(|site| site.guard_radius(p, 0.9))
+                            || s.intersection(p.x, p.z, s.ground_end, s.t.len() as u32, -1.)
+                                .is_some())
+                    {
+                        f32::INFINITY
+                    } else {
+                        p.y
+                    }
+                })
+                .collect();
+            s.littoral = Arc::new(super::littoral::Survey::build(
+                s.geo.seed,
+                Self::shelf_axis(s.geo.generator),
+                &heights,
+            ));
+        }
         s.rock_start = s.t.len() as u32;
+        if s.geo.generator >= 6 {
+            s.sanctuaries();
+        }
+        if s.geo.generator >= 7 {
+            s.antiquities();
+        }
         s.bridge(true);
         s.talus();
         s.karst();
         s.shingle();
         if s.geo.generator >= 3 {
             s.stacks();
+            if s.geo.generator >= 10 {
+                s.shore_scarps();
+            }
         }
         if !s.geo.legacy() {
             s.pigments();
@@ -867,7 +1206,19 @@ impl Field {
         }
     }
     fn xyz(&self, i: u32) -> [Vec3; 3] {
-        self.t[i as usize].map(|v| self.v[v as usize].p)
+        let ids = self.t[i as usize];
+        if i < self.ground_end {
+            if let Some(live) = self.edits.get() {
+                return ids.map(|v| live.point(self, v));
+            }
+        } else if self.quarry.first().is_some_and(|b| i >= b.first_face) {
+            if let Some(live) = self.edits.get() {
+                if let Some(pts) = live.mined(self, i, ids) {
+                    return pts;
+                }
+            }
+        }
+        ids.map(|v| self.v[v as usize].p)
     }
     fn sample(&self, x: f32, z: f32, limit: u32) -> f32 {
         if self.geo.generator >= 4 && x.abs().max(z.abs()) >= ocean::EDGE {
@@ -950,11 +1301,11 @@ impl Field {
         }
     }
 
-    fn shelf(&mut self) {
+    fn shelf_axis(generator: u32) -> Vec<f32> {
         let mut half = vec![0f32];
-        let rings = if self.geo.generator >= 4 {
+        let rings = if generator >= 4 {
             [(180, 0.4), (84, 0.75), (121, 1.), (0, 1.)]
-        } else if self.geo.generator >= 3 {
+        } else if generator >= 3 {
             [(180, 0.4), (84, 0.75), (47, 1.5), (20, 3.)]
         } else {
             [(180, 0.4), (53, 1.), (30, 2.5), (16, 4.)]
@@ -971,6 +1322,10 @@ impl Field {
             .map(|x| -x)
             .chain(half.iter().copied())
             .collect();
+        axis
+    }
+    fn shelf(&mut self) {
+        let axis = Self::shelf_axis(self.geo.generator);
         let n = axis.len() as u32;
         // The wider erosion stencil costs most on fractional samples near
         // the resident shoreline. Survey independent strips in parallel,
@@ -1033,6 +1388,21 @@ impl Field {
                     });
                 }
             });
+        }
+        if geo.generator >= 11 {
+            let find = |x: f32| (axis.partition_point(|v| *v < x)).min(axis.len() - 1);
+            let sites = super::temples::plans(geo.seed, geo.generator, |q| {
+                self.v[at + find(q.z) * axis.len() + find(q.x)].p.y
+            });
+            for s in &sites {
+                for z in find(s.o.z - 63.)..=find(s.o.z + 63.) {
+                    for x in find(s.o.x - 63.)..=find(s.o.x + 63.) {
+                        let v = &mut self.v[at + z * axis.len() + x];
+                        v.p = super::temples::bed(*s, v.p);
+                    }
+                }
+            }
+            self.necropolis = sites.into();
         }
         for j in 0..n - 1 {
             for i in 0..n - 1 {
@@ -1489,6 +1859,16 @@ impl Field {
             let x = center.x;
             let z = center.z;
             let margin = radius.max_element() * 1.65 + 0.6;
+            // The old offshore rubble field now overlaps some of the new
+            // islands. Inland ledges already have their own trail-aware rock.
+            if self.geo.generator >= 10
+                && center.y + margin > -8.
+                && atoll::islands_for(self.geo.seed, self.geo.generator)
+                    .iter()
+                    .any(|m| (center - m.o).with_y(0.).length() < m.extent() + margin)
+            {
+                return;
+            }
             let near = |x0: f32, z0: f32, x1: f32, z1: f32| {
                 (x - x.clamp(x0, x1)).hypot(z - z.clamp(z0, z1)) < margin
             };
@@ -1515,10 +1895,6 @@ impl Field {
                 return;
             }
         }
-        let base = self.v.len() as u32;
-        if radius.x > 0.30 {
-            self.ground_contact(center, radius);
-        }
         let (cols, rows) = if radius.x > 1.8 {
             (23, 13)
         } else if radius.x > 0.70 {
@@ -1532,6 +1908,19 @@ impl Field {
         let tilt = rng.sym() * 0.35;
         let edge = rng.range(0.51, 0.92);
         let seed = rng.next_u64() as u32;
+        // Talus can land on an exposed temple tread or reach through the
+        // outer walls. Consume its seed before skipping so neighbours stay put.
+        if self
+            .necropolis
+            .iter()
+            .any(|site| site.guard_radius(center, radius.max_element() * 1.65))
+        {
+            return;
+        }
+        let base = self.v.len() as u32;
+        if radius.x > 0.30 {
+            self.ground_contact(center, radius);
+        }
         for k in 0..=rows {
             let b = (k as f32 / rows as f32 - 0.5) * TAU * 0.5;
             let y = b.sin().signum() * b.sin().abs().powf(edge);
@@ -1566,6 +1955,9 @@ impl Field {
             }
         }
         self.finish(base);
+        if center.y >= -4. && radius.max_element() >= 0.3 && radius.max_element() <= 1.8 {
+            self.quarry_block(base, center, radius);
+        }
     }
 }
 

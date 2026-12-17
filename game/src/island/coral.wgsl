@@ -1,10 +1,94 @@
+// Keep the sorus patches, scars and raised midrib fixed to each
+// moving blade. Only resolve features wider than a screen pixel.
+fn kelp_skin(i:Surface,base:vec3<f32>,pixel:vec2<f32>)->vec4<f32>{
+ let u=i.info.y;
+ let t=clamp(-1.-i.lum,0.,1.);
+ let e=abs(u);
+ let uv=vec2<f32>(u,t);
+ let broad=1.-smoothstep(.17,.69,pixel.x);
+ if broad<.001 {return vec4<f32>(base,0.);}
+ let vein=1.-smoothstep(.022,.069+.42*pixel.x,e);
+ let rim=smoothstep(.85,.987,e);
+ let mottle=stone_noise(i.rest*2.16);
+ let fold=noise(uv*vec2<f32>(5.9,8.)+1.46*mottle);
+ let q=uv*vec2<f32>(11.,43.)+vec2<f32>(fold,3.4*e+mottle);
+ let spots=noise(q);
+ let pocks=noise(q*2.63+.76*spots);
+ let edgeWear=smoothstep(.51,.81,spots)*smoothstep(.4,1.,e);
+ let detail=1.-smoothstep(.021,.11,max(pixel.x,pixel.y*5.));
+ let fine=1.-smoothstep(.006,.037,max(pixel.x,pixel.y*4.));
+ let veins=sin(89.*u+2.9*fold+4.1*t);
+ let striae=sin(238.*t-23.6*e+1.57*fold);
+ let flare=smoothstep(.37,.66,mottle+.13*fold);
+ let sori=smoothstep(.58,.73,spots+.18*mottle)*flare*(1.-vein);
+ let crust=smoothstep(.55,.66,spots)*smoothstep(.61,.85,pocks)*flare;
+ let amber=sqrt(max(base,vec3<f32>(0.)))*vec3<f32>(1.23,.84,.43);
+ var film=base*(.59+.47*fold+.29*mottle+.33*t);
+ film*=1.+detail*(.17*veins+.15*(spots-.42))+.071*striae*fine;
+ film=mix(film,vec3<f32>(.42,.145,.021)*(.47+pocks),detail*sori*.47);
+ film=mix(film,amber,.52*vein+.27*rim+.42*edgeWear*detail);
+ film+=fine*crust*vec3<f32>(.45,.49,.29);
+ let h=.0023*vein+.0012*fold+.00042*detail*veins+fine*(.0009*crust+.00018*striae);
+ return vec4<f32>(mix(base,film,broad),h*broad);
+}
+
+// The offshore mantle and the coastal specimens share these families.
+// Material 6 has ten fraction bits, 9 has eight. The jellyfish occupy
+// a separate slot outside both ranges.
+fn polyp_family(mat:f32)->f32{
+ return round(max(0.,select((mat-6.)*1024.,(mat-9.)*256.,mat>8.)));
+}
+
+// Three-dimensional ridges run around the back of a branch as well as
+// across its crown. Screen derivatives of the resulting height field
+// perturb the lighting normal before the clear-water specular pass.
+fn lithic_polyp(i:Surface,base:vec3<f32>,pixel:f32)->vec4<f32>{
+ let p=i.rest;
+ let family=polyp_family(i.info.x);
+ let sharp=1.-smoothstep(.006,.041,pixel);
+ let scale=select(select(9.6,23.,family==1.||family==2.||family==3.),6.6,family==7.);
+ let q=p*scale;
+ let fine=1.-smoothstep(.104,.58,pixel*scale);
+ let curl=stone_noise(p*2.32);
+ let rough=stone_noise(p*5.8+curl*.64);
+ let tissue=stone_noise(q+2.4*rough);
+ let stain=clamp(.42*curl+.36*rough+.22*tissue,.02,.98);
+ let age=smoothstep(.36,.69,stain);
+ let tip=smoothstep(.72,.93,i.info.y);
+ let core=mix(base*vec3<f32>(.84,.69,.91),base*vec3<f32>(1.19,1.18,1.07),age);
+ let a=q+vec3<f32>(.86,.33,.61)*tissue+.62*rough;
+ let gyroid=dot(sin(a*2.78),cos(a.yzx*2.78));
+ let rim=1.-smoothstep(.17,.83,abs(gyroid));
+ let notch=1.-smoothstep(.006,.15,abs(gyroid));
+ let cell=stone_noise(q*2.73+1.4*tissue);
+ let crest=smoothstep(.56,.8,cell);
+ let pore=smoothstep(.69,.82,cell);
+ var surface=core*(.81+.38*rough+.14*tip);
+ var bump=.0038*rough+.0032*tissue;
+ if family==7. || family==0. || family>=15.{
+   let width=select(.49,.83,family==7.);
+   let bone=mix(core,sqrt(max(core,vec3<f32>(.0001)))*vec3<f32>(1.03,1.12,.86),width);
+   surface=mix(surface,bone,fine*rim*.83)*(1.-.31*notch*sharp);
+   bump+=fine*width*(.0073*rim-.002*notch+.0013*cell);
+ }else if family==4. {
+   surface*=.96+.07*rough+.21*tip;
+   bump+=.0008*cell*sharp;
+ }else{
+   let lime=.31*crest-.68*pore;
+   let field=mix(lime,.21*rim+.25*crest,select(0.,1.,family==5.||family==6.));
+   surface*=1.+fine*(field+.27*(cell-.54));
+   bump+=fine*(.0029*crest-.0014*pore+.0008*gyroid);
+ }
+ return vec4<f32>(max(surface,vec3<f32>(.00001)),bump);
+}
+
 // Pigment, tissue and skeletal relief use the unswayed colony position.
 // The spatial frequency is in world metres. Derivative-based fades retain
-// the broad pigment mottlees after the septa and individual cups disappear.
+// the broad pigment mottling after the septa and individual cups disappear.
 fn coral_skin(i:Surface,lit:vec3<f32>,n:vec3<f32>,v:vec3<f32>,footprint:f32)->vec3<f32>{
  let fade=1.-smoothstep(.023,.083,footprint);
  if fade<.001 {return lit;}
- let family=round(max(0.,i.info.x-9.)*256.);
+ let family=polyp_family(i.info.x);
  let cup=family==5. || family==6.;
  let bubble=family==4.;
  let soft=family==3. || family==6.;
@@ -75,6 +159,17 @@ fn coral_skin(i:Surface,lit:vec3<f32>,n:vec3<f32>,v:vec3<f32>,footprint:f32)->ve
      let buds=inside*(.92+phase*.61);
      relief=buds*.22+.52*grain+.24*crowns-.043;
      glint=buds*(.19+tip*.22)+.2*rim*septa;
+   }
+   if family==7. {
+     // On dome corals neighbouring polyps connect in lengthwise
+     // channels. A lighter shared ridge encloses the darker mouths.
+     relief=wall*(.28+.17*septa-.64*side)-inside*.37+.14*grain;
+     glint=wall*(.14+.13*septa)+.021*vein;
+   }
+   if family==1. {
+     let stalk=rim*(.29+.52*side+.43*septa)-.42*inside;
+     relief=.49*grain+stalk+.085*vein;
+     glint=rim*(.17+.26*tip)+.13*tip*septa;
    }
    if bubble {
      let reflected=pow(max(0.,dot(n,normalize(v+vec3<f32>(-.32,1.3,.44)))),22.);

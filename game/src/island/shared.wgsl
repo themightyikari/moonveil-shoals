@@ -8,6 +8,9 @@ struct Frame {
  jets:array<vec4<f32>,16>,
  visibility:vec4<f32>,
  lighting:vec4<f32>,
+ limestone:array<vec4<f32>,2>,
+ hearth:array<vec4<f32>,8>,
+ wash:vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> g:Frame;
 // Project onto the moving weather front. These two large fields mirror
@@ -159,7 +162,8 @@ fn water_fog(color:vec3<f32>,world:vec3<f32>)->vec3<f32> {
     // truly opaque air for the mist preset, including at dawn.
     let distance=length(d)*(1.-beneath);
     let column=distance*(.36+.64*smoothstep(14.,125.,distance));
-    let fog=1.-exp(-distance*mist-column*(.0047*g.squall.x+.015*g.forecast.z+.0017*g.forecast.w));
+    let airDensity=select(distance,distance*(.35+.65*smoothstep(34.,231.,distance)),g.lighting.w>2.5);
+    let fog=1.-exp(-airDensity*mist-column*(.0047*g.squall.x+.015*g.forecast.z+.0017*g.forecast.w));
     let stormAttenuation=(1.-.29*g.squall.y*exp(-depth*.055));
     let flash=sky_flash()*exp(-depth*.087);
     let deep=water*.85*stormAttenuation+vec3<f32>(.021,.086,.151)*flash;

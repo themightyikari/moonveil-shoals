@@ -151,12 +151,20 @@ fn tide_color(i:Surface,lit:vec3<f32>,n:vec3<f32>,v:vec3<f32>,px:f32)->vec3<f32>
     out=film*pearlLight+lit*.14+vec3<f32>(.2,.48,.56)*sky;
     out+=vec3<f32>(.32,.087,.27)*bounced+.32*halo+2.54*specular;
     out+=vec3<f32>(.15,.44,.47)*pow(rim,3.36);
+    // The rolled nacre rim is clearest between the blue sky reflection
+    // and the warm bounce from the inner shell.
+    let lustre=.5+.5*cos(vec3<f32>(.39,2.43,4.96)+rim*22.+1.7*tilt+1.8*patches);
+    out+=lustre*(.09+.16*rim)*close*pow(max(0.,1.-abs(tilt)),2.);
  }else if shell{
     let growth=.93+.14*(patches-.5)+.146*(pores-.5);
     let opal=.5+.48*sin(9.3*rim+4.21*patches);
     out=out*growth+rim*rim*(vec3<f32>(.025,.123,.149)+opal*base*.179);
     out+=specular*vec3<f32>(.37,.51,.63);
     out+=max(0.,i.color.g-i.color.r)*vec3<f32>(.025,.29,.35);
+    let mantle=smoothstep(.017,.21,i.color.g-i.color.r);
+    let islands=1.-smoothstep(.012,.106,abs(freckles-.31+.1*patches));
+    out+=mix(vec3<f32>(.106,.041,.017),vec3<f32>(.058,.43,.61),mantle)
+         *close*islands*(.34+rim);
  }else{
     let bright=select(.137,.254,mat==77.);
     let mixin=select(vec3<f32>(.94,.64,.36),vec3<f32>(.21,.74,.92),mat==75. || mat==76.);
@@ -196,7 +204,10 @@ fn bell_light(i:Surface,lit:vec3<f32>,n:vec3<f32>,v:vec3<f32>,px:f32)->vec3<f32>
     let flow=.5+.5*sin(p.y*48.-beat*2.37+1.9*p.x);
     let pulse=pow(flow,5.);
     let cord=select(.47,.67,p.z>4.);
-    return lit*(.76+.18*flow)+tint*(.18*strand+.19*pulse*cord);
+    let twist=.5+.5*cos(17.*p.x+21.*p.y-1.2*beat);
+    let droplets=pow(.5+.5*cos(82.*p.y+1.07*twist),5.)*close;
+    return lit*(.76+.18*flow)+tint*(.18*strand+.19*pulse*cord)
+          +pearl*.18*twist*droplets*strand;
  }
  let radius=length(p.xz);
  let az=atan2(p.x,p.z+.00001);
@@ -216,7 +227,14 @@ fn bell_light(i:Surface,lit:vec3<f32>,n:vec3<f32>,v:vec3<f32>,px:f32)->vec3<f32>
  let caps=tint*wall*(.26*veins+.18*ribs+.057*rim)*(.51+.57*fire);
  let glitter=stone_noise(p*38.);
  let flares=smoothstep(.64,.793,glitter)*(.37+.64*rim);
+ // Two diverging branches leave each primary canal at the bell margin.
+ let fork=smoothstep(.44,.9,radius);
+ let branch=abs(acos(clamp(cos(spoke),-1.,1.))-fork*1.68);
+ let branching=(1.-smoothstep(.043,.21,branch))*fork*(1.-tide);
+ let edge=1.-smoothstep(.01,.062,abs(radius-.917+.029*cos(az*16.)));
+ let refraction=.5+.5*cos(vec3<f32>(.7,2.2,4.9)+7.3*rim+wave);
  return diffuse+tint*(.114*halo+.17*rim+.104*tide)
+      +close*(.26*pearl*branching*(.39+.61*fire)+.23*edge*refraction)
       +close*(caps+pearl*(.207*blush+.23*rim_lamps*tide+.16*flares));
 }
 
@@ -251,6 +269,10 @@ fn tide_hide(i:Surface,base:vec3<f32>,px:f32)->vec4<f32>{
     body=body*(.78+.27*clouds+.34*grit*fine+.077*channel-.19*lace);
     body=mix(body,warm,.26*nodes+.33*pin*fine);
     bump+=.0033*nodes+.0014*pin*fine-.0009*lace;
+    let rail=1.-smoothstep(.003,.018,abs(across-.031));
+    let spine=pow(.5+.5*cos(129.*along+.97*warp),4.)*rail*fine;
+    body=mix(body,vec3<f32>(.99,.84,.59),.56*spine);
+    bump+=.0019*spine;
  }else if mat==71. {
     // Eroded growth bands wrap around each whorl. The foot gets much
     // finer stippling and a wet margin where it touches the substrate.
@@ -266,6 +288,12 @@ fn tide_hide(i:Surface,base:vec3<f32>,px:f32)->vec4<f32>{
     body*=.87+.26*clouds+shell*(.34*(belts-.5)+.23*grit*fine);
     body=mix(body,patina,.41*shell*raised*fine);
     bump+=.0019*shell*raised*fine;
+    let lip=pow(.5+.5*cos(31.*az+2.7*warp+spiral*39.),5.)*fine;
+    let worn=lip*shell*(.24+.76*belts);
+    let pedal=(1.-shell)*fine*smoothstep(.53,.78,flecks+.22*grit);
+    body=mix(body,vec3<f32>(.89,.79,.57),.46*worn);
+    body*=1.-.39*pedal;
+    bump+=.0016*worn+.0011*pedal;
  }else if mat==72. || mat==73. {
     let xy=vec2<f32>(q.x/.469,(q.z+.013)/.335);
     let r=length(xy);
@@ -283,6 +311,11 @@ fn tide_hide(i:Surface,base:vec3<f32>,px:f32)->vec4<f32>{
     let lip=1.-smoothstep(.012,.042,abs(r-.904));
     body+=vec3<f32>(.068,.056,.039)*lip;
     bump+=fine*.00131*(ring+fiber*.47)+.002*lip;
+    let scroll=smoothstep(.34,.75,r)*fine;
+    let fan=pow(.5+.5*cos(theta*17.+.62*warp),5.)*scroll;
+    let chalk=pow(ring,6.)*fan;
+    body=mix(body,vec3<f32>(.9,.75,.57),.37*chalk*(1.-enamel));
+    bump+=.00213*fan-.00119*chalk;
  }else if mat==75. || mat==76. {
     // Nested fields of chromatophores. The passing color waves alter
     // expansion and hue, never the location of the spots on the mantle.
@@ -298,6 +331,14 @@ fn tide_hide(i:Surface,base:vec3<f32>,px:f32)->vec4<f32>{
        body+=vec3<f32>(.051,.105,.128)*grain*wave*fine;
     }
     bump+=.0022*fine*grain+.0018*spots;
+    let cell=1.-smoothstep(.019,.124,abs(flecks+.21*clouds-.714));
+    let chromatophore=smoothstep(.31,.74,flecks+.17*grit)*fine;
+    let foil=.5+.5*cos(vec3<f32>(.15,2.6,4.3)+3.1*clouds+5.*wave);
+    let pale=smoothstep(.13,.39,base.r+base.g);
+    let disk=select(.0,pale,mat==76.);
+    body+=foil*chromatophore*cell*(.095+.133*disk);
+    body*=1.-.17*chromatophore*(1.-cell);
+    bump+=.00121*fine*cell+.0019*disk*fine*grain;
  }else if mat==77. {
     let trace=abs(clouds+.125*flecks+.091*grit-.561);
     let lace=1.-smoothstep(.009,.053,trace);
@@ -307,6 +348,11 @@ fn tide_hide(i:Surface,base:vec3<f32>,px:f32)->vec4<f32>{
     body*=.47+.78*cells+.35*grit*fine;
     body=mix(body,honey,.37*lace+.22*pin*fine);
     bump+=.00114*lace+.00078*fine*pin;
+    let rosette=1.-smoothstep(.018,.071,abs(clouds+.23*flecks-.71));
+    let neck=smoothstep(.17,.39,q.y);
+    body*=1.-.44*rosette*near*neck;
+    body+=vec3<f32>(.083,.075,.022)*smoothstep(.58,.71,clouds)*neck*fine;
+    bump-=.00107*rosette*fine;
  }else if mat==78. {
     let rings=.5+.5*sin((q.y-.13*q.z)*87.+.88*warp);
     let reef=pow(rings,5.);
@@ -314,6 +360,10 @@ fn tide_hide(i:Surface,base:vec3<f32>,px:f32)->vec4<f32>{
     body*=.87+.29*clouds+.22*grit*fine;
     body=mix(body,vec3<f32>(.94,.773,.328),.14*reef+.31*spots);
     bump+=.0014*reef+.0013*spots*fine;
+    let plate=pow(.5+.5*cos(atan2(q.z+.06,q.x+.0001)*9.+.64*warp),5.);
+    let tubercle=plate*reef*fine;
+    body=mix(body,vec3<f32>(1.,.79,.43),.41*tubercle+.18*plate*fine);
+    bump+=.00241*tubercle+.00147*plate*fine;
  }else{
     body*=.82+.27*clouds+.28*grit*fine;
  }

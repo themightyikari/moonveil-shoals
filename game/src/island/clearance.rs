@@ -212,16 +212,24 @@ pub fn build(mesh: &Mesh) -> Tile {
     // Keep blade surfaces separate even within a voxel that also contains
     // stone. A swimmer can move through the former without tunnelling
     // through the latter. Wildlife and builders consult both layers.
-    let mut solid = layer(mesh, false);
-    let soft = layer(mesh, true);
+    layers(mesh, &[])
+}
+
+fn layers(mesh:&Mesh, timber:&[bool])->Tile {
+    let mut solid = layer(mesh, false, timber);
+    let soft = layer(mesh, true, timber);
     if soft.bounds.0.is_some() {
         solid.flexible = Some(Box::new(soft));
     }
     solid
 }
-fn layer(mesh: &Mesh, flexible: bool) -> Tile {
+fn layer(mesh: &Mesh, flexible: bool, timber:&[bool]) -> Tile {
     let mut tile = Tile::default();
-    tile.add_blocks(if flexible { &mesh.soft } else { &mesh.blocks });
+    if !flexible && !timber.is_empty() {
+        tile.add_blocks(&super::logging::without_trees(&mesh.blocks));
+    } else {
+        tile.add_blocks(if flexible { &mesh.soft } else { &mesh.blocks });
+    }
     // Use one byte per occupied brick cell. Zero is empty, the remaining
     // values encode the motion radius, rounded up to the next centimetre.
     let mut previous = ([i32::MIN; 3], 0);
@@ -242,8 +250,11 @@ fn layer(mesh: &Mesh, flexible: bool) -> Tile {
         *v = (*v).max((1. + extent) as u8);
         samples.motion = samples.motion.max(extent * 0.01);
     };
-    for v in &mesh.vtx {
-        if v.mat >= 1. && v.mat < 10. && (v.mat == 7.) == flexible {
+    for (id,v) in mesh.vtx.iter().enumerate() {
+        if !timber.get(id).copied().unwrap_or(false) && v.mat >= 1.
+            && v.mat < 10.
+            && (v.mat == 7. || (v.mat == 5. && v.motion[3] == -7.)) == flexible
+        {
             mark(Vec3::from(v.p), sway(v));
         }
     }
@@ -251,7 +262,9 @@ fn layer(mesh: &Mesh, flexible: bool) -> Tile {
     // their interiors too; thin coral is already densely tessellated.
     for t in mesh.idx.chunks_exact(3) {
         let a = &mesh.vtx[t[0] as usize];
-        if !(1.0..10.0).contains(&a.mat) || (a.mat == 7.) != flexible {
+        if timber.get(t[0] as usize).copied().unwrap_or(false) || !(1.0..10.0).contains(&a.mat)
+            || (a.mat == 7. || (a.mat == 5. && a.motion[3] == -7.)) != flexible
+        {
             continue;
         }
         let b = &mesh.vtx[t[1] as usize];
@@ -432,6 +445,23 @@ pub(super) fn routes(mut lane: impl FnMut(Vec3, Vec3)) {
 fn lanes() -> Tile {
     let mut paths = Tile::default();
     routes(|a, b| paths.lane(a, b, 1.));
+    let spec = world::active();
+    if spec.generator >= 6 {
+        // A running jump has a longer reach than a standing plunge. Reserve
+        // the swept volume below both quays before growing the wall layer.
+        for m in super::atoll::islands(spec.seed) {
+            for y in [-1.4, -3.65] {
+                paths.lane(m.point(0., 2., y), m.point(0., 14., y), 1.6);
+            }
+            for side in [-1., 1.] {
+                let y = if side > 0. { -1.6 } else { -4.9 };
+                let axis = |u: f32| m.point(u, m.stream(u), y);
+                for i in 9..62 {
+                    paths.lane(axis(side * i as f32), axis(side * (i + 1) as f32), 0.82);
+                }
+            }
+        }
+    }
     paths
 }
 
@@ -496,6 +526,7 @@ pub fn part_foliage(mesh: &mut Mesh) {
 
 struct Resident {
     scenery: Tile,
+    timber: Tile,
     lanes: Tile,
     outer: [Vec3; 4],
     animals: Vec<Orbit>,
@@ -511,7 +542,7 @@ impl Space {
     fn near(&self) -> impl Iterator<Item = &Tile> {
         self.base
             .iter()
-            .map(|b| &b.scenery)
+            .flat_map(|b| [&b.scenery, &b.timber])
             .chain(self.tiles.values())
     }
 
@@ -557,13 +588,40 @@ pub fn resident(flora: &Mesh, fish: &Mesh) {
     if world::active().generator < 4 {
         return;
     }
+    // Tree trunks have a replaceable layer. Their permanent footprint in
+    // the coarse samples would leave invisible walls after harvesting.
+    let mask = super::logging::mask(flora);
     let data = Resident {
-        scenery: build(flora),
+        scenery: layers(flora, &mask),
+        timber: timber_layer(&super::logging::trunks()),
         lanes: lanes(),
         outer: world::outer(),
         animals: orbits(fish),
     };
     SPACE.write().unwrap().base = Some(data);
+}
+
+// Installed exactly once per resident reset, after stand placement has
+// tested the existing routes. Only solid trunks, ceramics and rocks block
+// walking. Clearing the resident world also drops all of these balls.
+pub(super) fn add_stands(blocks: &[(Vec3, f32)]) {
+    let fixed = super::logging::without_trees(blocks);
+    let trunks = timber_layer(&super::logging::trunks());
+    if let Some(base) = SPACE.write().unwrap().base.as_mut() {
+        base.scenery.add_blocks(&fixed);
+        base.timber = trunks;
+    }
+}
+fn timber_layer(balls: &[(Vec3,f32)]) -> Tile {
+    let mut trunks=Tile::default();
+    trunks.add_blocks(balls);
+    trunks
+}
+pub(super) fn replace_trunks(balls:&[(Vec3,f32)]) {
+    let trunks=timber_layer(balls);
+    if let Some(base) = SPACE.write().unwrap().base.as_mut() {
+        base.timber = trunks;
+    }
 }
 
 // Workers place colonies against persistent geometry only. Results must
@@ -573,7 +631,7 @@ pub fn resident_clear(p: Vec3, radius: f32) -> bool {
     space
         .base
         .as_ref()
-        .map_or(true, |b| b.scenery.clear(p, radius))
+        .map_or(true, |b| b.scenery.clear(p, radius) && b.timber.clear(p, radius))
 }
 
 // Streamed animals may share a camera route, but their full swimming
@@ -587,6 +645,9 @@ pub(super) fn away_from_residents(p: Vec3, radius: f32) -> bool {
 }
 
 pub fn reserved(p: Vec3, radius: f32) -> bool {
+    if super::trenches::reserved(p, radius) {
+        return true;
+    }
     let space = SPACE.read().unwrap();
     space.base.as_ref().is_some_and(|b| {
         b.outer.iter().any(|&eye| outer_lane(eye, p, radius))

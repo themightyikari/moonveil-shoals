@@ -503,6 +503,19 @@ impl Painter<'_> {
                 );
             }
         }
+        // Hinge knuckles follow the taper on the surviving aileron.
+        for z in [-5.56, -4.77, -4.03, -3.27] {
+            for j in 0..3 {
+                let start = z - 0.107 + j as f32 * 0.074;
+                let at = |v| wing(0.392, v) + Y * 0.009;
+                self.pipe(
+                    at(start),
+                    at(start + 0.065),
+                    0.021,
+                    if j == 1 { BRASS } else { BARE },
+                );
+            }
+        }
         for u in [0.14, 0.383, 0.619, 0.873] {
             self.pipe(
                 wing(u, 3.384),

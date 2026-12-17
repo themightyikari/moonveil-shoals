@@ -226,9 +226,13 @@ impl Book {
             Tab::Views | Tab::Atlas => self.current.spec,
         }
     }
-    pub(super) fn upload(&mut self, r: &mut Render) {
-        let spec = self.spec();
-        let detail = self.tab == Tab::Atlas;
+    pub(super) fn upload(&mut self, r: &mut Render, places: bool) {
+        let spec = if places {
+            self.current.spec
+        } else {
+            self.spec()
+        };
+        let detail = !places && self.tab == Tab::Atlas;
         if self.chart == Some((spec, detail)) {
             return;
         }
@@ -290,14 +294,18 @@ impl Pilot {
                 .find(|a| a[0] == "--first-seed")
                 .and_then(|a| a[1].parse::<u64>().ok());
             let spec = forced.unwrap_or_else(|| Spec {
-                seed: first.unwrap_or(if args.len() == 1 { 693417 } else { DEFAULT.seed }),
+                seed: first.unwrap_or(if args.len() == 1 {
+                    693417
+                } else {
+                    DEFAULT.seed
+                }),
                 ..DEFAULT
             });
             b.current = make(
                 spec,
                 0,
                 if spec == DEFAULT {
-                    "Moonveil Shoals 17"
+                    "Moonveil Shoals 31"
                 } else {
                     ""
                 },
@@ -341,6 +349,13 @@ impl Pilot {
         if let Some(v) = shoal::memory::snapshot(&self.book.current.id) {
             self.book.current.wildlife = v;
         }
+        if let Some(v) = super::super::wildlife::memory::snapshot(&self.book.current.id) {
+            self.book.current.herds = v;
+        }
+        if let Some(v) = super::super::wildlife::colonies::snapshot(&self.book.current.id) {
+            self.book.current.colonies = v;
+        }
+        self.book.current.settlement = self.workshop.save();
         library::write(&mut self.book.current)?;
         self.book.stamp = self.clock;
         library::mark_recent(&self.book.current.id)
@@ -356,12 +371,15 @@ impl Pilot {
         let b = &mut self.book;
         let s = &mut b.current;
         shoal::memory::restore(&s.id, s.spec.seed, &s.wildlife);
+        super::super::wildlife::memory::restore(&s.id, s.spec, &s.herds);
+        super::super::wildlife::colonies::restore(&s.id, s.spec, &s.colonies);
         let mut moved = world::recover(&mut s.cam, blocks) as usize;
         moved += world::recover(&mut s.home, blocks) as usize;
         for (_, v) in &mut s.views {
             moved += world::recover(v, blocks) as usize;
         }
         self.cam = s.cam;
+        if s.settlement.get("v").and_then(|x|x.as_u64()).unwrap_or(0)<2 && s.spec.generator>=10 && !self.cam.sky.locked {self.cam.sky.clock=1;}
         weather::restore(&mut self.cam, s.spec, s.rain, s.weather_clock);
         if s.spec.generator >= 5 && s.updated == 0 && !s.cam.sky.active() {
             self.cam.sky.clock = 1;
@@ -461,6 +479,8 @@ impl Pilot {
             self.book.current = p.save;
             self.book.transient = p.trial;
             self.menu = Menu::None;
+            self.workshop.load(&self.book.current.settlement);
+            r.sync_site(true);
             self.restore(&r.blocks)?;
             if !p.trial && !p.back {
                 self.tell(format!("Opened {}", self.book.current.name));
@@ -468,8 +488,10 @@ impl Pilot {
             self.book.chart = None;
             self.hits.clear();
         }
-        if self.menu == Menu::World {
-            self.book.upload(r);
+        if self.menu == Menu::World
+            || self.menu == Menu::Places && self.book.current.spec.generator >= 10
+        {
+            self.book.upload(r, self.menu == Menu::Places);
         }
         if self.clock - self.book.stamp >= 14. && !self.book.transient && !self.book.diagnostics {
             self.book.stamp = self.clock;
@@ -503,6 +525,8 @@ impl Pilot {
         }
     }
     pub(super) fn travel(&mut self, c: Camera) {
+        self.closeup = false;
+        self.land_scout = None;
         self.scout = None;
         self.refocus = None;
         self.book.course = None;
@@ -517,6 +541,7 @@ impl Pilot {
             ..c
         };
         self.cam.motion = Default::default();
+        self.cam.motion.foot = c.motion.foot;
         self.cam.bob();
         self.vel = Vec3::ZERO;
         self.climb = 0;
@@ -867,8 +892,14 @@ fn chart(spec: Spec) -> Vec<u8> {
     let n = (MAP_W * MAP_H) as usize;
     let mut heights = Vec::with_capacity(n);
     let mut pixels = Vec::with_capacity(n * 4);
-    let scale = if spec.generator >= 3 { 1.43 } else { 0.54 };
-    let sample = |x: f32, z: f32| terrain::preview(spec.seed, spec.generator, spec.relief, x, z);
+    let scale = if spec.generator >= 10 {
+        1.94
+    } else if spec.generator >= 3 {
+        1.43
+    } else {
+        0.54
+    };
+    let sample = |x: f32, z: f32| terrain::chart_height(spec, x, z);
     for j in 0..MAP_H {
         for i in 0..MAP_W {
             heights.push(sample(
@@ -902,15 +933,15 @@ fn chart(spec: Spec) -> Vec<u8> {
     }
     pixels
 }
-const WHITE: u32 = 0xf1fafc;
-const PALE: u32 = 0xaac7d0;
+const WHITE: u32 = 0xfff1d7;
+const PALE: u32 = 0xdfbf95;
 const GOLD: u32 = 0xf7d18b;
-const MINT: u32 = 0x91f1d9;
+const MINT: u32 = 0xf4b952;
 impl Controls<'_> {
     fn boxfill(&mut self, x: f32, y: f32, w: f32, h: f32, rad: f32, col: u32, alpha: f32) {
         let k = self.s;
         self.p
-            .rect(x * k, y * k, w * k, h * k, rad * k, rgba(col, alpha));
+            .wood(x * k, y * k, w * k, h * k, rad.min(5.) * k, rgba(col, alpha));
     }
     fn link(&mut self, x: f32, y: f32, w: f32, h: f32, text: &str, cmd: Cmd, on: bool) {
         self.button(x, y, w, h, text, Action::Book(cmd), on);
@@ -939,13 +970,13 @@ impl Controls<'_> {
             if active {
                 MINT
             } else if hover {
-                0x578991
+                0x86522a
             } else {
-                0x335465
+                0x86522a
             },
             1.,
         );
-        self.boxfill(x + 1.4, y + 1.4, w - 2.8, 37.2, 8., 0x081c26, 1.);
+        self.boxfill(x + 1.4, y + 1.4, w - 2.8, 37.2, 8., 0x341e13, 1.);
         let typed = if text.is_empty() { hint } else { text };
         let mut display = typed.to_owned();
         while self.p.measure(16. * self.s, true, &display) > (w - 26.) * self.s
@@ -956,7 +987,7 @@ impl Controls<'_> {
         let tw = self.p.measure(16. * self.s, true, &display) / self.s;
         if active && !text.is_empty() {
             if b.select_all {
-                self.boxfill(x + 9., y + 7., tw + 6., 26., 3., 0x367570, 1.);
+                self.boxfill(x + 9., y + 7., tw + 6., 26., 3., 0x86522a, 1.);
             } else {
                 self.boxfill(x + 14. + tw, y + 10., 1.5, 20., 0., MINT, 1.);
             }
@@ -966,7 +997,7 @@ impl Controls<'_> {
             y + 10.,
             16.,
             true,
-            if text.is_empty() { 0x7fa6b2 } else { WHITE },
+            if text.is_empty() { 0xbc9363 } else { WHITE },
             &display,
         );
     }
@@ -981,7 +1012,13 @@ impl Controls<'_> {
             rgba(0xffffff, 1.),
             false,
         );
-        let scale = if spec.generator >= 3 { 1.43 } else { 0.54 };
+        let scale = if spec.generator >= 10 {
+            1.94
+        } else if spec.generator >= 3 {
+            1.43
+        } else {
+            0.54
+        };
         let plot = |p: Vec3| (x + 192. + p.x / scale, y + 136. + (p.z - 3.) / scale);
         if let Some(s) = save {
             for &cell in &s.explored {
@@ -1004,13 +1041,13 @@ impl Controls<'_> {
             let (u, v) = plot(spec.start(idx).eye);
             self.boxfill(u - 3., v - 3., 6., 6., 3., WHITE, 0.94);
             let tw = self.p.measure(13. * k, true, text) / k;
-            self.boxfill(u + dx, v + dy, tw + 18., 23., 6., 0x051927, 0.84);
+            self.boxfill(u + dx, v + dy, tw + 18., 23., 6., 0x1f1009, 0.84);
             self.label(u + dx + 9., v + dy + 4., 13., true, WHITE, text);
         }
         let (u, v) = plot(c.eye);
         let a = u.clamp(x + 14., x + 370.);
         let b = v.clamp(y + 14., y + 258.);
-        self.boxfill(a - 10., b - 10., 20., 20., 10., 0x051927, 0.75);
+        self.boxfill(a - 10., b - 10., 20., 20., 10., 0x1f1009, 0.75);
         self.boxfill(a - 6., b - 6., 12., 12., 6., GOLD, 1.);
         self.boxfill(
             a - 2. + c.yaw.sin() * 10.,
@@ -1029,22 +1066,28 @@ impl Controls<'_> {
             13.,
             true,
             WHITE,
-            if spec.generator >= 3 { "53 m" } else { "20 m" },
+            if spec.generator >= 10 {
+                "72 m"
+            } else if spec.generator >= 3 {
+                "53 m"
+            } else {
+                "20 m"
+            },
         );
     }
 }
 impl Book {
     pub(super) fn dock(&self, ui: &mut Controls, w: f32, h: f32, cam: Camera, open: bool) {
         if self.busy() {
-            ui.boxfill(0., 0., w, h, 0., 0x041924, 0.67);
-            ui.boxfill(w / 2. - 194., h / 2. - 52., 388., 104., 16., 0x071f2c, 1.);
+            ui.boxfill(0., 0., w, h, 0., 0x1f1009, 0.67);
+            ui.boxfill(w / 2. - 194., h / 2. - 52., 388., 104., 16., 0x341e13, 1.);
             ui.label(
                 w / 2. - 166.,
                 h / 2. - 27.,
                 22.,
                 true,
                 WHITE,
-                "Building the reef",
+                "Building the islands and reefs",
             );
             ui.label(
                 w / 2. - 166.,
@@ -1102,9 +1145,9 @@ impl Book {
         }
         let x = (w - 838.) * 0.5;
         let y = (h - 534.) * 0.5;
-        ui.boxfill(0., 0., w, h, 0., 0x03131e, 0.46);
+        ui.boxfill(0., 0., w, h, 0., 0x1f1009, 0.46);
         ui.hot(0., 0., w, h, Cmd::Close);
-        ui.boxfill(x, y, 838., 534., 20., 0x071e29, 0.983);
+        ui.boxfill(x, y, 838., 534., 20., 0x341e13, 0.983);
         ui.hot(x, y, 838., 534., Cmd::Noop);
         if self.tab == Tab::Atlas {
             self.atlas_panel(ui, x, y, cam);
@@ -1272,11 +1315,11 @@ impl Book {
                         52.,
                         9.,
                         if active {
-                            0x205457
+                            0x58311d
                         } else if hover {
-                            0x22414c
+                            0x58311d
                         } else {
-                            0x102e3a
+                            0x341e13
                         },
                         1.,
                     );

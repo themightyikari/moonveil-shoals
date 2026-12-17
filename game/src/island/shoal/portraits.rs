@@ -8,7 +8,7 @@ use crate::{
         fishdraw::{FishDraw, FishInstance},
         Gpu,
     },
-    island::{Camera, Frame},
+    island::{wildlife::lod, Camera, Frame},
     util::TAU,
 };
 use wgpu::BindingResource as R;
@@ -39,6 +39,8 @@ pub(in crate::island) struct School {
     lagoon_ray: usize,
     stride: Vec<f32>,
     lists: Vec<Vec<FishInstance>>,
+    indices: Vec<u32>,
+    levels: lod::Selector,
 }
 
 impl School {
@@ -193,6 +195,8 @@ impl School {
         );
         let mut material = [usize::MAX; ALL_SPECIES.len()];
         let mut stride = Vec::with_capacity(assets.len());
+        let mut indices = Vec::with_capacity(assets.len() * lod::LEVELS);
+        indices.extend(assets.iter().map(|asset| asset.mesh.idx.len() as u32));
         // Kept outside the process-species table so old saves and all
         // process fish (including the resident orca) keep their materials.
         let dolphin = ALL_SPECIES.len();
@@ -208,8 +212,20 @@ impl School {
                 distant(&art.mesh, art.species.id)
             };
             program.append_lod(d, i, &lod);
+            indices.push(lod.idx.len() as u32);
         }
-        let lists = vec![vec![]; assets.len() * 2];
+        // All three models share the species uniforms, pigment maps and pose
+        // stream. Only the extra vertex and index buffers are resident.
+        for (i, art) in assets.iter().enumerate() {
+            let coarse = if i > lagoon_ray {
+                fauna::ALL[i - lagoon_ray - 1].silhouette()
+            } else {
+                simplify(&art.mesh, art.species.id, true)
+            };
+            program.append_lod(d, i, &coarse);
+            indices.push(coarse.idx.len() as u32);
+        }
+        let lists = vec![vec![]; assets.len() * lod::LEVELS];
         Self {
             prior: None,
             flock: flock::Flock::default(),
@@ -221,6 +237,8 @@ impl School {
             lagoon_ray,
             stride,
             lists,
+            indices,
+            levels: lod::Selector::default(),
         }
     }
 
@@ -231,6 +249,7 @@ impl School {
         cam: Camera,
         actors: impl Iterator<Item = &'a Swimmer>,
         visible: impl Fn(Vec3, Vec3) -> bool,
+        force_full: bool,
     ) {
         let sun = frame.sun;
         let history = self.prior.take();
@@ -252,6 +271,7 @@ impl School {
         }
         // Preserve detail while zooming or rendering at high resolution.
         let focal = frame.viewport[1] * 0.5 / frame.gaze[3];
+        self.levels.begin(force_full);
         for fish in self.flock.step(cam, actors) {
             let swimmer = &fish.fish;
             let len = swimmer.length;
@@ -273,12 +293,15 @@ impl School {
             } else {
                 self.material[swimmer.id.index()]
             };
-            let projected = focal * len / distance.max(0.01);
-            let lod = if projected > 34. {
-                0
-            } else {
-                self.stride.len()
-            };
+            let projected = focal
+                * len
+                * if swimmer.id == SpeciesId::Manta {
+                    2. * meshgen::MANTA_HALF_SPAN
+                } else {
+                    1.
+                }
+                / distance.max(0.01);
+            let lod = self.levels.level(fish.key, projected) * self.stride.len();
             let mut actor = swimmer.moving(
                 pos,
                 dir,
@@ -287,7 +310,7 @@ impl School {
                 fish.bend,
                 [fish.stroke.time, fish.stroke.effort, fish.stroke.jaw],
             );
-            if lod == 0 {
+            if lod < self.stride.len() * 2 {
                 if let Some((time, _, _)) = history {
                     swimmer.replay(&mut actor, time, self.stride[slot], fish);
                 }
@@ -295,6 +318,20 @@ impl School {
             self.lists[slot + lod].push(actor);
         }
         self.program.upload(gpu, &self.lists);
+    }
+    pub(in crate::island) fn costs(&self) -> [u64; 5] {
+        let mut total = [0; 5];
+        let width = self.stride.len();
+        for (i, list) in self.lists.iter().enumerate() {
+            lod::tally(
+                &mut total,
+                i / width,
+                list.len(),
+                self.indices[i % width],
+                self.indices[i],
+            );
+        }
+        total
     }
     pub(in crate::island) fn draw(&self, p: &mut wgpu::RenderPass<'_>) {
         p.set_bind_group(0, &self.globals, &[]);
@@ -306,7 +343,7 @@ impl School {
         velocity: &wgpu::Texture,
         z: &wgpu::Texture,
     ) {
-        let count = self.stride.len();
+        let count = self.stride.len() * 2;
         if self.lists[..count].iter().all(Vec::is_empty) {
             return;
         }
@@ -478,10 +515,13 @@ impl Swimmer {
     }
 }
 
-// At fewer than 34 pixels per body length reduce the mesh by parameter,
-// never by colour. Keep the atlas coordinates, rig, irises and normal map.
-// A shared edge along the dorsal line avoids cracks on either side.
+// Rebuild the parameter grid, including both halves of the dorsal seam.
+// Keep a jaw surface and distinct eyes at medium range. Only the smallest
+// silhouettes lose the internal mouth. The two halves of a fin stay paired.
 fn distant(src: &FishMesh, id: SpeciesId) -> FishMesh {
+    simplify(src, id, false)
+}
+fn simplify(src: &FishMesh, id: SpeciesId, tiny: bool) -> FishMesh {
     use glam::Vec2;
     let mut verts = vec![];
     let mut idx = vec![];
@@ -489,36 +529,55 @@ fn distant(src: &FishMesh, id: SpeciesId) -> FishMesh {
     let mut cells = HashMap::new();
     let mut map = Vec::with_capacity(src.verts.len());
     for &v in &src.verts {
-        if v.part >= PART_MOUTH {
+        if v.part > PART_MOUTH || tiny && v.part == PART_MOUTH {
             map.push(u32::MAX);
             continue;
         }
         let p = Vec3::from(v.pos);
         let [u, vv, _] = v.aux;
-        let key = if v.part == PART_EYE {
-            vec3(u * 2.8, vv * 2.8, p.z.signum())
+        let s = if tiny { 0.55 } else { 1. };
+        let key = if v.part == PART_MOUTH {
+            p * 144.
+        } else if v.part == PART_EYE {
+            vec3(u * 2.8 * s, vv * 2.8 * s, p.z.signum())
         } else if id == SpeciesId::Manta && p.x < -0.5 {
-            vec3(p.x * 26., v.nrm[1] * 1.6, v.nrm[2] * 1.6)
+            vec3(p.x * 26. * s, v.nrm[1] * 1.6, v.nrm[2] * 1.6)
         } else if id == SpeciesId::Manta {
-            vec3(p.x * 24., p.y * 71. + v.nrm[1].signum(), p.z * 20.)
+            vec3(
+                p.x * 24. * s,
+                p.y * 71. * s + v.nrm[1].signum(),
+                p.z * 20. * s,
+            )
+        } else if v.part == PART_BODY && vv < 0. {
+            // Giant shark dentition uses negative aux.y and a separate tile.
+            if tiny {
+                map.push(u32::MAX);
+                continue;
+            }
+            p * 190.
         } else if v.part == PART_BODY {
-            let angle = (vv * 8.).round();
-            let side = if angle == 0. || angle == 8. {
+            let steps = if tiny { 5. } else { 8. };
+            let angle = (vv * steps).round();
+            let side = if angle == 0. || angle == steps {
                 0.
             } else {
                 p.z.signum()
             };
-            vec3(u * 30., angle, side)
-        } else if v.part == PART_CAUDAL && id == SpeciesId::Orca {
-            vec3(p.x * 52., v.nrm[1].signum(), p.z * 45.)
-        } else if v.part == PART_CAUDAL && id == SpeciesId::Shark {
-            vec3(p.x * 54., p.y * 49., v.nrm[2].signum())
+            vec3(u * 30. * s, angle, side)
+        } else if v.part == PART_CAUDAL && matches!(id, SpeciesId::Orca | SpeciesId::Whale) {
+            vec3(p.x * 52. * s, v.nrm[1].signum(), p.z * 45. * s)
+        } else if v.part == PART_CAUDAL && matches!(id, SpeciesId::Shark | SpeciesId::Megalodon) {
+            vec3(p.x * 54. * s, p.y * 49. * s, v.nrm[2].signum())
         } else if v.part == PART_CAUDAL {
-            vec3(u * 18., vv * 5., 0.)
+            vec3(u * 18. * s, vv * 5. * s, 0.)
         } else {
-            p * 48.
+            p * (48. * s)
         };
-        let cell = (v.part as u8, key.round().as_ivec3().to_array());
+        let cell = (
+            v.part as u8,
+            vv < 0. && v.part == PART_BODY,
+            key.round().as_ivec3().to_array(),
+        );
         let i = *cells.entry(cell).or_insert_with(|| {
             verts.push(v);
             counts.push(0u32);
@@ -626,6 +685,47 @@ mod tests {
             radius: 2.6,
             speed,
             length: 0.56,
+        }
+    }
+
+    #[test]
+    fn every_school_and_giant_has_three_distinct_valid_models() {
+        let schools = ALL_SPECIES
+            .into_iter()
+            .map(|id| (format!("{id:?}"), id, meshgen::generate(&species(id))));
+        let variants = [
+            ("Dolphin".to_string(), SpeciesId::Orca, dolphin::mesh()),
+            (
+                "LagoonRay".to_string(),
+                SpeciesId::Manta,
+                meshgen::generate(&species(SpeciesId::Manta)),
+            ),
+        ];
+        for (name, id, near) in schools.chain(variants) {
+            let mid = distant(&near, id);
+            let far = simplify(&near, id, true);
+            eprintln!(
+                "School {name} triangles {} {} {}",
+                near.idx.len() / 3,
+                mid.idx.len() / 3,
+                far.idx.len() / 3
+            );
+            assert!(
+                near.idx.len() > mid.idx.len() && mid.idx.len() > far.idx.len(),
+                "{name}"
+            );
+            for mesh in [mid, far] {
+                assert!(mesh.idx.len() >= 9);
+                for &i in &mesh.idx {
+                    let v = mesh.verts[i as usize];
+                    assert!(Vec3::from(v.nrm).is_normalized());
+                    assert!(Vec3::from(v.pos).is_finite());
+                    assert!(v
+                        .uv
+                        .iter()
+                        .all(|uv| uv.is_finite() && (0.0..=1.).contains(uv)));
+                }
+            }
         }
     }
 

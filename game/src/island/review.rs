@@ -1,5 +1,9 @@
 use super::*;
 mod gallery;
+mod expedition;
+mod bench;
+mod sight;
+mod strand;
 mod regions;
 mod verify;
 use std::{io::Write, path::Path};
@@ -143,6 +147,35 @@ pub fn run() -> Result<(), String> {
     {
         surface::review_caustics_off();
     }
+    if args.iter().any(|s|s=="--temple-walk") {return expedition::passages(&[]).map(|_|())}
+    if args.iter().any(|s| s == "--walk-survey") {
+        let spec = world::active();
+        let mut failures = Vec::new();
+        for m in atoll::islands(spec.seed) {
+            if spec.generator >= 10 {
+                for k in 0..12 {
+                    let c = caverns::view(Camera::new(), m, k);
+                    let (u, v) = m.local(c.eye);
+                    if !world::can_swim(c, &[])
+                        || caverns::region(m, u, v, c.eye.y) != Some(k)
+                        || (k < 6) != (c.eye.y > 0.3)
+                    {
+                        failures.push(format!(
+                            "Island {} invalid cave {k} at {u} {v} {}",
+                            m.id, c.eye.y
+                        ));
+                    }
+                }
+            }
+            verify_trails(spec, m.id, m, &mut failures);
+            verify_coast(m.id, m, &mut failures);
+        }
+        return if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(failures.join(" / "))
+        };
+    }
     let (w, h) = (1280, 720);
     let gpu = Gpu::new(&gfx::new_instance(), None, false)?;
     eprintln!("{:?}", gpu.adapter.get_info());
@@ -157,11 +190,96 @@ pub fn run() -> Result<(), String> {
         wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
     );
     let mut r = render::Render::new(gpu, w, h, f, world::active().start(0))?;
+    if args.iter().any(|s| s=="--workshop-check") {
+       return pilot::review_site(&mut r,&output);
+    }
     if args
         .iter()
         .any(|s| matches!(s.as_str(), "--portraits" | "--sky-study" | "--tempest-film"))
     {
         return gallery::capture(&mut r, &output, &args);
+    }
+    if args.iter().any(|s|s=="--strand-study"){
+        strand::run(&mut r,&output)?;
+        if !args.iter().any(|s|s=="--visibility-study"){return Ok(())}
+    }
+    if args.iter().any(|s|s=="--visibility-study"){return sight::run(&mut r,&output)}
+    if args.iter().any(|s|s=="--lod-benchmark"){return bench::run(&mut r,&output,&args)}
+    if args.iter().any(|s|s=="--expedition-study"){return expedition::gallery(&mut r,&output)}
+    if args.iter().any(|s| s == "--detail-study") {
+        render::fx::review_set(0);
+        let mut log=String::from("view,full_indices_triangles,selected_triangles,near,middle,far,changed_percent,mean_error_255,animal_full,animal_selected,animal_near,animal_mid,animal_far\n");
+        let mut list = Vec::new();
+        for k in 0..6 {
+            list.push((
+                format!("land{k}"),
+                atoll::view(Camera::new(), atoll::stop(0, k + 14)),
+            ));
+        }
+        let island = atoll::islands(world::active().seed)[0];
+        for k in [0, 1, 4, 7, 8, 11] {
+            list.push((format!("cave{k}"), caverns::view(Camera::new(), island, k)));
+        }
+        for (k, c) in atlas::points()
+            .ok_or("Missing chart")?
+            .iter()
+            .enumerate()
+            .take(7)
+        {
+            list.push((format!("reef{k}"), *c));
+        }
+        list.extend(r.specimen_views());
+        for (name, mut c) in list {
+            c.t = 5.5;
+            r.ensure(c)?;
+            // First a warm-up. Hold world time and camera fixed for both submissions.
+            let cmd = r.draw(c, &gfx::view(&output), false);
+            r.gpu.queue.submit(Some(cmd.finish()));
+            let mut pair = Vec::new();
+            let mut total = 0;
+            let mut whole_animals = 0u64;
+            for full in [true, false] {
+                r.full_detail = full;
+                let cmd = r.draw(c, &gfx::view(&output), false);
+                let buf = readback(&r.gpu, cmd, &output);
+                r.check()?;
+                if full {
+                    total = r.detail_costs[1];
+                    whole_animals = r.animal_costs().iter().map(|batch| batch[1]).sum();
+                }
+                let tag = if full { "source" } else { "selected" };
+                gfx::renderer::save_png(Path::new(&format!("{name}-{tag}.png")), w, h, &buf)?;
+                pair.push(buf);
+            }
+            let [_, selected, near, mid, far] = r.detail_costs;
+            let mut counts = [0u64; 5];
+            for batch in r.animal_costs() {
+                for (sum, cost) in counts.iter_mut().zip(batch) {
+                    *sum += cost;
+                }
+            }
+            let [_, b, x, y, z] = counts;
+            let mut changed = 0;
+            let mut error = 0u64;
+            for (a, b) in pair[0].chunks_exact(4).zip(pair[1].chunks_exact(4)) {
+                let rgb = [
+                    a[0].abs_diff(b[0]),
+                    a[1].abs_diff(b[1]),
+                    a[2].abs_diff(b[2]),
+                ];
+                if rgb.iter().any(|&x| x > 12) {
+                    changed += 1;
+                }
+                error += rgb.into_iter().map(u64::from).sum::<u64>();
+            }
+            let denom = (w * h) as f64;
+            let diff = 100. * changed as f64 / denom;
+            let mean = error as f64 / (denom * 3.);
+            log.push_str(&format!("{name},{total},{selected},{near},{mid},{far},{diff:.3},{mean:.3},{whole_animals},{b},{x},{y},{z}\n"));
+            eprintln!("Detail {name} {total} -> {selected} triangles, changed {diff:.3}%");
+            std::fs::write("lod.csv", &log).map_err(|e| e.to_string())?;
+        }
+        return Ok(());
     }
     if args.iter().any(|s| s == "--biome-tour") {
         return regions::tour(&mut r, &output);
@@ -379,6 +497,200 @@ pub fn run() -> Result<(), String> {
         }
         return Ok(());
     }
+    let wild = args.iter().any(|s| s == "--wild-routes");
+    let colonies = args.iter().any(|s| s == "--colony-study");
+    let caves = colonies || args.iter().any(|s| s == "--cave-study");
+    let quick = args.iter().any(|s| s == "--quick-land");
+    if wild {
+        let mut pins = Vec::new();
+        for m in atoll::islands(spec.seed) {
+            pins.push(serde_json::json!({"id":m.id,"name":m.form().name(),"x":m.o.x,"z":m.o.z}));
+        }
+        std::fs::write("islands.json", serde_json::to_vec(&pins).unwrap())
+            .map_err(|e| e.to_string())?;
+        let mut pixels = Vec::new();
+        for j in -256..256 {
+            for i in -256..256 {
+                let h = terrain::height(i as f32, j as f32);
+                let rgb = if h < 0. {
+                    vec3(5., 21., 39.).lerp(vec3(22., 152., 153.), (h * 0.062).exp())
+                } else if h < 1.6 {
+                    vec3(241., 215., 159.)
+                } else {
+                    vec3(59., 136., 99.).lerp(vec3(202., 211., 187.), ((h - 1.6) / 37.).min(1.))
+                };
+                pixels.extend([rgb.x as u8, rgb.y as u8, rgb.z as u8, 255]);
+            }
+        }
+        gfx::renderer::save_png(Path::new("chart.png"), 512, 512, &pixels)?;
+        let c = atoll::view(Camera::new(), atoll::stop(0, 7));
+        r.ensure(c)?;
+        pilot::Pilot::new().review_places(&mut r, c, 0, w, h);
+        let cmd = r.draw(c, &gfx::view(&output), true);
+        let pixels = readback(&r.gpu, cmd, &output);
+        r.check()?;
+        gfx::renderer::save_png(Path::new("places.png"), w, h, &pixels)?;
+        let mut failures = Vec::new();
+        for (id, m) in atoll::islands(spec.seed).into_iter().enumerate() {
+            for k in 0..16 {
+                if k >= 8 && args.iter().any(|s| s == "--landscapes-only") {
+                    break;
+                }
+                if k < 8 && args.iter().any(|s| s == "--sightings-only") {
+                    continue;
+                }
+                if quick && id > 0 && k > 7 {
+                    break;
+                }
+                let mut c = match k {
+                    0..=5 => atoll::view(Camera::new(), atoll::stop(id, k + 14)),
+                    6 | 7 => {
+                        let mut c = Camera::new();
+                        let p = if k == 6 {
+                            m.o + vec3(-14., 0.82 * m.extent() + 20., 1.22 * m.extent())
+                        } else {
+                            m.point(-m.extent() - 8., 37. * upland::anchor(m, 2).z.signum(), 13.)
+                        };
+                        c.look(p, m.point(0., 4., 0.));
+                        c.eye = p;
+                        c.float = false;
+                        c.fov = if k == 6 { 70. } else { 66. };
+                        c
+                    }
+                    _ => {
+                        let Some((c, note)) = r.land_animals().approach(Camera::new(), k - 8, id)
+                        else {
+                            failures.push(format!("No sighting {id} {k}"));
+                            continue;
+                        };
+                        eprintln!("Sighting {id} {k} {note}");
+                        c
+                    }
+                };
+                if k < 6 {
+                    let (u, v) = m.local(c.eye);
+                    let z = upland::zone(m, u, v);
+                    eprintln!(
+                        "Inland {id}/{k} {u:.1} {v:.1} height {:.1} {} {}",
+                        c.eye.y,
+                        z.biome.name(),
+                        z.kind.name()
+                    );
+                }
+                r.ensure(c)?;
+                if k != 6 && k != 7 && !world::can_swim(c, &r.blocks) {
+                    failures.push(format!("Unsafe stop {id} {k}"));
+                }
+                c.t = 0.;
+                let cmd = r.draw(c, &gfx::view(&output), false);
+                r.check()?;
+                let px = readback(&r.gpu, cmd, &output);
+                r.check()?;
+                gfx::renderer::save_png(Path::new(&format!("branch-{id}-{k}.png")), w, h, &px)?;
+            }
+        }
+        if let Err(e) = wildlife::audit(spec) {
+            failures.push(e);
+        }
+        if !failures.is_empty() {
+            eprintln!("Wildlife review issues {failures:?}");
+            return Err(failures.join(" / "));
+        }
+        if !caves && !args.iter().any(|s| s == "--upland-routes") {
+            return Ok(());
+        }
+    }
+    if caves {
+        let mut bad = Vec::new();
+        for island in atoll::islands(spec.seed) {
+            let id = island.id;
+            for k in 0..12 {
+                let mut c = caverns::view(Camera::new(), island, k);
+                let (u, v) = island.local(c.eye);
+                let site = caverns::region(island, u, v, c.eye.y);
+                let clear = world::can_swim(c, &r.blocks);
+                if !clear || site != Some(k) || (k < 6) != (c.eye.y > 0.3) {
+                    bad.push(format!(
+                        "Island {id} site {k} y {} reported {site:?} clear {clear}",
+                        c.eye.y
+                    ));
+                }
+                if id == 0 || !quick {
+                    r.ensure(c)?;
+                    c.t = 5.5;
+                    if spec.generator >= 11 {
+                        wildlife::colonies::survey(c, id, k)?;
+                    }
+                    if id == 0 && k == 4 {
+                        pilot::Pilot::new().review_caves(&mut r, c, w, h);
+                        let cmd = r.draw(c, &gfx::view(&output), true);
+                        let pixels = readback(&r.gpu, cmd, &output);
+                        r.check()?;
+                        gfx::renderer::save_png(Path::new("caves.png"), w, h, &pixels)?;
+                    }
+                    let cmd = r.draw(c, &gfx::view(&output), false);
+                    let pixels = readback(&r.gpu, cmd, &output);
+                    r.check()?;
+                    gfx::renderer::save_png(
+                        Path::new(&format!("cave-{id}-{k}.png")),
+                        w,
+                        h,
+                        &pixels,
+                    )?;
+                }
+            }
+            if spec.generator >= 11 {
+                let mut gallery = caverns::gallery_view(Camera::new(), island);
+                gallery.t = 5.5;
+                r.ensure(gallery)?;
+                let title = caverns::gallery_name(island);
+                if !world::can_swim(gallery, &r.blocks) {
+                    bad.push(format!("Island {id} inaccessible gallery {title}"));
+                }
+                let cmd = r.draw(gallery, &gfx::view(&output), false);
+                let pixels = readback(&r.gpu, cmd, &output);
+                r.check()?;
+                gfx::renderer::save_png(Path::new(&format!("gallery-{id}.png")), w, h, &pixels)?;
+                eprintln!("Cave gallery {id} {title}");
+            }
+            eprintln!("Cave survey island {id} complete, {} issues", bad.len());
+        }
+        if colonies && spec.generator >= 11 {
+            // Take these after the ordinary gallery so --colony-study does
+            // not affect the normal camera poses and animal positions.
+            for k in [1, 7] {
+                let mut c = caverns::view(Camera::new(), atoll::islands(spec.seed)[0], k);
+                r.ensure(c)?;
+                for frame in 0..3 {
+                    c.t = 6.5 + frame as f32;
+                    let target = wildlife::colonies::survey(c, 0, k)?;
+                    if frame == 0 {
+                        let eye = c.eye;
+                        c.look(eye, target);
+                        c.eye = eye;
+                        c.float = false;
+                        c.motion.foot = k < 6;
+                        c.fov = 67.;
+                    }
+                    let cmd = r.draw(c, &gfx::view(&output), false);
+                    let pixels = readback(&r.gpu, cmd, &output);
+                    r.check()?;
+                    gfx::renderer::save_png(
+                        Path::new(&format!("colony-0-{k}-{frame}.png")),
+                        w,
+                        h,
+                        &pixels,
+                    )?;
+                }
+            }
+        }
+        if !bad.is_empty() {
+            return Err(bad.join(" / "));
+        }
+        if !args.iter().any(|s| s == "--upland-routes") {
+            return Ok(());
+        }
+    }
     let probe = args.iter().any(|s| s == "--check-starts");
     let mut shot = |cam: Camera, hud: bool| -> Result<Vec<u8>, String> {
         r.ensure(cam)?;
@@ -404,6 +716,96 @@ pub fn run() -> Result<(), String> {
         r.check()?;
         Ok(pixels)
     };
+    if args.iter().any(|s| s == "--upland-routes") {
+        let mut failures = Vec::new();
+        for (id, m) in atoll::islands(spec.seed).into_iter().enumerate() {
+            for k in 0..if quick {
+                0
+            } else if spec.generator >= 9 {
+                12
+            } else {
+                10
+            } {
+                let mut c = upland::view(Camera::new(), id * upland::COUNT + k % upland::COUNT);
+                if k >= 10 {
+                    c = karst::visit(Camera::new(), m, k - 10);
+                }
+                if k == 8 {
+                    let b = upland::trail(m, 0);
+                    let p = upland::standing(m, b[5]);
+                    c.look(p, m.point(-19., 32. * upland::sign(m), 2.));
+                    c.float = false;
+                    c.eye = p;
+                    c.motion.foot = true;
+                }
+                if k == 9 {
+                    let p = karst::path(m, 1, 0.85);
+                    c.look(p, m.point(karst::axis(m, 0.), 0., 1.));
+                    c.float = false;
+                    c.eye = p;
+                    c.motion.foot = true;
+                }
+                let px = shot(c, false)?;
+                let tag = format!("route-{id}-{k}");
+                gfx::renderer::save_png(Path::new(&format!("{tag}.png")), w, h, &px)?;
+                if !world::can_swim(c, &[]) {
+                    failures.push(format!("{tag} unsafe at {:?}", c.eye));
+                }
+            }
+            verify_trails(spec, id, m, &mut failures);
+        }
+        if !failures.is_empty() {
+            return Err(failures.join(" / "));
+        }
+        if !args.iter().any(|s| s == "--island-routes") {
+            return Ok(());
+        }
+    }
+    if args.iter().any(|s| s == "--island-routes") {
+        let mut failures = Vec::new();
+        for (id, m) in atoll::islands(spec.seed).into_iter().enumerate() {
+            let coast_pictures = !args.iter().any(|s| s == "--skip-water-images");
+            for k in 0..10 {
+                let mut c = atoll::view(Camera::new(), id * 6 + k % 6);
+                if k == 6 {
+                    c.look(m.point(-19., 65., 84.), m.o);
+                    c.float = false;
+                    c.eye = m.point(-19., 65., 84.);
+                    c.pitch = -0.82;
+                } else if k == 7 || k == 8 {
+                    let u: f32 = if k == 7 { 46. } else { -41. };
+                    let v = u - 18. * u.signum();
+                    c.look(
+                        m.point(u, m.stream(u), if k == 7 { -1.9 } else { -5. }),
+                        m.point(v, m.stream(v), if k == 7 { -1.8 } else { -5. }),
+                    );
+                } else if k == 9 {
+                    c.look(m.point(0., 9., -3.7), m.point(5., -4., -6.));
+                }
+                if !coast_pictures {
+                    if k != 6 && !world::can_swim(c, &[]) {
+                        failures.push(format!("water-{id}-{k} unsafe at {:?}", c.eye));
+                    }
+                    continue;
+                }
+                let px = shot(c, false)?;
+                let tag = if args.iter().any(|s| s == "--upland-routes") {
+                    format!("water-{id}-{k}")
+                } else {
+                    format!("route-{id}-{k}")
+                };
+                gfx::renderer::save_png(Path::new(&format!("{tag}.png")), w, h, &px)?;
+                if k != 6 && !world::can_swim(c, &[]) {
+                    failures.push(format!("{tag} unsafe at {:?}", c.eye));
+                }
+            }
+            verify_coast(id, m, &mut failures);
+        }
+        if failures.is_empty() {
+            return Ok(());
+        }
+        return Err(failures.join(" / "));
+    }
     if args.iter().any(|s| s == "--turns" || s == "--swim") {
         let turns = args.iter().any(|s| s == "--turns");
         let mut route = vec![spec.start(0)];
@@ -624,4 +1026,163 @@ pub fn run() -> Result<(), String> {
         pilot::capture_atlas(&mut r, &output)?;
     }
     check_swim(&r.blocks)
+}
+
+fn verify_trails(spec: world::Spec, id: usize, m: atoll::Island, failures: &mut Vec<String>) {
+    // Follow each trail with the same gravity and stance transitions as the pilot.
+    for k in 0..if spec.generator >= 9 {
+        22
+    } else if spec.generator >= 8 {
+        18
+    } else {
+        12
+    } {
+        let points: Vec<_> = if k >= 18 {
+            let mut line: Vec<_> = (0..=128)
+                .map(|i| karst::crossing(m, k % 2, i as f32 / 128.))
+                .collect();
+            if k >= 20 {
+                line.reverse();
+            }
+            line
+        } else if k >= 12 {
+            let mut trail = upland::trail(m, 6 + (k - 12) % 3);
+            if k >= 15 {
+                trail.reverse()
+            }
+            trail.map(|q| upland::standing(m, q)).to_vec()
+        } else if k < 6 {
+            upland::trail(m, k)
+                .into_iter()
+                .take([7, 8, 5, 4, 8, 8][k])
+                .map(|q| upland::standing(m, q))
+                .collect()
+        } else if k < 9 {
+            (0..=48)
+                .map(|i| karst::path(m, k - 6, i as f32 / 48.))
+                .collect()
+        } else if k == 11 {
+            (0..=48)
+                .map(|i| karst::path(m, 2, i as f32 / 48.))
+                .chain((0..=48).rev().map(|i| karst::path(m, 2, i as f32 / 48.)))
+                .collect()
+        } else {
+            (0..=120)
+                .map(|i| {
+                    let v = (41. - 82. * i as f32 / 120.) * if k == 9 { 1. } else { -1. };
+                    let u = karst::axis(m, v);
+                    upland::standing(m, vec3(u, 0., v))
+                })
+                .collect()
+        };
+        let mut c = upland::view(Camera::new(), id * upland::COUNT);
+        c.eye = points[0];
+        c.motion.foot = true;
+        let mut ok = world::can_swim(c, &[]);
+        let mut wet = false;
+        let mut distance = 0.;
+        let mut steps = 0;
+        let dt = 1. / 60.;
+        'path: for goal in &points[1..] {
+            loop {
+                let step = (*goal - c.eye).with_y(0.).clamp_length_max(0.067);
+                if step.length() < 0.017 {
+                    break;
+                }
+                c.t += dt;
+                let p = c.eye;
+                let mut velocity = step / dt;
+                walking::advance(&mut c, step, dt, 0., &[], &mut velocity);
+                distance += (c.eye - p).with_y(0.).length();
+                wet |= !c.motion.foot;
+                steps += 1;
+                if steps > 2250 || (c.eye - p).length() < 0.0001 || !world::can_swim(c, &[]) {
+                    terrain::describe_contact(c.eye + step / 3.);
+                    eprintln!("Step failure {steps} from {:?} dir {:?}, height {:?} room {:?} canopy {:?}",m.local(c.eye),step,terrain::walking_height(c.eye+step),terrain::safe(c.eye+step),[0.,0.52,1.1].map(|h|clearance::swimmable(c.eye+step-Vec3::Y*h,0.19)));
+                    ok = false;
+                    break 'path;
+                }
+            }
+        }
+        ok &= if k < 6 || (12..18).contains(&k) {
+            c.motion.foot
+        } else if k < 9 {
+            !c.motion.foot
+        } else {
+            wet && c.motion.foot
+        };
+        eprintln!(
+            "Island {id} route {k} {distance:.1} m ok={ok} foot={} at {:?} y={:.2}",
+            c.motion.foot,
+            m.local(c.eye),
+            c.eye.y
+        );
+        if !ok {
+            failures.push(format!(
+                "Island {id} trail {k} unsafe at {:?} y={:.2}",
+                m.local(c.eye),
+                c.eye.y
+            ));
+        }
+    }
+}
+fn verify_coast(id: usize, m: atoll::Island, failures: &mut Vec<String>) {
+    // Exercise the actual stance and gravity integrator on both
+    // shores, through the two vaults and off the stone quay.
+    for path in 0..4 {
+        let stop = [0, 5, 1, 2][path];
+        let mut c = atoll::view(Camera::new(), id * 6 + stop);
+        let dt = 1. / 60.;
+        let mut velocity = Vec3::ZERO;
+        let mut progressed = 0.;
+        let mut worst = 0.0_f32;
+        let mut clear = true;
+        for n in 0..[171, 560, 780, 780][path] {
+            let (u, v) = m.local(c.eye);
+            let inc = match path {
+                0 => -m.b * 4.6,
+                1 => m.b * 4.3,
+                _ => {
+                    let next = u - if path == 2 { 0.08 } else { -0.08 };
+                    let d = m.point(next, m.stream(next), if path == 2 { -1.6 } else { -4.9 });
+                    (d - c.eye).clamp_length_max(0.11) / dt
+                }
+            };
+            c.t += dt;
+            let old = c.eye;
+            let lift = if path == 0 && (20..25).contains(&n) {
+                1.
+            } else {
+                0.
+            };
+            let dy = if !c.motion.foot && path == 0 {
+                velocity.y * 0.97
+            } else {
+                0.
+            };
+            velocity = inc.with_y(inc.y + dy);
+            walking::advance(&mut c, velocity * dt, dt, lift, &[], &mut velocity);
+            worst = worst.max((c.eye - old).length());
+            if !world::can_swim(c, &[]) {
+                clear = false;
+            }
+            progressed = if path < 2 { v } else { u };
+            if path >= 2 && u.abs() < 10. {
+                break;
+            }
+        }
+        let good = match path {
+            0 => !c.motion.foot && c.eye.y < 0.,
+            1 => c.motion.foot && progressed > -29.,
+            _ => progressed.abs() < 10.1,
+        };
+        let result = format!(
+            "Island {id} route {path} ok {good} clear {clear} end {:.2} y {:.2} step {:.3}",
+            progressed, c.eye.y, worst
+        );
+        eprintln!("{result}");
+        if !good || !clear {
+            failures.push(result);
+        }
+    }
 }

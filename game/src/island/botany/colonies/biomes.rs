@@ -679,6 +679,11 @@ fn stands(m: &mut Mesh, sites: &[Vec3; 7]) {
             for slot in 0..3 {
                 let mut g = Rng::new(address(57, x, z, slot));
                 let p = root(x + g.range(0.2, 17.8), z + g.range(0.2, 17.8));
+                if world::active().generator >= 6
+                    && crate::island::atoll::reserved(world::active().seed, p)
+                {
+                    continue;
+                }
                 if p.x.hypot(p.z) < 75.
                     || p.y > -2.5
                     || p.y < -114.
@@ -753,7 +758,14 @@ fn island_groves(m: &mut Mesh) {
             let (x, z) = (ix as f32 * 10., iz as f32 * 10.);
             let mut g = Rng::new(address(58, x, z, 0));
             let p = root(x + g.range(0.42, 9.58), z + g.range(0.42, 9.58));
-            if p.x.hypot(p.z) < 49. || p.y < 1.31 {
+            if world::active().generator >= 6
+                && crate::island::atoll::reserved(world::active().seed, p)
+            {
+                continue;
+            }
+            // This legacy scatter also reaches temples beyond an island's
+            // bounding circle. Never take a palace floor for a beach.
+            if p.x.hypot(p.z) < 49. || p.y < 1.31 || crate::island::temples::reserved(p) {
                 continue;
             }
             let dir = ray(g.f32() * TAU);
@@ -764,7 +776,7 @@ fn island_groves(m: &mut Mesh) {
             for j in 0..11 {
                 let v = ray(j as f32 * GOLD) * g.range(0.4, 6.21);
                 let q = anchorage(p, v.x, v.z);
-                if q.y > 1. {
+                if q.y > 1. && !crate::island::temples::reserved(q) {
                     tuft(m, q, g.range(0.44, 2.31), &mut g);
                 }
             }

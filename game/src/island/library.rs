@@ -22,7 +22,10 @@ type Result<T> = std::result::Result<T, String>;
 pub struct Save {
     pub spec: Spec,
     pub id: String,
+    pub settlement: Value,
     pub wildlife: Value,
+    pub herds: Value,
+    pub colonies: Value,
     pub name: String,
     pub favorite: bool,
     pub cam: Camera,
@@ -52,7 +55,7 @@ pub(super) fn directory() -> Result<PathBuf> {
             PathBuf::from(d)
                 .join("Moonveil Island")
                 .join("Worlds")
-                .join("Shoals 17")
+                .join("Shoals 32")
         })
         .ok_or_else(|| "Local application data is unavailable".into())
 }
@@ -81,7 +84,10 @@ pub fn new(spec: Spec, name: String, cam: Camera) -> Save {
     Save {
         spec,
         id: unique_id(),
+        settlement: Value::Null,
         wildlife: Value::Null,
+        herds: Value::Null,
+        colonies: Value::Null,
         name,
         favorite: false,
         cam,
@@ -99,6 +105,9 @@ pub fn new(spec: Spec, name: String, cam: Camera) -> Save {
 pub(super) fn pose(c: Camera) -> Value {
     let mut pose = json!({"eye":c.eye.to_array(),"yaw":c.yaw,"pitch":c.pitch,"fov":c.fov,
            "time":c.t,"rain":c.rain,"front":c.band,"day":c.day,"floating":c.float});
+    if c.motion.foot {
+        pose["on_foot"] = Value::Bool(true);
+    }
     if c.sky.active() {
         pose["sky"] = c.sky.encode()
     }
@@ -126,6 +135,7 @@ fn camera(v: &Value) -> Option<Camera> {
         motion: Default::default(),
         sky: super::weather::Sky::decode(&v["sky"])?,
     };
+    c.motion.foot = v["on_foot"].as_bool().unwrap_or(false);
     // Holding the filter at the saved eye for delta=0 prevents a full
     // frame of instant swell correction during the first collision pass.
     if c.sky.active() {
@@ -161,8 +171,15 @@ fn data(s: &Save) -> Value {
            "camera":pose(s.cam),"home":pose(s.home),"views":views,"explored":s.explored,
            "drift":s.drift,"rain":s.rain,"light":s.light,"weather_clock":s.weather_clock});
     // Omitting the optional payload preserves existing signed world files.
+    if !s.settlement.is_null() { value["settlement"] = s.settlement.clone(); }
     if !s.wildlife.is_null() {
         value["wildlife"] = s.wildlife.clone();
+    }
+    if !s.herds.is_null() {
+        value["herds"] = s.herds.clone();
+    }
+    if !s.colonies.is_null() {
+        value["colonies"] = s.colonies.clone();
     }
     value
 }
@@ -181,7 +198,10 @@ fn parse(v: &Value) -> Option<Save> {
     let s = Save {
         spec,
         id: v["id"].as_str()?.into(),
+        settlement: v["settlement"].clone(),
         wildlife: v["wildlife"].clone(),
+        herds: v["herds"].clone(),
+        colonies: v["colonies"].clone(),
         name: label(&v["name"])?,
         favorite: v["favorite"].as_bool()?,
         cam: camera(&v["camera"])?,
@@ -214,8 +234,12 @@ fn invalid() -> io::Error {
 fn decode(bytes: &[u8], id: &str) -> io::Result<Save> {
     let v: Value = serde_json::from_slice(bytes).map_err(|_| invalid())?;
     if v["schema"].as_u64().is_some_and(|n| n > SCHEMA)
-        || v["generator"].as_u64().is_some_and(|n| n > 5)
-        || v["revision"].as_u64().is_some_and(|n| n > 5)
+        || v["generator"]
+            .as_u64()
+            .is_some_and(|n| n > u64::from(crate::island::world::DEFAULT.generator))
+        || v["revision"]
+            .as_u64()
+            .is_some_and(|n| n > u64::from(crate::island::world::DEFAULT.revision))
     {
         return Err(io::Error::new(
             ErrorKind::Unsupported,
@@ -312,135 +336,36 @@ fn previous_root(root: &Path) -> Option<&Path> {
         None
     }
 }
+// Prefer the newest existing copy. Missing files fall through, but never
+// restore an old slot over a more recent damaged or unsupported save.
+fn roots(root: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+    std::iter::once(root.to_owned()).chain(previous_root(root).into_iter().flat_map(|p| {
+        (4..=31)
+            .rev()
+            .map(move |n| p.join(format!("Shoals {n}")))
+            .chain(std::iter::once(p.to_owned()))
+    }))
+}
 pub fn load(id: &str) -> Result<Save> {
-    let root = directory()?;
-    match read_slot(&root, id) {
-        Err(e) if e.kind() == ErrorKind::NotFound && previous_root(&root).is_some() => {
-            let parent = previous_root(&root).unwrap();
-            match read_slot(&parent.join("Shoals 16"), id)
-                .or_else(|e| {
-                    if e.kind() == ErrorKind::NotFound {
-                        read_slot(&parent.join("Shoals 15"), id)
-                    } else {
-                        Err(e)
-                    }
-                })
-                .or_else(|e| {
-                    if e.kind() == ErrorKind::NotFound {
-                        read_slot(&parent.join("Shoals 14"), id)
-                    } else {
-                        Err(e)
-                    }
-                })
-                .or_else(|e| {
-                    if e.kind() == ErrorKind::NotFound {
-                        read_slot(&parent.join("Shoals 13"), id)
-                    } else {
-                        Err(e)
-                    }
-                })
-                .or_else(|e| {
-                    if e.kind() == ErrorKind::NotFound {
-                        read_slot(&parent.join("Shoals 12"), id)
-                    } else {
-                        Err(e)
-                    }
-                })
-                .or_else(|e| {
-                    if e.kind() == ErrorKind::NotFound {
-                        read_slot(&parent.join("Shoals 11"), id)
-                    } else {
-                        Err(e)
-                    }
-                })
-                .or_else(|e| {
-                    if e.kind() == ErrorKind::NotFound {
-                        read_slot(&parent.join("Shoals 10"), id)
-                    } else {
-                        Err(e)
-                    }
-                })
-                .or_else(|e| {
-                    if e.kind() == ErrorKind::NotFound {
-                        read_slot(&parent.join("Shoals 9"), id)
-                    } else {
-                        Err(e)
-                    }
-                })
-                .or_else(|e| {
-                    if e.kind() == ErrorKind::NotFound {
-                        read_slot(&parent.join("Shoals 8"), id)
-                    } else {
-                        Err(e)
-                    }
-                })
-                .or_else(|e| {
-                    if e.kind() == ErrorKind::NotFound {
-                        read_slot(&parent.join("Shoals 7"), id)
-                    } else {
-                        Err(e)
-                    }
-                })
-                .or_else(|e| {
-                    if e.kind() == ErrorKind::NotFound {
-                        read_slot(&parent.join("Shoals 6"), id)
-                    } else {
-                        Err(e)
-                    }
-                })
-                .or_else(|e| {
-                    if e.kind() == ErrorKind::NotFound {
-                        read_slot(&parent.join("Shoals 5"), id)
-                    } else {
-                        Err(e)
-                    }
-                })
-                .or_else(|e| {
-                    if e.kind() == ErrorKind::NotFound {
-                        read_slot(&parent.join("Shoals 4"), id)
-                    } else {
-                        Err(e)
-                    }
-                }) {
-                Err(e) if e.kind() == ErrorKind::NotFound => read_slot(parent, id),
-                result => result,
-            }
+    for root in roots(&directory()?) {
+        match read_slot(&root, id) {
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            result => return result.map_err(|e| e.to_string()),
         }
-        r => r,
     }
-    .map_err(|e| e.to_string())
+    Err("World not found".into())
 }
 pub fn list() -> Result<Vec<Save>> {
-    let root = directory()?;
-    let mut out = scan(&root).map_err(|e| e.to_string())?;
-    if let Some(old) = previous_root(&root) {
-        for s in scan(&old.join("Shoals 16"))
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .chain(scan(&old.join("Shoals 15")).map_err(|e| e.to_string())?)
-            .chain(
-                scan(&old.join("Shoals 14"))
-                    .map_err(|e| e.to_string())?
-                    .into_iter(),
-            )
-            .chain(scan(&old.join("Shoals 13")).map_err(|e| e.to_string())?)
-            .chain(scan(&old.join("Shoals 12")).map_err(|e| e.to_string())?)
-            .chain(scan(&old.join("Shoals 11")).map_err(|e| e.to_string())?)
-            .chain(scan(&old.join("Shoals 10")).map_err(|e| e.to_string())?)
-            .chain(scan(&old.join("Shoals 9")).map_err(|e| e.to_string())?)
-            .chain(scan(&old.join("Shoals 8")).map_err(|e| e.to_string())?)
-            .chain(scan(&old.join("Shoals 7")).map_err(|e| e.to_string())?)
-            .chain(scan(&old.join("Shoals 6")).map_err(|e| e.to_string())?)
-            .chain(scan(&old.join("Shoals 5")).map_err(|e| e.to_string())?)
-            .chain(scan(&old.join("Shoals 4")).map_err(|e| e.to_string())?)
-            .chain(scan(old).map_err(|e| e.to_string())?)
-        {
-            if !out.iter().any(|other| other.id == s.id) {
-                out.push(s)
+    let mut out = vec![];
+    let mut seen = BTreeSet::new();
+    for root in roots(&directory()?) {
+        for save in scan(&root).map_err(|e| e.to_string())? {
+            if seen.insert(save.id.clone()) {
+                out.push(save);
             }
         }
-        out.sort_by_key(|s| (Reverse(s.favorite), Reverse(s.updated)));
     }
+    out.sort_by_key(|s| (Reverse(s.favorite), Reverse(s.updated)));
     Ok(out)
 }
 pub fn imported(id: &str) -> bool {
@@ -738,7 +663,7 @@ mod tests {
         let mut copy = new(s.spec, s.name.clone(), s.cam);
         commit(&d.0, &mut copy).unwrap();
         assert_eq!(scan(&d.0).unwrap().len(), 2);
-        s.spec.generator = 6;
+        s.spec.generator = crate::island::world::DEFAULT.generator + 1;
         let unknown = encode(&s);
         fs::write(d.file(&s, "json"), &unknown).unwrap();
         assert!(read_slot(&d.0, &s.id).is_err());
@@ -786,6 +711,25 @@ mod tests {
         assert_eq!(data(&saved), data(&winner));
         let backup = decode(&fs::read(d.file(&s, "bak")).unwrap(), &s.id).unwrap();
         assert_eq!(data(&backup), data(&s));
+    }
+    #[test]
+    fn animal_payloads_are_optional_and_independent() {
+        let d = Folder::new();
+        let mut s = sample();
+        s.wildlife = json!({"animals":[[1,2,3]],"seed":s.spec.seed});
+        let older = data(&s);
+        assert!(older.get("herds").is_none());
+        assert!(older.get("colonies").is_none());
+        commit(&d.0, &mut s).unwrap();
+        let before = data(&s);
+        s.herds = json!({"id":s.id,"records":[[18446744073709551615u64,42]]});
+        s.colonies = json!({"id":s.id,"rooms":[[[1,2,3]]]});
+        commit(&d.0, &mut s).unwrap();
+        assert_eq!(data(&read_slot(&d.0, &s.id).unwrap()), data(&s));
+        assert_eq!(
+            data(&decode(&fs::read(d.file(&s, "bak")).unwrap(), &s.id).unwrap()),
+            before
+        );
     }
     #[test]
     fn old_preferences_are_hints_only() {

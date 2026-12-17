@@ -410,7 +410,319 @@ impl Field {
     // Wind-cut stacks rise in clusters, matching the broken tops of the
     // coastal spurs. The undercut and balcony geometry participates in
     // collision and inside-solid checks like every other closed volume.
+
+    // Where a ridge falls into the sea, joint planes carry through the
+    // whole headland. Wave action opens notches at the high water line and
+    // breaks individual beds off into an apron of tumbled slabs.
+    fn ridge_beds(&mut self, m: atoll::Island) {
+        let flank = upland::anchor(m, 2).z.signum();
+        let salt = self.geo.salt ^ (m.id as u32).wrapping_mul(0x73cd7ac9);
+        let mut sequence = Rng::new(key(m.seed, 0x535452494b45, m.id as i32, 0, 0));
+        let vein = sequence.range(-0.18, 0.19);
+        let interval = sequence.range(1.44, 3.74);
+        let load = sequence.range(0.07, 0.35);
+        let slab = sequence.range(0.4, 1.0);
+        let dark = vec3(0.24, 0.27, 0.31);
+        let pale = vec3(0.68, 0.58, 0.425);
+        let pigment = dark.lerp(pale, sequence.range(0.26, 0.91));
+        let trails = [upland::trail(m, 6), upland::trail(m, 7)];
+        let mut chain: Vec<Vec3> = Vec::new();
+        let mut angle = 0.207f32;
+        let mut group = 0;
+        while angle < 0.912 {
+            let mut rng = Rng::new(key(m.seed, 0x4c414d494e41, group, m.id as i32, 0));
+            let outward = -m.a * angle.cos() + m.b * (flank * angle.sin());
+            let along = Vec3::Y.cross(outward);
+            angle += rng.range(0.031, 0.072);
+            group += 1;
+            let mut d = m.extent() - 4.;
+            let sample = |f: &Self, p: Vec3| f.sample(p.x, p.z, f.ground_end);
+            while d > 63.2 && sample(self, m.o + outward * d) < 0.45 {
+                d -= 0.44;
+            }
+            let base = m.o + outward * d;
+            let uphill = sample(self, base - outward * 3.7);
+            if d < 63.3 || uphill < 3.5 || chain.iter().any(|&p| p.distance_squared(base) < 8.) {
+                continue;
+            }
+            chain.push(base);
+            let angle_offset = rng.range(-0.48, 0.48);
+            let face = outward * angle_offset.cos() + along * angle_offset.sin();
+            let side = Vec3::Y.cross(face);
+            let crest = uphill * rng.range(0.7, 1.10);
+            let length = rng.range(2.58, 4.24);
+            let width = rng.range(1.47, 2.81);
+            let dip = rng.range(-0.34, 0.34);
+            let beds = 3 + rng.below(5);
+            for i in 0..beds {
+                // Alternating blocks recede down the face. The tail of
+                // each group broadens where the talus reaches the shallows.
+                let w = match i {
+                    0 => 1.,
+                    1 | 2 => rng.range(0.45, 0.78),
+                    _ => rng.range(0.23, 0.58),
+                };
+                let drift = if i == 0 {
+                    0.
+                } else {
+                    rng.range(0.45, 1.18) * if i % 2 == 0 { -1. } else { 1. }
+                };
+                let advance = if i == 0 {
+                    0.31
+                } else {
+                    rng.range(0.2, 1.65) + (1. - w) * 4.7
+                };
+                let q = base + side * length * drift + face * advance;
+                let floor = sample(self, q);
+                if !(-29.0..3.9).contains(&floor) {
+                    continue;
+                }
+                let radius = width * w;
+                let span = length * w * if i > 0 { rng.range(0.75, 1.16) } else { 1. };
+                // Never reach across the mouth of a channel or push a
+                // balcony into a switchback when the ridge is very narrow.
+                let (uq, vq) = m.local(q);
+                let center = vec3(uq, 0., vq);
+                let clearance = (6.0 + 0.43 * span).max(1.35 * span + 2.35);
+                if trails.iter().any(|trail| {
+                    trail.windows(2).any(|pair| {
+                        let delta = (pair[1] - pair[0]).with_y(0.);
+                        let offset = (center - pair[0]).with_y(0.);
+                        let t =
+                            (offset.dot(delta) / delta.length_squared().max(1.0e-5)).clamp(0., 1.);
+                        (offset - t * delta).length_squared() < clearance * clearance
+                    })
+                }) {
+                    continue;
+                }
+                let mut safe = true;
+                for j in 0..=12 {
+                    let a = TAU * j as f32 / 12.;
+                    let point = if j == 12 {
+                        q
+                    } else {
+                        q + 1.38 * (face * radius * a.cos() + side * span * a.sin())
+                    };
+                    let (u, v) = m.local(point);
+                    if (v - m.stream(u)).abs() < 8.1
+                        || upland::reserve(m, u, v)
+                        || m.margin(u, v) < 5.9
+                    {
+                        safe = false;
+                        break;
+                    }
+                }
+                if !safe {
+                    continue;
+                }
+                let toe = floor - radius - 1.65;
+                let summit = (crest * w * if i == 0 { 1. } else { rng.range(0.24, 1.08) })
+                    .max(floor + radius * 0.8);
+                let offset = rng.sym() * 0.27;
+                let cant = side * rng.sym() * 0.47 - face * load * radius;
+                let notch = rng.range(0.07, 0.31);
+                // Include the superelliptic corners, erosion and overhang
+                // before committing an exposed bed to the walking mesh.
+                let reach = 1.89 * span.max(radius) + cant.length() + 0.57;
+                if self.necropolis.iter().any(|s| s.guard_radius(q, reach)) {
+                    continue;
+                }
+                let start = self.v.len() as u32;
+                let rows = ((summit - toe) * 3.1).clamp(12., 69.) as u32;
+                let cols = if i == 0 { 28 } else { 16 };
+                // Superellipse cross sections produce broad fractured faces.
+                // Rotate the bedding relative to each exposed block.
+                for row in 0..=rows {
+                    let t = row as f32 / rows as f32;
+                    let h = lerp(toe, summit, t);
+                    let z = h + (q - m.o).dot(m.b) * vein;
+                    let lamina = (z / interval + offset + 0.09 * (z * 0.67).cos()).rem_euclid(1.);
+                    let crack = ramp(0.22, 0., (lamina - 0.28).abs());
+                    let hard = ramp(0.31, 0.49, lamina) * ramp(1., 0.74, lamina);
+                    let exposure = ramp(1.2, 0., (h - 0.28).abs());
+                    let weathering = 1.11 - 0.22 * t - 0.18 * crack + 0.049 * hard
+                        - notch * exposure
+                        - 0.25 * ramp(0.88, 1., t);
+                    for j in 0..cols {
+                        let theta = TAU * (j as f32 / cols as f32);
+                        let (s, c) = theta.sin_cos();
+                        let oct = 1. / (c.powi(6) + s.powi(6)).powf(1. / 6.);
+                        let lip = noise(q.x + c * 1.2 + 0.16 * z, q.z + s * 1.23, 0.83, salt);
+                        let grain =
+                            noise(q.x + 0.28 * z + 1.42 * c, q.z + 1.52 * s, 1.52, salt ^ 37);
+                        let split =
+                            ramp(-0.36, 0.08, c) * ramp(0.24, 0., (s + 0.33 + 0.14 * grain).abs());
+                        let r = (weathering + 0.114 * lip + 0.08 * grain - 0.17 * split)
+                            * lerp(1., oct, slab);
+                        let dr = (face * radius * c + side * span * s) * r;
+                        let grade =
+                            vein * dr.dot(m.b) + dip * dr.dot(side) + 0.24 * grain + 0.21 * lip;
+                        let p = q + cant * t + dr + Vec3::Y * (h + grade);
+                        let wet = ramp(1.5, -0.6, p.y + lip * 0.37);
+                        let cap = ramp(0.72, 1., t) * ramp(0.69, 2.5, p.y);
+                        let patina = ramp(0.19, 0.74, lip * 0.3 + grain * 0.51 + cap);
+                        let color = pigment
+                            .lerp(stone(p), 0.37)
+                            .lerp(vec3(0.23, 0.30, 0.12), patina * 0.89)
+                            .lerp(vec3(0.17, 0.20, 0.216), wet * 0.83);
+                        let ao = (0.76 + 0.19 * t - 0.28 * crack - 0.25 * split - 0.14 * exposure)
+                            .clamp(0.28, 1.);
+                        self.push(
+                            p,
+                            color * (0.96 + 0.19 * hard + 0.13 * lip + 0.08 * grain),
+                            BASALT,
+                            ao,
+                        );
+                    }
+                }
+                for r in 0..rows {
+                    for j in 0..cols {
+                        let a = start + r * cols + j;
+                        let b = start + r * cols + (j + 1) % cols;
+                        self.quad(a, b, b + cols, a + cols);
+                    }
+                }
+                let cap = start + rows * cols;
+                // A central, sloping cap keeps the crown closed even if
+                // a joint splits the outer edge of the polygon.
+                let upper = self.v.len() as u32;
+                self.push(
+                    q + cant + Vec3::Y * (summit + 0.20),
+                    pigment.lerp(vec3(0.23, 0.30, 0.11), 0.73),
+                    BASALT,
+                    0.96,
+                );
+                self.push(q + Vec3::Y * toe, pigment, BASALT, 0.43);
+                for j in 0..cols {
+                    let k = (j + 1) % cols;
+                    self.face(upper, cap + j, cap + k);
+                    self.face(upper + 1, start + k, start + j);
+                }
+                self.finish(start);
+            }
+        }
+    }
+
+    // Basalt buttresses only grow on the exposed side of the high ridge.
+    // Trace back from the tide line towards the summit. Each group uses one
+    // set of inclined strata, with the tallest block welded into the wall.
+    fn headlands(&mut self, m: super::super::atoll::Island) {
+        let alpine = super::super::upland::anchor(m, 2).z.signum();
+        let sample = |f: &Self, q: Vec3| f.sample(q.x, q.z, f.ground_end);
+        for group in 0..16 {
+            let mut rng = Rng::new(key(m.seed, 0x434c49464653, group, m.id as i32, 0));
+            let angle = 0.213 + 0.043 * group as f32 + rng.sym() * 0.012;
+            let outward = -m.a * angle.cos() + m.b * (angle.sin() * alpine);
+            let across = Vec3::Y.cross(outward);
+            let mut reach = 77.;
+            while reach > 64. && sample(self, m.o + outward * reach) < 0.10 {
+                reach -= 0.42
+            }
+            let crest = sample(self, m.o + outward * (reach - 3.1));
+            if crest < 4.4 || reach < 64.3 {
+                continue;
+            }
+            let phase = rng.f32() * TAU;
+            let dip = rng.range(-0.23, 0.24);
+            let height = crest * rng.range(0.36, 0.92);
+            let density = 2 + rng.below(4);
+            for tier in 0..density {
+                let shaft = tier == 0;
+                let step = if shaft { 0.28 } else { rng.range(0.9, 4.3) };
+                let shift = if shaft { 0. } else { rng.range(-2.5, 2.5) };
+                let q = m.o + outward * (reach + step) + across * shift;
+                let floor = sample(self, q);
+                if floor < -24. || floor > 4.4 {
+                    continue;
+                }
+                let w = if shaft {
+                    rng.range(1.54, 2.49)
+                } else {
+                    rng.range(0.61, 1.36)
+                };
+                let h = if shaft {
+                    height
+                } else {
+                    height * rng.range(0.13, 0.61)
+                };
+                let y0 = floor - 2.8 - w;
+                let tall = h - y0;
+                let aspect = rng.range(0.73, 1.31);
+                let tilt = outward * (0.24 - step * 0.17) + across * rng.sym() * 0.41;
+                let shade = rng.range(0.82, 1.18);
+                let start = self.v.len() as u32;
+                let (rows, cols) = if shaft { (37, 26) } else { (20, 18) };
+                let bite = rng.range(0.12, 0.24);
+                let reach = 1.97 * w * aspect.max(1.) + tilt.length() + 0.52;
+                if self.necropolis.iter().any(|s| s.guard_radius(q, reach)) {
+                    continue;
+                }
+                for i in 0..=rows {
+                    let t = i as f32 / rows as f32;
+                    let y = y0 + t * tall;
+                    let radius = (1.18 - 0.29 * t)
+                        * (1. - 0.46 * ramp(0.87, 1., t))
+                        * (1. - bite * ramp(1.37, 0., y.abs()));
+                    for j in 0..cols {
+                        let theta = TAU * j as f32 / cols as f32;
+                        let (s, c) = theta.sin_cos();
+                        let level = y + (shift + w * s) * dip;
+                        let line = (level * 2.27 + phase).sin();
+                        let strata = 0.125 * line + 0.064 * (level * 3.9 - phase).cos();
+                        let flake = noise(c + q.x, level * 0.42 - s + q.z, 1.03, self.geo.salt);
+                        let oct = 1. / (c.powi(6) + s.powi(6)).powf(1. / 6.);
+                        let radial =
+                            (radius + strata + 0.072 * flake + 0.062 * (5. * theta + phase).cos())
+                                .max(0.14)
+                                * oct
+                                * w;
+                        let dr = (outward * c + across * s * aspect) * radial;
+                        let p = q
+                            + dr
+                            + tilt * t
+                            + Vec3::Y * (y + dip * (shift + dr.dot(across)) + 0.19 * flake);
+                        let salt = ramp(3., -0.8, p.y);
+                        let green =
+                            ramp(0.14, 0.8, flake + 0.12 * line + 0.32 * t) * ramp(0.5, 4., p.y);
+                        let rock = stone(p)
+                            .lerp(vec3(0.62, 0.48, 0.33), 0.24)
+                            .lerp(vec3(0.175, 0.285, 0.092), green * 0.83)
+                            .lerp(vec3(0.21, 0.22, 0.24), salt * 0.47);
+                        self.push(
+                            p,
+                            rock * (shade * (1. + 0.13 * line + 0.18 * flake)),
+                            BASALT,
+                            (0.6 + 0.33 * t + 0.08 * line).min(1.),
+                        );
+                    }
+                }
+                for i in 0..rows {
+                    for j in 0..cols {
+                        let a = start + i * cols + j;
+                        let b = start + i * cols + (j + 1) % cols;
+                        self.quad(a, b, b + cols, a + cols);
+                    }
+                }
+                let cap = start + rows * cols;
+                for j in 1..cols - 1 {
+                    self.face(start, start + j + 1, start + j);
+                    self.face(cap, cap + j, cap + j + 1);
+                }
+                self.finish(start);
+            }
+        }
+    }
+
     pub(super) fn stacks(&mut self) {
+        if self.geo.generator >= 9 {
+            for m in atoll::islands_for(self.geo.seed, self.geo.generator) {
+                if m.modern {
+                    self.ridge_beds(m);
+                } else {
+                    self.headlands(m);
+                }
+            }
+        }
         let region = self.geo.region;
         for (k, isle) in region.isles.iter().copied().enumerate() {
             if isle.height < 0. {
@@ -430,6 +742,11 @@ impl Field {
                     if x.abs() < 102. && z.abs() < 87. || z > 147. || x.abs().max(z.abs()) > 193. {
                         continue;
                     }
+                    if self.geo.generator >= 6
+                        && super::super::atoll::near(self.geo.seed, x, z).is_some()
+                    {
+                        continue;
+                    }
                     let y = self.sample(x, z, self.ground_end);
                     if !(-20.0..6.0).contains(&y) {
                         continue;
@@ -440,6 +757,14 @@ impl Field {
                     let shade = rng.range(0.69, 1.05);
                     let phase = rng.f32() * TAU;
                     let lean = vec3(rng.sym(), 0., rng.sym()) * width * 0.53;
+                    // Stacks rise from the seabed after the temple is
+                    // excavated. Test their full base flare and lean, even
+                    // if the axis misses every chamber and bridge.
+                    let reach = 2.12 * width * axis.max_element() + lean.length() + 0.47;
+                    let base_point = vec3(x, y, z);
+                    if self.necropolis.iter().any(|s| s.guard_radius(base_point, reach)) {
+                        continue;
+                    }
                     let base = self.v.len() as u32;
                     let (rows, cols) = (49u32, 48u32);
                     for i in 0..=rows {

@@ -40,7 +40,7 @@ pub(super) fn sand(m: &mut Mesh) {
         *item
     };
     for v in &mut m.vtx {
-        if !(-19.0..=3.).contains(&v.p[1]) || v.mat > 1.001 {
+        if !(-19.0..=3.).contains(&v.p[1]) || v.mat > 1.001 || v.motion[1] <= -19. {
             continue;
         }
         let q = vec2(v.p[0], v.p[2]) * 0.5 - min;

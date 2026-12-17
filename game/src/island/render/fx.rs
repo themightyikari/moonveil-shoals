@@ -33,59 +33,15 @@ pub fn restore() {
             "--island-review" | "--island-smoke" | "--island-film"
         )
     });
-    let pref = if testing {
+    // A fresh profile starts with interpolated frames. Don't inherit RT from older builds.
+    let pref = if testing && !std::env::args().any(|s| s == "--workshop-smoke") {
         0
     } else {
         library::directory()
             .ok()
-            .and_then(|p| {
-                let file = "tempest-render.txt";
-                std::fs::read_to_string(p.join(file)).ok().or_else(|| {
-                    if std::env::var_os("MOONVEIL_WORLD_DIR").is_some() {
-                        return None;
-                    }
-                    std::fs::read_to_string(p.parent()?.join("Shoals 16").join(file))
-                        .ok()
-                        .or_else(|| {
-                            std::fs::read_to_string(p.parent()?.join("Shoals 15").join(file)).ok()
-                        })
-                        .or_else(|| {
-                            std::fs::read_to_string(p.parent()?.join("Shoals 14").join(file)).ok()
-                        })
-                        .or_else(|| {
-                            std::fs::read_to_string(p.parent()?.join("Shoals 13").join(file)).ok()
-                        })
-                        .or_else(|| {
-                            std::fs::read_to_string(p.parent()?.join("Shoals 12").join(file)).ok()
-                        })
-                        .or_else(|| {
-                            std::fs::read_to_string(p.parent()?.join("Shoals 11").join(file)).ok()
-                        })
-                        .or_else(|| {
-                            std::fs::read_to_string(p.parent()?.join("Shoals 10").join(file)).ok()
-                        })
-                        .or_else(|| {
-                            std::fs::read_to_string(p.parent()?.join("Shoals 9").join(file)).ok()
-                        })
-                        .or_else(|| {
-                            std::fs::read_to_string(p.parent()?.join("Shoals 8").join(file)).ok()
-                        })
-                        .or_else(|| {
-                            std::fs::read_to_string(p.parent()?.join("Shoals 7").join(file)).ok()
-                        })
-                        .or_else(|| {
-                            std::fs::read_to_string(p.parent()?.join("Shoals 6").join(file)).ok()
-                        })
-                        .or_else(|| {
-                            std::fs::read_to_string(p.parent()?.join("Shoals 5").join(file)).ok()
-                        })
-                        .or_else(|| {
-                            std::fs::read_to_string(p.parent()?.join("Shoals 4").join(file)).ok()
-                        })
-                })
-            })
+            .and_then(|p| std::fs::read_to_string(p.join("tempest-render.txt")).ok())
             .and_then(|s| s.trim().parse::<u32>().ok())
-            .unwrap_or(RT)
+            .unwrap_or(FG)
     };
     ENABLED.store(pref & 7, Relaxed);
 }

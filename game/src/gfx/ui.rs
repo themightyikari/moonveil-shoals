@@ -307,6 +307,10 @@ impl Painter {
         self.text(x, y, px, bold, color, text)
     }
 
+    pub fn wood(&mut self,x:f32,y:f32,w:f32,h:f32,radius:f32,color:Color){
+        let (hw,hh,p)=(w*0.5,h*0.5,1.);
+        self.quad([x-p,y-p,x+w+p,y+h+p],[-hw-p,-hh-p,hw+p,hh+p],lin(color),[-1.,radius,hw,hh],None);
+    }
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: Color) {
         let (hw, hh) = (w * 0.5, h * 0.5);
         // Kenar yumuşatması için bir piksel dışa taşır.

@@ -52,6 +52,38 @@ fn shell_normal(n:vec3<f32>,dx:vec3<f32>,dy:vec3<f32>,rise:vec2<f32>,px:f32)->ve
     return normalize(n-grad*inverseSqrt(1.1+5.3*dot(grad,grad)));
 }
 
+// Relief measured in fractions of the animal's length. Stay in bind space
+// so fur and scars turn with the head, even when the jaw is open.
+fn visitor_relief(i:VOut,px:f32)->f32{
+    let m=round(i.uv.x);
+    if px>.014 || (m!=0. && m!=1. && m!=8. && m!=9. && m!=10.) {return 0.;}
+    let k=round(i.part-16.);
+    let p=i.aux;
+    let side=vec2<f32>(p.x,p.y+.54*abs(p.z));
+    let seed=i.identity.x;
+    let detail=1.-smoothstep(.0017,.014,px);
+    let pore=hide_noise(side*vec2<f32>(4.7,7.9)+seed,px*7.9);
+    if k<2. {
+        let damp=select(.00083,.00042,k==1.);
+        let coat=side+vec2<f32>(.007*pore.x,.024*cos(p.x*7.9)+.003*pore.z);
+        let shafts=hide_noise(coat*vec2<f32>(3.9,23.)+seed,px*23.);
+        return damp*detail*(shafts.b-.5+.52*(pore.r-.5));
+    }
+    if k==2. {
+        let keel=sin(534.*(p.y-.08*p.x)+1.7*pore.g);
+        return .00019*detail*(.53*keel+pore.b-.5);
+    }
+    if k==3. {
+        let cell=tessera(vec2<f32>(p.x+.47*abs(p.z),p.y+.76*abs(p.z))*29.1+
+                         .18*hide_noise(vec2<f32>(p.x+.47*abs(p.z),p.y+.76*abs(p.z))*vec2<f32>(5.3,7.9)+seed*.41,px*8.3).rb+seed);
+        let crest=1.-smoothstep(.03,.235,length(cell.xy));
+        let moat=1.-smoothstep(.022,.14,cell.z);
+        return .00193*detail*(crest-.48*moat);
+    }
+    let wrinkle=sin(209.*p.x+2.3*sin(p.z*67.+pore.b)+pore.r*.86);
+    return detail*(.00067*wrinkle+.00046*(pore.g-.5));
+}
+
 fn chelonian(i:VOut,px:f32)->ShellFinish{
     let kind=round(i.part-16.);
     let hawk=kind==6.;
@@ -85,6 +117,10 @@ fn chelonian(i:VOut,px:f32)->ShellFinish{
             let ridge=pow(abs(cos(10.5*p.z/.208)),14.);
             paint+=vec3<f32>(.067,.085,.114)*ridge;
             h=.0024*ridge;
+            let streak=hide_noise(vec2<f32>(p.x,p.z)*vec2<f32>(1.7,7.8)+seed,px*7.8);
+            let freckles=smoothstep(.56,.76,streak.r+.14*warp);
+            paint+=vec3<f32>(.085,.13,.17)*freckles*grown;
+            h+=.0007*(streak.b-.5)*micro;
         }
         return ShellFinish(paint,h+grit*.00078*micro,.31);
     }
@@ -151,7 +187,11 @@ fn chelonian(i:VOut,px:f32)->ShellFinish{
         paint=mix(paint,ivory,.055+.21*bevel+.073*smoothstep(.83,1.21,r));
         if border {paint=mix(paint,ivory,.09+.18*striae+.09*stain.b);}
         paint=mix(paint,umber*.44,seam*.89*grown);
-        h=grown*(.0035*bevel-.0051*seam+.0016*amber)+micro*(grit*.00035+age*.00041);
+        let ridge=pow(age,5.)*micro;
+        let rays=smoothstep(.54,.81,striae*(.72+.49*stain.r))*micro;
+        paint*=1.+.17*rays-.25*ridge;
+        paint+=honey*.078*rays*(1.-seam);
+        h=grown*(.0035*bevel-.0051*seam+.0016*amber)+micro*(grit*.00035+age*.00041)-.00077*ridge+.00042*rays;
         sheen=.17+.18*amber-.095*seam*grown;
     }else if m==0. || m==9. {
         let flipper=m==9.;
@@ -261,6 +301,20 @@ fn reef_hide(i:VOut,base:vec3<f32>,n:vec3<f32>,v:vec3<f32>,px:f32,fin:bool)->Fis
         let film=vec3<f32>(.47,.73,.91)+vec3<f32>(.18,.18,.09)*cos(vec3<f32>(1.,3.,4.)+light*8.+rnd.z*4.);
         let sheen=plate*highlight*(.024+.19*light+.098*strength);
         paint+=film*sheen+rim*(.042*ice+.07*base);
+        // Overlapping translucent posterior margins and small growth rings.
+        let closeScale=plate*(1.-smoothstep(.065,.24,size));
+        let etching=sin(a*33.+.8*tissue)*closeScale;
+        let edgeTint=mix(ice,gold,.15+.57*salt.g);
+        paint*=1.+.081*etching-.12*closeScale*edge;
+        paint+=edgeTint*closeScale*foil*(.031+.118*light);
+        bump.x+=.036*etching;
+        // Reuse the gill cover curve from the species' breathing mesh.
+        let ys=cos(h*PI);
+        let lip=u-S.anatomy.y+.055*(ys-.05)*(ys-.05);
+        let cheek=fine*smoothstep(-.86,-.57,ys)*(1.-smoothstep(.42,.67,ys));
+        let rimLip=exp(-16400.*(lip+.011)*(lip+.011))*cheek;
+        paint+=rimLip*edgeTint*(.068+.14*light);
+        bump.x+=.09*rimLip;
         if id==0. {
             let pin=exp(-90.*line*line)*body;
             paint+=pin*(.19+.27*light)*mix(ice,vec3<f32>(.51,.88,.49),broad.r);
@@ -315,6 +369,12 @@ fn reef_hide(i:VOut,base:vec3<f32>,n:vec3<f32>,v:vec3<f32>,px:f32,fin:bool)->Fis
         let nose=(1.-smoothstep(.022,.084,u))*smoothstep(.19,.43,h);
         let pores=smoothstep(.631,.76,salt.b+.16*grain);
         paint*=1.-.37*nose*pores;
+        let pits=tessera(q*vec2<f32>(124.,46.)+offset);
+        let radius=length(pits.xy);
+        let snout=nose*fine*smoothstep(.49,.91,pits.w);
+        paint*=1.-.58*snout*(1.-smoothstep(.074,.217,radius));
+        paint+=ice*.083*snout*(1.-smoothstep(.02,.088,abs(radius-.25)));
+        bump+=pits.xy*snout*max(0.,.42-radius);
         let mark=(h-.35+.77*(u-.42)+.24*seed-.18+.004*wash);
         let slash=exp(-mark*mark*1421.-170.*(u-.43)*(u-.43));
         paint+=ice*slash*pow(.5+.5*cos(mark*523.),8.)*age*select(.095,.22,id==12.)*fine;
@@ -325,6 +385,10 @@ fn reef_hide(i:VOut,base:vec3<f32>,n:vec3<f32>,v:vec3<f32>,px:f32,fin:bool)->Fis
         paint*=1.+.19*wash+.24*tissue+.28*grain*grainy;
         paint+=ice*(.021*exp(-28.*cut)+.083*pore*grainy);
         bump=.164*grainy*(fleck.rg-.5);
+        let rosette=tessera(q*vec2<f32>(18.,13.)+offset+.19*broad.gb);
+        let wing=grainy*smoothstep(.53,.86,rosette.w);
+        let d=length(rosette.xy);
+        paint+=ice*wing*(.15*(1.-smoothstep(.057,.21,d))+.09*(1.-smoothstep(.0,.064,abs(d-.23))));
     }else{
         let gloss=1.-smoothstep(.001,.012,px);
         let fold=sin(h*242.+9.*u+3.4*wash+.5*tissue);
@@ -336,6 +400,9 @@ fn reef_hide(i:VOut,base:vec3<f32>,n:vec3<f32>,v:vec3<f32>,px:f32,fin:bool)->Fis
         if id==9. {
             let throat=smoothstep(.56,.77,h)*(1.-smoothstep(.18,.57,u));
             paint*=1.-.184*throat*gloss*(.5+.5*fold);
+            let pleat=cos(h*242.+9.*u+3.4*wash+.5*tissue);
+            bump.y+=.166*pleat*throat*gloss;
+            paint+=ice*.051*throat*gloss*max(0.,pleat);
             let patchy=smoothstep(.51,.74,broad.g+.24*tissue+.12*grain);
             paint+=vec3<f32>(.063,.092,.128)*patchy;
         }else{
@@ -345,6 +412,9 @@ fn reef_hide(i:VOut,base:vec3<f32>,n:vec3<f32>,v:vec3<f32>,px:f32,fin:bool)->Fis
             paint+=ice*flecked*along*age*weathered;
             let shadow=exp(-216.*(h-.61-.052*sin(u*6.))*(h-.61-.052*sin(u*6.)));
             if dolphin {paint*=1.-.14*shadow;}
+            let curl=h-.42+.58*(u-.58)+.087*seed+.003*wash;
+            let rake=exp(-720.*curl*curl-406.*(u-.58)*(u-.58))*pow(.5+.5*cos(curl*414.),9.);
+            paint+=ice*fine*age*rake*select(.061,.13,dolphin);
         }
     }
     return FishFinish(max(vec3<f32>(0.),mix(base,paint,near)),bump*near);

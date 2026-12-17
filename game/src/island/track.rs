@@ -44,7 +44,7 @@ impl Track {
             stream
                 .flush()
                 .map_err(|e| format!("Swim path save failed ({e})"))?;
-            return Ok("Saved to Videos / Moonveil / Shoals 17".into());
+            return Ok("Saved to Videos / Moonveil / Shoals 24".into());
         }
         let mut stream = create_stream().map_err(|e| format!("Can't create swim path ({e})"))?;
         stream
@@ -125,7 +125,16 @@ pub fn recorded_world(path: &Path) -> Option<world::Spec> {
         && (spec == world::LEGACY
             || (matches!(
                 (spec.generator, spec.revision),
-                (2, 2) | (3, 3) | (4, 4) | (5, 5)
+                (2, 2)
+                    | (3, 3)
+                    | (4, 4)
+                    | (5, 5)
+                    | (6, 6)
+                    | (7, 7)
+                    | (8, 8)
+                    | (9, 9)
+                    | (10, 10)
+                    | (11, 11)
             ) && spec.relief <= 2)))
         .then_some(spec)
 }
@@ -133,6 +142,13 @@ pub fn latest() -> Result<Vec<Camera>, String> {
     let active = world::active();
     let folder = videos().map_err(|e| e.to_string())?.join("Moonveil");
     let file = [
+        folder.join("Shoals 24"),
+        folder.join("Shoals 23"),
+        folder.join("Shoals 22"),
+        folder.join("Shoals 21"),
+        folder.join("Shoals 20"),
+        folder.join("Shoals 19"),
+        folder.join("Shoals 18"),
         folder.join("Shoals 17"),
         folder.join("Shoals 16"),
         folder.join("Shoals 15"),
@@ -160,7 +176,7 @@ pub fn latest() -> Result<Vec<Camera>, String> {
     load(&file)
 }
 fn create_stream() -> io::Result<BufWriter<File>> {
-    let folder = videos()?.join("Moonveil").join("Shoals 17");
+    let folder = videos()?.join("Moonveil").join("Shoals 24");
     fs::create_dir_all(&folder)?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -224,7 +240,13 @@ pub(super) fn write_frame(stream: &mut impl Write, cam: Camera) -> io::Result<()
         cam.rain,
         cam.band,
         cam.day,
-        if cam.float { 1. } else { 0. },
+        if cam.motion.foot {
+            2.
+        } else if cam.float {
+            1.
+        } else {
+            0.
+        },
     ];
     let mut row = [0u8; ROW];
     for (chunk, n) in row.chunks_exact_mut(4).zip(fields) {
@@ -278,7 +300,7 @@ fn read_frames(mut source: impl Read, count: usize) -> Result<Vec<Camera>, Strin
             || pitch.abs() >= std::f32::consts::FRAC_PI_2
             || !(0.0..=1.).contains(&rain)
             || !(0.0..=1.).contains(&day)
-            || !(float == 0. || float == 1.)
+            || !(float == 0. || float == 1. || float == 2.)
         {
             return Err("Invalid camera in swim path".into());
         }
@@ -301,6 +323,7 @@ fn read_frames(mut source: impl Read, count: usize) -> Result<Vec<Camera>, Strin
                 return Err("Invalid water transition".into());
             }
         }
+        motion.foot = float == 2.;
         frames.push(Camera {
             eye: Vec3::new(x, y, z),
             yaw,
@@ -333,6 +356,7 @@ mod tests {
         );
         for s in [
             world::DEFAULT,
+            world::V10,
             world::V2,
             world::LEGACY,
             world::Spec {

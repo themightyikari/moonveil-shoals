@@ -5,6 +5,9 @@ const UP: u16 = 1;
 const DOWN: u16 = 2;
 const LEFT: u16 = 4;
 const RIGHT: u16 = 8;
+// Two unused button bits carry debounced analog trigger edges.
+const LT: u16 = 1024;
+const RT: u16 = 2048;
 const MENU: u16 = 16;
 const VIEW: u16 = 32;
 const LS: u16 = 64;
@@ -86,6 +89,9 @@ pub(super) struct Gamepad {
     slot: Option<u32>,
     next: Option<Instant>,
     previous: u16,
+    sprint: bool,
+    striking: Option<Instant>,
+    rotated: bool,
     ready: bool,
     direction: u16,
     repeat: Option<Instant>,
@@ -99,6 +105,9 @@ impl Gamepad {
     pub(super) fn release(&mut self) {
         self.motion = Motion::default();
         self.previous = 0;
+        self.striking = None;
+        self.sprint = false;
+        self.rotated = false;
         self.ready = false;
         self.direction = 0;
         self.repeat = None;
@@ -189,19 +198,237 @@ fn navigate(hits: &[Hit], cur: Vec2, way: u16) -> Option<Vec2> {
 impl Pilot {
     fn controller(&mut self, raw: Raw, window: &Window, now: Instant) -> bool {
         let prev = self.menu;
-        let edge = self.pad.edges(raw.buttons);
+        let mut held = raw.buttons & !(LT | RT);
+        for (bit, value) in [(LT, raw.lt), (RT, raw.rt)] {
+            if value
+                >= if self.pad.previous & bit != 0 {
+                    65
+                } else {
+                    128
+                }
+            {
+                held |= bit
+            }
+        }
+        let edge = self.pad.edges(held);
         self.pad.motion = Motion::default();
         if self.book.busy() {
+            self.pad.striking = None;
             return false;
         }
-        let m = raw.motion();
-        let moving = m.swim != Vec2::ZERO || m.lift != 0.;
+        let mut m = raw.motion();
+        m.look *= 0.60 + 0.2 * self.desk.sensitivity as f32;
+        if self.desk.invert {
+            m.look.y = -m.look.y
+        }
+        let has = |b: u16| edge & b != 0;
+        let down = |b: u16| held & b != 0;
+        let layout = self.desk.layout;
+        let classic = layout == 2;
+        let jump = if classic { B } else { A };
+        let plan = if classic { A } else { B };
+        let deep = self.book.current.spec.generator >= 5;
+        let builder = self.book.current.spec.generator >= 10;
         let looking = m.look != Vec2::ZERO;
-        if edge != 0 || moving || looking {
+        if edge != 0 || m.swim != Vec2::ZERO || looking {
             self.pad.active = true
         }
-        let deep = self.book.current.spec.generator >= 5;
-        let has = |b: u16| edge & b != 0;
+        if self.desk.sheet.is_some() {
+            self.pad.striking = None;
+            self.pad.sprint = false;
+            let plans = self.desk.sheet == Some(dashboard::Sheet::Plans);
+            if plans {
+                m.lift = 0.;
+                m.fast = false;
+                self.pad.motion = m;
+                if has(LT | RT) {
+                    self.workshop.turn = (self.workshop.turn + if has(LT) { 3 } else { 1 }) % 4
+                }
+            }
+            let way = self
+                .pad
+                .nav(held, if plans { Vec2::ZERO } else { m.swim }, now);
+            if has(MENU) {
+                self.sheet(None)
+            } else if has(B) || has(Y) && self.desk.sheet == Some(dashboard::Sheet::Bag) {
+                self.desk_action(dashboard::Cmd::Back, window)
+            } else if has(LB | RB) {
+                self.desk.cycle(if has(LB) { -1 } else { 1 })
+            } else if has(A) {
+                self.desk_action(dashboard::Cmd::Row(self.desk.focus), window)
+            } else if way != 0 {
+                self.desk.move_by(
+                    i32::from(way & RIGHT != 0) - i32::from(way & LEFT != 0),
+                    i32::from(way & DOWN != 0) - i32::from(way & UP != 0),
+                )
+            }
+            return edge != 0 || way != 0;
+        }
+        if !self.workshop.open || prev != Menu::None || has(MENU | Y | plan) {
+            self.pad.striking = None
+        }
+        if prev == Menu::None && !has(MENU) && builder {
+            let equipped = self.workshop.open;
+            let hand = !equipped || homestead::hand(self.workshop.tool);
+            let combat = equipped && self.workshop.tool == 36;
+            if has(jump) {
+                self.workshop.controls.jump_queue = 0.15;
+            }
+            if has(UP) {
+                self.camera_mode();
+                return true;
+            }
+            if hand && has(RS) {
+                self.target();
+                return true;
+            }
+            if hand
+                && self.cam.motion.foot
+                && (has(LB) && !classic || combat && has(plan) && !down(VIEW))
+            {
+                self.dodge(m.swim);
+                self.pad.motion = m;
+                return true;
+            }
+            if combat && has(plan) && down(VIEW) {
+                self.desk_action(dashboard::Cmd::Plans, window);
+                return true;
+            }
+            if has(Y) {
+                self.desk_action(dashboard::Cmd::Inventory, window);
+                return true;
+            }
+            if has(X) && !down(VIEW) && (self.workshop.open || self.prompt().is_some()) {
+                self.build_action(Build::Interact);
+                return true;
+            }
+            if (has(X) && down(VIEW)) || (has(DOWN) && self.workshop.open && self.cam.motion.foot) {
+                self.pad.sprint = false;
+                self.build_action(Build::Toggle);
+                return true;
+            }
+            if has(plan) {
+                if classic
+                    && !self.workshop.open
+                    && construction::gate_in_reach(self.cam.eye, self.cam.dir())
+                {
+                    self.build_action(Build::Gate)
+                } else {
+                    self.desk_action(dashboard::Cmd::Plans, window)
+                }
+                return true;
+            }
+        }
+        if has(LS) && prev == Menu::None && !self.workshop.open {
+            self.pad.sprint = !self.pad.sprint
+        }
+        if m.swim.length_squared() < 0.015 && !has(LS) {
+            self.pad.sprint = false
+        }
+        m.fast = if classic {
+            down(LB) && !self.workshop.open
+        } else {
+            self.pad.sprint || down(LS) && !self.workshop.open
+        };
+        if self.workshop.open && prev == Menu::None && !has(MENU) {
+            if self.paused {
+                return false;
+            }
+            m.lift = if down(jump) {
+                1.
+            } else if down(DOWN) {
+                -1.
+            } else {
+                0.
+            };
+            let tool = self.workshop.tool;
+            let use_key = if classic || layout == 1 && homestead::hand(tool) {
+                RT
+            } else {
+                RB
+            };
+            let clear = if classic { RB } else { LB };
+            let mut repeat = false;
+            if !down(use_key) {
+                self.pad.striking = None
+            }
+            if classic && down(LT) {
+                if !self.pad.rotated && m.look.x.abs() > 0.46 {
+                    self.build_action(if m.look.x > 0. {
+                        Build::Turn
+                    } else {
+                        Build::Reverse
+                    });
+                    self.pad.rotated = true;
+                }
+                if m.look.x.abs() < 0.25 {
+                    self.pad.rotated = false
+                }
+                m.look = Vec2::ZERO;
+            } else {
+                self.pad.rotated = false
+            }
+            if has(VIEW) && tool != 36 {
+                self.action(Action::Book(Cmd::Save), window)
+            } else if has(X) {
+                self.build_action(Build::Gate)
+            } else if has(LEFT | RIGHT) {
+                let delta = if has(LEFT) { 9 } else { 1 };
+                self.build_action(Build::Tool(
+                    homestead::HOT[(homestead::HOT.iter().position(|&k| k == tool).unwrap_or(0)
+                        + delta)
+                        % 10],
+                ))
+            } else if has(LS | RS) {
+                self.build_action(Build::Snap(has(RS)))
+            } else if has(clear) && !homestead::hand(tool) {
+                self.build_action(Build::Clear)
+            } else if !classic && !homestead::hand(tool) && has(LT | RT) {
+                self.build_action(if has(LT) { Build::Reverse } else { Build::Turn })
+            } else if has(use_key)
+                || (tool == 36 && has(RT | RB))
+                || (layout == 1 && homestead::hand(tool) && has(RB))
+                || self.pad.striking.is_some_and(|t| now >= t)
+            {
+                repeat = self.pad.striking.is_some();
+                self.build_action(Build::Use);
+                self.pad.striking =
+                    if matches!(tool, 0..=3 | 34 | 36) && down(use_key) && (has(use_key) || repeat)
+                    {
+                        Some(
+                            now + Duration::from_millis(if tool == 0 {
+                                455
+                            } else if repeat {
+                                295
+                            } else {
+                                515
+                            }),
+                        )
+                    } else {
+                        None
+                    };
+            }
+            if !down(use_key) || has(LEFT | RIGHT | clear | VIEW | X) {
+                self.pad.striking = None
+            }
+            self.pad.motion = m;
+            return edge != 0 || repeat;
+        }
+        if down(jump) {
+            m.lift = 1.
+        } else if down(DOWN) && !self.cam.motion.foot {
+            m.lift = -1.
+        }
+        let moving = m.swim != Vec2::ZERO || m.lift != 0.;
+        if has(X)
+            && !classic
+            && prev == Menu::None
+            && builder
+            && construction::gate_in_reach(self.cam.eye, self.cam.dir())
+        {
+            self.build_action(Build::Gate);
+            return true;
+        }
         if has(MENU) {
             self.action(Action::Pause, window);
         } else if has(VIEW) {
@@ -259,17 +486,17 @@ impl Pilot {
             } else {
                 return false;
             }
-        } else if has(B) {
+        } else if has(B) && !builder {
             self.action(Action::Book(Cmd::Drift), window)
         } else if has(UP) {
             self.action(Action::Book(Cmd::Home), window)
-        } else if has(DOWN) {
+        } else if has(DOWN) && (!builder || self.cam.motion.foot) {
             self.action(Action::Panel(Menu::World), window)
         } else if has(LEFT) && deep {
             self.action(Action::Pursuit(false), window)
         } else if has(RIGHT) && deep {
             self.action(Action::Pursuit(true), window)
-        } else if has(LB) && deep {
+        } else if has(LB) && deep && !classic {
             self.action(Action::Moon(self.moon_stop, false), window)
         } else if has(RB) && deep {
             self.action(Action::Moon(0, true), window)
@@ -337,6 +564,165 @@ impl WindowState {
         if changed {
             self.w.request_redraw()
         }
+    }
+    pub(super) fn check_builder(&mut self) -> Result<(), String> {
+        let now = Instant::now();
+        let c = &mut self.ctrl;
+        let step = |c: &mut Pilot, buttons: u16, lt: u8, rt: u8, rx: i16| {
+            c.controller(
+                Raw {
+                    buttons,
+                    lt,
+                    rt,
+                    rx,
+                    ..Default::default()
+                },
+                &self.w,
+                now,
+            );
+        };
+        let tap = |c: &mut Pilot, b| {
+            step(c, b, 0, 0, 0);
+            step(c, 0, 0, 0, 0)
+        };
+        c.pad.release();
+        step(c, 0, 0, 0, 0);
+        let saved = c.desk.layout;
+        let restore_tool = c.workshop.tool;
+        for layout in 0..3 {
+            tap(c, MENU);
+            if !c.paused || c.desk.sheet != Some(dashboard::Sheet::Pause) {
+                return Err("Menu did not pause".into());
+            }
+            let before = c.cam.eye;
+            c.tick(0.1, &self.render.blocks);
+            if c.cam.eye != before {
+                return Err("Pause moved player".into());
+            }
+            tap(c, RB);
+            for _ in 0..3 {
+                if c.desk.focus != layout {
+                    tap(c, DOWN)
+                }
+            }
+            tap(c, A);
+            if c.desk.layout != layout || dashboard::Desk::default().layout != layout {
+                return Err("Preset not retained".into());
+            }
+            tap(c, B);
+            if c.paused {
+                return Err("B did not resume".into());
+            }
+            let plan = if layout == 2 { A } else { B };
+            tap(c, plan);
+            if c.desk.sheet != Some(dashboard::Sheet::Plans) {
+                return Err("Missing plans".into());
+            }
+            for _ in 0..10 {
+                if c.desk.tab != 2 {
+                    tap(c, RB)
+                }
+            }
+            if c.paused {
+                return Err("Plan view froze movement".into());
+            }
+            c.controller(
+                Raw {
+                    ly: 25500,
+                    rx: 21900,
+                    ..Default::default()
+                },
+                &self.w,
+                now,
+            );
+            if c.pad.motion.swim.length() < 0.24 || c.pad.motion.look.x < 0.12 || c.desk.focus != 0
+            {
+                return Err("Sticks did not move and aim in plans".into());
+            }
+            let start = c.cam;
+            let eye = c.cam.eye;
+            let yaw = c.cam.yaw;
+            for _ in 0..8 {
+                c.tick(1. / 60., &self.render.blocks);
+            }
+            if eye.distance(c.cam.eye) < 0.01 || (c.cam.yaw - yaw).abs() < 0.01 {
+                return Err("Plans did not move the actual player and camera".into());
+            }
+            c.cam = start;
+            c.vel = Vec3::ZERO;
+            c.workshop.controls.turn = Vec2::ZERO;
+            step(c, 0, 0, 0, 0);
+            tap(c, RIGHT);
+            c.workshop.turn = 0;
+            step(c, 0, 0, 255, 0);
+            step(c, 0, 0, 0, 0);
+            c.draw(&mut self.render.painter, 1280., 720.);
+            tap(c, A);
+            if c.workshop.tool != 11 || !c.workshop.open || c.paused || c.workshop.turn != 1 {
+                return Err("Plan selection lost".into());
+            }
+            if layout == 2 {
+                step(c, 0, 255, 0, 32000)
+            } else {
+                step(c, 0, 0, 255, 0)
+            }
+            step(c, 0, 0, 0, 0);
+            if c.workshop.turn != 2 {
+                return Err("Turn failed".into());
+            }
+            tap(c, RS);
+            tap(c, LS);
+            if c.workshop.snap != 0 {
+                return Err("Snap cycle failed".into());
+            }
+            let count = construction::len();
+            tap(c, plan);
+            let (b, rt) = if layout == 2 { (0, 255) } else { (RB, 0) };
+            step(c, b, 0, rt, 0);
+            step(c, b | B, 0, rt, 0);
+            step(c, b, 0, rt, 0);
+            step(c, 0, 0, 0, 0);
+            if c.paused || construction::len() != count {
+                return Err("Trigger bled through menu".into());
+            }
+            tap(c, Y);
+            if c.desk.sheet != Some(dashboard::Sheet::Bag) {
+                return Err("Inventory unavailable".into());
+            }
+            tap(c, RB);
+            tap(c, LB);
+            tap(c, RIGHT);
+            tap(c, A);
+            if c.workshop.tool != 1 {
+                return Err("Shovel selection failed".into());
+            }
+            tap(c, VIEW | X);
+            if c.workshop.open {
+                return Err("View + X did not stow".into());
+            }
+            let view = c.workshop.camp.first;
+            tap(c, UP);
+            if view == c.workshop.camp.first {
+                return Err("Camera button failed".into());
+            }
+            tap(c, UP);
+            tap(c, Y);
+            tap(c, RB);
+            tap(c, LB);
+            tap(c, LEFT);
+            tap(c, A);
+            if c.workshop.tool != 41 {
+                return Err("Could not equip torch".into());
+            }
+            tap(c, VIEW | X);
+            c.workshop.choose(5, c.cam);
+            eprintln!("NATIVE PAD PASS layout {}", layout);
+        }
+        c.desk.layout = saved;
+        c.desk.persist().map_err(|e| e.to_string())?;
+        c.workshop.choose(restore_tool, c.cam);
+        c.pad.release();
+        Ok(())
     }
     pub(super) fn check_controller(&mut self) -> Result<(), String> {
         let now = Instant::now();

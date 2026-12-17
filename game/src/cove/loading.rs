@@ -64,9 +64,11 @@ fn status(mask: u32) -> (f32, &'static str) {
         } else if next.is_none() {
             next = Some(if crate::island::requested() {
                 match step {
+                    Step::Display => "Starting Moonveil Shoals",
+                    Step::Models => "Building the islands and temple sites",
                     Step::Giants => "Mapping the coastline",
-                    Step::Reefs => "Growing the island canopy",
-                    Step::Routes => "Carving the blue hole",
+                    Step::Reefs => "Growing forests and meadows",
+                    Step::Routes => "Carving flooded passages",
                     Step::Terrain => "Lighting the cliffs",
                     Step::Upload => "Sending the island to the GPU",
                     _ => label,
@@ -219,7 +221,7 @@ unsafe fn show(wallpaper: bool) {
     let hwnd = CreateWindowExW(
         style,
         class.as_ptr(),
-        wide("Moonveil Cove").as_ptr(),
+        wide(if crate::island::requested() {"Moonveil Shoals"}else{"Moonveil Cove"}).as_ptr(),
         WS_POPUP,
         work.left + (aw - width) / 2,
         work.top + (ah - height) / 2,

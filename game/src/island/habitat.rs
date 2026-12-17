@@ -342,7 +342,11 @@ impl Field {
             volcanic,
         };
         if self.spec.generator >= 5 {
-            self.regions.integrate(p, b, accent, scene)
+            let mut region = self.regions.integrate(p, b, accent, scene);
+            if self.spec.generator >= 6 {
+                super::atoll::water(self.spec.seed, p, &mut region.weights);
+            }
+            region
         } else {
             scene
         }
@@ -747,11 +751,15 @@ mod tests {
             }
             let a = sample(p - Vec3::X * 0.0001);
             let b = sample(p + Vec3::X * 0.0001);
-            assert!(a
-                .weights
-                .iter()
-                .zip(b.weights)
-                .all(|(x, y)| (x - y).abs() < 0.01));
+            assert!(
+                a.weights
+                    .iter()
+                    .zip(b.weights)
+                    .all(|(x, y)| (x - y).abs() < 0.01),
+                "seam at {p:?} weights {:?} / {:?}",
+                a.weights,
+                b.weights
+            );
         }
         assert!(overlaps > 20);
     }

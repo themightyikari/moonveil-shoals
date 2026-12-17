@@ -183,13 +183,13 @@ fn salvage_finish(style:f32, p:vec3<f32>,rest:vec3<f32>,n:vec3<f32>,base:vec3<f3
  var s=SalvageSurface(base,0.,.11,38.,vec3<f32>(0.));
  let fibre=1.-smoothstep(.002,.019,max(px,stockPixel));
  var cover=.8;
- if style==21.{
+ if style==21.||style==34.{
    s=historic_oak(rest,base,max(px,stockPixel));
    let filtered=smoothstep(.037,.109,stockPixel);
    s.albedo=mix(s.albedo,base*.93+vec3<f32>(.054,.032,.014),filtered);
    s.lift*=1.-filtered;
    cover=.73;
- }else if style==25.{
+ }else if style==25.||style==35.{
    let phase=dot(rest,vec3<f32>(171.,229.,-137.));
    let weft=cos(phase+.36*sin(phase*2.));
    s.albedo*=.83+.32*weft*fibre;
@@ -220,6 +220,14 @@ fn salvage_finish(style:f32, p:vec3<f32>,rest:vec3<f32>,n:vec3<f32>,base:vec3<f3
    cover=.24;
  }else{
    return s;
+ }
+ // Player-built timber is fresh. Only post ends within the splash zone
+ // take a darker wet stain. Wrecks keep the full marine growth treatment.
+ if style==34. || style==35. {
+    let wet=1.-smoothstep(-.22,.28,p.y+.043*stone_noise(p*8.));
+    s.albedo*=1.-wet*.25;
+    s.sheen+=.13*wet;
+    return s;
  }
  return submerged_garden(s,select(p,rest,style==26.),cover,n.y,depth,px);
 }

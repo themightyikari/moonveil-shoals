@@ -50,10 +50,33 @@ impl Address {
 }
 struct Horizon {
     all: Draw,
-    slices: Vec<(Address, std::ops::Range<u32>)>,
+    slices: Vec<Shelf>,
+}
+pub(super) struct Shelf {
+    address: Address,
+    range: std::ops::Range<u32>,
+    bounds: Option<(Vec3, Vec3)>,
+}
+// Measure after coarse trench strips have been attached. These strips can
+// extend into the adjacent column. A 64 m tile guess would miss their tips.
+fn shelf_bounds(m: &Mesh) -> Option<(Vec3, Vec3)> {
+    let mut lo = Vec3::splat(f32::INFINITY);
+    let mut hi = -lo;
+    for v in &m.vtx {
+        // The rigid branch of vs_land applies only the instance origin.
+        // Fall back to the column if future content can sway or swim.
+        if v.mat >= 3.5 {
+            return None;
+        }
+        let p = Vec3::from(v.p);
+        lo = lo.min(p);
+        hi = hi.max(p);
+    }
+    let margin = Vec3::splat(0.1);
+    (!m.vtx.is_empty()).then_some((lo - margin, hi + margin))
 }
 impl Horizon {
-    fn build() -> (Mesh, Vec<(Address, std::ops::Range<u32>)>) {
+    fn build() -> (Mesh, Vec<Shelf>) {
         let threads: Vec<_> = (0..4)
             .map(|t| {
                 thread::spawn(move || {
@@ -68,10 +91,16 @@ impl Horizon {
                         }
                         botany::seabed_light(&mut m);
                         super::super::coast::sand(&mut m);
+                        super::super::trenches::horizon(&mut m, i, j);
+                        let bounds = shelf_bounds(&m);
                         a.local(&mut m);
                         let start = sea.idx.len() as u32;
                         append(&mut sea, m);
-                        ranges.push((a, start..sea.idx.len() as u32));
+                        ranges.push(Shelf {
+                            address: a,
+                            range: start..sea.idx.len() as u32,
+                            bounds,
+                        });
                     }
                     (sea, ranges)
                 })
@@ -82,10 +111,10 @@ impl Horizon {
         for t in threads {
             let (m, r) = t.join().expect("ocean horizon");
             let base = all.idx.len() as u32;
-            slices.extend(
-                r.into_iter()
-                    .map(|(a, s)| (a, s.start + base..s.end + base)),
-            );
+            slices.extend(r.into_iter().map(|mut s| {
+                s.range = s.range.start + base..s.range.end + base;
+                s
+            }));
             append(&mut all, m);
         }
         (all, slices)
@@ -103,6 +132,8 @@ struct Job {
     epoch: u64,
 }
 struct Product {
+    batches: Vec<sectors::Batch>,
+    original: u32,
     job: Job,
     mesh: Mesh,
     swimmers: Vec<shoal::Swimmer>,
@@ -133,7 +164,7 @@ fn produce(job: Job, epoch: &AtomicU64) -> Option<Product> {
     if epoch.load(Ordering::Acquire) != job.epoch {
         return None;
     }
-    let shape = job.fine.then(|| {
+    let mut shape = job.fine.then(|| {
         let mut t = clearance::build(&flora);
         let mut colonies = Mesh::default();
         mantle::fill(&mut colonies, i, j, &flora);
@@ -154,10 +185,21 @@ fn produce(job: Job, epoch: &AtomicU64) -> Option<Product> {
     }
     if job.fine {
         super::super::terns::build(&mut m, i, j);
+        let mineral = super::super::trenches::dress(&mut m, i, j);
+        if let Some(t) = &mut shape {
+            t.add_blocks(&mineral);
+        }
     }
     append(&mut m, flora);
     job.a.local(&mut m);
+    let (batches, original) = if world::active().generator >= 11 && !m.idx.is_empty() {
+        sectors::partition(&mut m, job.a.origin())
+    } else {
+        (Vec::new(), m.idx.len() as u32)
+    };
     Some(Product {
+        batches,
+        original,
         job,
         mesh: m,
         swimmers,
@@ -171,7 +213,7 @@ struct Transfer {
     total: usize,
 }
 impl Transfer {
-    fn new(d: &wgpu::Device, data: Product) -> Self {
+    fn new(d: &wgpu::Device, mut data: Product) -> Self {
         let m = &data.mesh;
         let alloc = |size: usize, usage| {
             d.create_buffer(&wgpu::BufferDescriptor {
@@ -184,10 +226,10 @@ impl Transfer {
         let vb = m.vtx.len() * std::mem::size_of::<Vertex>();
         let ib = m.idx.len() * 4;
         let draw = (!m.idx.is_empty()).then(|| Draw {
-            batches: Vec::new(),
+            batches: std::mem::take(&mut data.batches),
             vb: alloc(vb, wgpu::BufferUsages::VERTEX),
             ib: alloc(ib, wgpu::BufferUsages::INDEX),
-            count: m.idx.len() as u32,
+            count: data.original,
         });
         let total = if draw.is_some() { vb + ib } else { 0 };
         Self {
@@ -502,13 +544,22 @@ impl Stream {
         }
         Ok(can_move)
     }
-    pub(super) fn shadow(&self, p: &mut wgpu::RenderPass<'_>, cam: Camera) {
+    pub(super) fn shadow(
+        &self,
+        p: &mut wgpu::RenderPass<'_>,
+        cam: Camera,
+        view: &sectors::SunView,
+    ) {
         let h = &self.horizon;
         p.set_vertex_buffer(0, h.all.vb.slice(..));
         p.set_index_buffer(h.all.ib.slice(..), wgpu::IndexFormat::Uint32);
-        for (a, r) in &h.slices {
-            if a.dist(cam.eye) < 420. && !self.live[a.0].as_ref().is_some_and(|t| t.fine) {
-                p.draw_indexed(r.clone(), 0, a.id()..a.id() + 1);
+        for s in &h.slices {
+            let a = s.address;
+            if a.dist(cam.eye) < 420.
+                && !self.live[a.0].as_ref().is_some_and(|t| t.fine)
+                && s.bounds.is_none_or(|(lo, hi)| view.touches(lo, hi))
+            {
+                p.draw_indexed(s.range.clone(), 0, a.id()..a.id() + 1);
             }
         }
         for (k, t) in self.live.iter().enumerate() {
@@ -516,9 +567,7 @@ impl Stream {
                 continue;
             };
             let a = Address(k);
-            p.set_vertex_buffer(0, g.vb.slice(..));
-            p.set_index_buffer(g.ib.slice(..), wgpu::IndexFormat::Uint32);
-            p.draw_indexed(0..g.count, 0, a.id()..a.id() + 1);
+            g.shadows(p, view, a.id());
         }
     }
     pub(super) fn swimmers(&self) -> impl Iterator<Item = &shoal::Swimmer> {
@@ -530,7 +579,7 @@ impl Stream {
         cam: Camera,
         view: &sectors::View,
         distant: bool,
-    ) {
+    ) -> u64 {
         let split = world::active().generator >= 5;
         let dir = cam.dir();
         let far = if cam.eye.y < -2. { 310. } else { 1090. };
@@ -546,33 +595,35 @@ impl Stream {
         let h = &self.horizon;
         p.set_vertex_buffer(0, h.all.vb.slice(..));
         p.set_index_buffer(h.all.ib.slice(..), wgpu::IndexFormat::Uint32);
-        for (a, r) in &h.slices {
+        let mut horizon_count = 0;
+        for s in &h.slices {
+            let a = s.address;
             if (!split || (a.dist(cam.eye) >= 260.) == distant)
-                && visible(*a)
                 && !self.live[a.0].as_ref().is_some_and(|t| t.fine)
+                && visible(a)
+                && s.bounds.is_none_or(|(lo, hi)| view.surface_visible(lo, hi))
             {
-                p.draw_indexed(r.clone(), 0, a.id()..a.id() + 1);
+                horizon_count += u64::from((s.range.end - s.range.start) / 3);
+                p.draw_indexed(s.range.clone(), 0, a.id()..a.id() + 1);
             }
         }
         if distant {
-            return;
+            return horizon_count;
         }
         for (k, t) in self.live.iter().enumerate() {
             let Some(g) = t.as_ref().and_then(|v| v.draw.as_ref()) else {
                 continue;
             };
             let a = Address(k);
-            if !visible(a) {
-                continue;
+            if visible(a) {
+                g.visible(p, view, a.id());
             }
-            p.set_vertex_buffer(0, g.vb.slice(..));
-            p.set_index_buffer(g.ib.slice(..), wgpu::IndexFormat::Uint32);
-            p.draw_indexed(0..g.count, 0, a.id()..a.id() + 1);
         }
+        horizon_count
     }
 }
 
-pub(super) type Skyline = JoinHandle<(Mesh, Vec<(Address, std::ops::Range<u32>)>)>;
+pub(super) type Skyline = JoinHandle<(Mesh, Vec<Shelf>)>;
 pub(super) fn skyline() -> Option<Skyline> {
     (world::active().generator >= 4).then(|| thread::spawn(Horizon::build))
 }
@@ -767,6 +818,17 @@ impl Render {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn horizon_tracks_overhanging_stone_and_declines_mobile_content() {
+        let mut mesh = Mesh::default();
+        assert!(shelf_bounds(&mesh).is_none());
+        mesh.v(vec3(-7., -43., 0.), Vec3::Y, Vec3::ONE, 1., 0.);
+        mesh.v(vec3(78., -6., 76.), Vec3::Y, Vec3::ONE, 2., 0.);
+        let (lo, hi) = shelf_bounds(&mesh).unwrap();
+        assert!(lo.x < -7. && hi.z > 76. && hi.x > 78. && hi.y < -5.);
+        mesh.v(vec3(0., -8., 0.), Vec3::Y, Vec3::ONE, 10., 0.);
+        assert!(shelf_bounds(&mesh).is_none());
+    }
     #[test]
     fn signed_addresses() {
         for k in 0..N {

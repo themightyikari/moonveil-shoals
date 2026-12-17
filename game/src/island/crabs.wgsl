@@ -21,8 +21,9 @@ fn benthos(v:Model,p:vec3<f32>)->vec3<f32>{
  let cells=floor(v.motion.xyz/256.);
  let root=cells/32.-1024.;
  let axis=normalize((v.motion.xyz-cells*256.)-127.);
- let key=floor(v.motion.w/1024.);
- let size=(v.motion.w-key*1024.)/1024.;
+ let species=floor(v.motion.w/2097152.);
+ let key=floor(v.motion.w/1024.)-species*2048.;
+ let size=fract(v.motion.w/1024.);
  let travel=axis*size;
  let seed=floor(key/8.)/256.;
  let role=key-floor(key/8.)*8.;
@@ -81,14 +82,24 @@ fn benthos(v:Model,p:vec3<f32>)->vec3<f32>{
  }
  let scuttle=mix(clamp(-.51+1.08*urge+backing,-.636,.636),-.655,alarm);
  let pace=clamp(1.-abs(scuttle)*1.67,.08,1.);
+ let long_body=species==0. || species==4. || species==6.;
+ let stride=array<f32,7>(21.1,17.8,19.8,18.2,20.7,21.5,17.5)[u32(species)];
+ let progress=scuttle*stride;
  let tag=floor(abs(v.data.y));
  let w=fract(abs(v.data.y));
  let s=sign(v.data.y);
- let lift=vec3<f32>(0.,size,0.);
+ // Resolve the stance in the same frame as the ledge. Distance drives
+ // the stride, so reversing the animal also reverses the foot sequence.
+ let forward=normalize(cross(axis,vec3<f32>(0.,1.,0.))+vec3<f32>(.00001,0.,0.));
+ let lift=cross(forward,axis)*size;
  var offset=travel*scuttle;
  if tag==1. || tag==2. {
-   let step=scuttle*19.+select(0.,3.14159,tag==2.);
-   offset+=w*(-travel*.060*sin(step)+lift*max(.0,-cos(step))*.092*pace);
+   let step=progress+select(0.,3.14159,tag==2.);
+   let swing=max(.0,-cos(step));
+   let push=(1.12/stride)*sin(step);
+   let arch=select(.093,.078,long_body);
+   let forwardStep=select(.017,.046,species==1.)*swing;
+   offset+=w*(-travel*push+lift*swing*arch*pace+size*forward*forwardStep*pace);
  }else if tag==3. || tag==5. || tag==8.{
    let wave=sin(t*4.9+phase+s*1.67);
    let scoop=sin(t*3.53+phase+s*1.8+.81*sin(t*.91+phase));
@@ -101,13 +112,24 @@ fn benthos(v:Model,p:vec3<f32>)->vec3<f32>{
      let fold=lift*.022*sin(t*3.07+phase+s);
      return (root-p)*(.93*(1.-tug))+tug*(offset-travel*.55+fold)*w;
    }
-   if tag==5. {offset+=lift*w*(.018+.024*wave);}
+   if tag==5. {
+     let bite=smoothstep(.29,.84,feed)*max(0.,-scoop);
+     let open=select(.028,.018,species==4.);
+     offset+=lift*w*(open+.024*wave-.032*bite+.015*signal);
+   }
  }else if tag==4. {
-   offset+=w*w*(travel*.173*sin(phase+t*1.77+s)+lift*.143*sin(t*2.35+s+phase));
+   let probe=select(1.77,2.32,species==4.);
+   let sway=phase+t*probe+s-.73*w;
+   let flick=.24*sin(6.3*t+s+phase)*smoothstep(.37,.68,feed);
+   offset+=w*w*(travel*.163*sin(sway+flick)+lift*.127*sin(t*2.35+s+phase-.66*w));
  }else if tag==6. {
-   offset+=w*(travel*.026*sin(t*1.63+s+phase)+lift*.009*cos(t*2.04+phase));
+   let scan=sin(t*1.63+s+phase)+.23*sin(t*4.57+.8*s+phase);
+   offset+=w*(travel*.024*scan+lift*(.009*cos(t*2.04+phase)-.043*alarm));
  }else if tag==7. {
-   offset+=w*(lift*.035*(1.+sin(t*1.7+phase))+travel*.037*sin(t*2.1+phase));
+   let wave=phase+t*1.7-w*1.18;
+   let curl=alarm*w*w;
+   offset+=w*(lift*.034*(1.+sin(wave))+travel*.037*sin(t*2.1+phase-w));
+   offset+=curl*(lift*.082+forward*size*.058);
  }
  return offset;
 }
@@ -127,7 +149,7 @@ fn crab_coords(v:Model,p:vec3<f32>,size:f32)->vec3<f32>{
 
 fn chitin(i:Surface,pigment:vec3<f32>,px:f32)->vec4<f32>{
  let joint=round(i.info.y);
- if joint==6. {return vec4<f32>(pigment,0.);}
+ let species=round((i.info.y-joint)*32.);
  let raw=i.rest;
  let q=vec3<f32>(abs(raw.x),raw.y,raw.z);
  let shield=joint==0. || joint==7.;
@@ -138,6 +160,17 @@ fn chitin(i:Surface,pigment:vec3<f32>,px:f32)->vec4<f32>{
  let lacquer=stone_noise(raw*17.7+stain*.74);
  let enamel=stone_noise(raw*54.3+lacquer*.91);
  let salt=stone_noise(raw*136.7);
+ if joint==6. {
+    // Dark compound eyes share a joint with the brighter eyestalk.
+    let pupil=1.-smoothstep(.022,.11,max(pigment.x,max(pigment.y,pigment.z)));
+    let dots=vec2<f32>(q.x+.58*q.z,q.y-.41*q.z)*109.;
+    let cell=fract(dots+vec2<f32>(floor(dots.y)*.5,0.))-.5;
+    let facets=1.-smoothstep(.21,.51,length(cell));
+    let resolved=1.-smoothstep(.0012,.005,px);
+    let haze=vec3<f32>(.021,.068,.079)*(.42+.58*facets)*resolved;
+    let paint=pigment*(1.+.27*near*(lacquer-.5))+haze*pupil;
+    return vec4<f32>(paint,.00031*pupil*facets*resolved);
+ }
  let high=vec3<f32>(.973,.674,.329);
  let pearl=mix(high,vec3<f32>(.98,.876,.73),stain);
  let ink=vec3<f32>(.044,.029,.048);
@@ -155,6 +188,49 @@ fn chitin(i:Surface,pigment:vec3<f32>,px:f32)->vec4<f32>{
  if shield{
     paint=mix(paint,ink,.22*seam);
     paint=mix(paint,pearl,.167*web+.365*pore);
+    // Paired gastric lobes run back toward the hinge. The centre groove
+    // and rings share the walking model's local frame.
+    let dorsal=smoothstep(.19,.38,q.y);
+    let lobe=(q.xz-vec2<f32>(.136,.038))*vec2<f32>(7.31,4.8);
+    let r=length(lobe)+.15*(lacquer-.5);
+    let valley=(1.-smoothstep(.014,.119,abs(r-.83)))*dorsal*near;
+    let banding=.5+.5*cos(49.*r+4.5*enamel);
+    let grainRing=pow(banding,5.)*fine*dorsal*(1.-smoothstep(.43,1.21,r));
+    let boss=smoothstep(.63,.79,lacquer*.47+enamel*.53)*near*dorsal;
+    paint*=1.-.34*valley+.18*grainRing;
+    paint=mix(paint,pearl,.38*boss);
+    emboss+=.0019*boss-.0016*valley+.0007*grainRing;
+    let crest=dorsal*near;
+    if species==0. {
+       // Pale violet and turquoise ripples across the squat lobster.
+       let ridge=pow(.5+.5*cos(42.*q.z+9.*q.x+3.8*stain),6.)*crest;
+       paint=mix(paint,vec3<f32>(.33,.83,.79),.51*ridge);
+       emboss+=.00091*ridge;
+    }else if species==1. {
+       let d=length((q.xz-vec2<f32>(.281,-.012))*vec2<f32>(1.,.84));
+       let rim=1.-smoothstep(.003,.025,abs(d-.067));
+       paint=mix(paint,ink,.68*(1.-smoothstep(.037,.061,d))*crest);
+       paint=mix(paint,pearl,.81*rim*crest);
+    }else if species==2. {
+       let moss=smoothstep(.41,.73,field+.13*salt)*crest;
+       paint=mix(paint,mix(vec3<f32>(.037,.15,.016),vec3<f32>(.37,.46,.07),lacquer),.73*moss);
+       emboss+=moss*(.0017+.00094*salt);
+    }else if species==3. {
+       let marble=1.-smoothstep(.006,.073,abs(field-.56));
+       paint=mix(paint,vec3<f32>(.95,.32,.034),.47*marble*crest);
+       emboss-=.00081*marble*crest;
+    }else if species==4. {
+       let belt=pow(.5+.5*cos(59.*q.z+stain*2.),5.)*near;
+       paint=mix(paint,pearl,.36*belt);
+       emboss+=.00118*belt;
+    }else if species==5. {
+       let down=stone_noise(raw*vec3<f32>(91.,21.,128.));
+       paint=mix(paint,vec3<f32>(.98,.91,.77),.51*down*fine);
+       emboss+=.00129*(down-.5)*fine;
+    }else{
+       let mottled=smoothstep(.43,.69,patches*.39+.61*enamel)*near;
+       paint=mix(paint,vec3<f32>(.034,.17,.42),.49*mottled);
+    }
     if joint==7. {
         paint=mix(paint,pearl,.21*nacre*near);
         emboss+=.0014*nacre*near;
@@ -168,10 +244,20 @@ fn chitin(i:Surface,pigment:vec3<f32>,px:f32)->vec4<f32>{
     paint=mix(paint,ink,.56*tips*tips);
     let pits=smoothstep(.513,.691,enamel+.15*stain);
     paint=mix(paint,pearl,.28*pits*near+.17*pore);
-    emboss+=.0015*pits*fine;
+    let scratches=pow(.5+.5*cos(q.y*294.+q.z*38.+3.87*lacquer),12.)*fine*tips;
+    let wear=smoothstep(.53,.78,salt*.54+enamel*.46)*fine*tips;
+    paint=mix(paint,pearl,.35*scratches+.29*wear);
+    emboss+=.0015*pits*fine-.00081*scratches;
  }else{
     paint=mix(paint,pearl,.26*pow(band,5.)*near);
     paint*=.91+.19*band;
+    if joint==1. || joint==2. || joint==4. {
+       let ring=pow(.5+.5*cos(q.x*87.+q.y*21.+.94*stain),6.);
+       let ankle=1.-smoothstep(.043,.17,q.y);
+       paint*=1.-.42*ankle;
+       paint=mix(paint,pearl,ring*near*select(.19,.54,species==4.));
+       emboss+=.00091*ring*fine;
+    }
  }
  return vec4<f32>(mix(pigment,paint,.54+.46*near),emboss);
 }

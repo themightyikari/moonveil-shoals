@@ -1,7 +1,14 @@
 use super::*;
+mod colonies;
 pub(super) mod fx;
+mod herds;
+mod meadow;
+mod minerals;
+mod occlusion;
 mod sectors;
+mod stands;
 mod stream;
+mod water_grid;
 use wgpu::{
     BindingResource as R, CompareFunction as C, LoadOp as L, ShaderStages as S, TextureFormat as F,
     TextureUsages as U,
@@ -10,6 +17,21 @@ const HDR: F = F::Rgba16Float;
 const Z: F = F::Depth32Float;
 const BASE: U = U::RENDER_ATTACHMENT.union(U::TEXTURE_BINDING);
 const HEADER: &str = include_str!("shared.wgsl");
+pub(super) const SHORE_SOURCE: &[&str] = &[
+    HEADER,
+    include_str!("shore.wgsl"),
+    include_str!("tidepool/tidepool.wgsl"),
+    include_str!("coral.wgsl"),
+    include_str!("strata.wgsl"),
+    include_str!("groundcover.wgsl"),
+    include_str!("mineral.wgsl"),
+    include_str!("render/stands.wgsl"),
+    include_str!("render/meadow.wgsl"),
+    include_str!("vault.wgsl"),
+    include_str!("crabs.wgsl"),
+    include_str!("weathering.wgsl"),
+    include_str!("vegetation.wgsl"),
+];
 
 fn texture(d: &wgpu::Device, w: u32, h: u32, f: F, usage: U) -> wgpu::Texture {
     gfx::target_texture(d, "Island", w, h, f, 1, usage)
@@ -86,6 +108,7 @@ fn buffer<T: bytemuck::Pod>(d: &wgpu::Device, a: &[T], usage: wgpu::BufferUsages
         usage,
     })
 }
+mod workshop;
 struct Draw {
     batches: Vec<sectors::Batch>,
     vb: wgpu::Buffer,
@@ -96,36 +119,10 @@ impl Draw {
     fn new<T: bytemuck::Pod>(d: &wgpu::Device, v: &[T], i: &[u32]) -> Self {
         Self {
             batches: Vec::new(),
-            vb: buffer(d, v, wgpu::BufferUsages::VERTEX),
+            vb: buffer(d, v, wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC),
             ib: buffer(d, i, wgpu::BufferUsages::INDEX),
             count: i.len() as u32,
         }
-    }
-    fn set(&self, p: &mut wgpu::RenderPass<'_>) {
-        p.set_vertex_buffer(0, self.vb.slice(..));
-        p.set_index_buffer(self.ib.slice(..), wgpu::IndexFormat::Uint32);
-        p.draw_indexed(0..self.count, 0, 0..1);
-    }
-    fn ocean(d: &wgpu::Device) -> Self {
-        // Geometric progression keeps individual wave crests continuous at arm's length.
-        let n = 248u32;
-        let side = 2 * n + 1;
-        let mut v = Vec::new();
-        let mut i = Vec::new();
-        let offset = |q: u32| {
-            let a = q as f32 - n as f32;
-            a.signum() * ((a.abs() * (0.0368 * 198. / n as f32)).exp() - 1.) * 0.98
-        };
-        for z in 0..side {
-            for x in 0..side {
-                v.push([offset(x), offset(z)]);
-                if x * z != 0 {
-                    let a = z * side + x;
-                    i.extend([a - side - 1, a - side, a, a - side - 1, a, a - 1]);
-                }
-            }
-        }
-        Self::new(d, &v, &i)
     }
 }
 struct Waterline {
@@ -155,6 +152,9 @@ impl Waterline {
     }
 }
 pub(super) struct Render {
+    cover: occlusion::Cache,
+    cover_counts: [u64; 3],
+    surface_counts: [u64; 2],
     line: Waterline,
     split: wgpu::RenderPipeline,
     layers: wgpu::BindGroupLayout,
@@ -162,12 +162,22 @@ pub(super) struct Render {
     pub gpu: Gpu,
     pub blocks: Vec<(Vec3, f32)>,
     objects: Vec<Draw>,
+    buildings: Option<Draw>,
+    tools: Option<Draw>,
+    phantom: Option<Draw>,
+    placement: wgpu::RenderPipeline,
+    stands: stands::Stand,
+    meadow: meadow::Meadow,
+    pub(super) full_detail: bool,
+    pub(super) detail_costs: [u64; 5],
     pub(super) school: shoal::School,
+    herds: herds::Herd,
+    roosts: colonies::Roosts,
     swimmers: Vec<shoal::Swimmer>,
     stream: Option<stream::Stream>,
     pub(super) waiting: bool,
     pub(super) previous: Camera,
-    ocean: Draw,
+    ocean: water_grid::Grid,
     t: Targets,
     globe: wgpu::Buffer,
     global: wgpu::BindGroup,
@@ -211,9 +221,17 @@ impl Render {
             gfx::bgl_depth(1, S::FRAGMENT, false),
             gfx::bgl_sampler(2, S::FRAGMENT, false),
         ]);
+        let mut maps = gfx::bgl_texture(2, S::FRAGMENT);
+        maps.ty = wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2Array,
+            multisampled: false,
+        };
         let light = layout(&[
             gfx::bgl_depth(0, S::FRAGMENT, false),
             gfx::bgl_sampler(1, S::FRAGMENT, true),
+            maps,
+            gfx::bgl_sampler(3, S::FRAGMENT, false),
         ]);
         let shadow = gfx::view(&texture(d, 4096, 4096, Z, BASE));
         let cmp = d.create_sampler(&wgpu::SamplerDescriptor {
@@ -222,7 +240,27 @@ impl Render {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let shadow_bind = bind(d, &light, &[R::TextureView(&shadow), R::Sampler(&cmp)]);
+        let stone = minerals::upload(&gpu)?;
+        eprintln!("Island materials ready");
+        let wrap = d.create_sampler(&wgpu::SamplerDescriptor {
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Linear,
+            anisotropy_clamp: 4,
+            ..Default::default()
+        });
+        let shadow_bind = bind(
+            d,
+            &light,
+            &[
+                R::TextureView(&shadow),
+                R::Sampler(&cmp),
+                R::TextureView(&stone),
+                R::Sampler(&wrap),
+            ],
+        );
         let pipeline = |module: &wgpu::ShaderModule,
                         vs: &'static str,
                         fs: Option<&'static str>,
@@ -235,7 +273,7 @@ impl Render {
                 bind_group_layouts,
                 push_constant_ranges: &[],
             });
-            let colors = [gfx::color_target(out, None)];
+            let colors = [gfx::color_target(out, (fs==Some("fs_placement")).then_some(wgpu::BlendState::ALPHA_BLENDING))];
             gfx::pipeline(
                 d,
                 gfx::PipeDesc {
@@ -270,7 +308,7 @@ impl Render {
             Some("fs_sky"),
             &[&frame],
             &[],
-            Some(gfx::depth_state(false, C::Always)),
+            Some(gfx::depth_state(false, C::LessEqual)),
             HDR,
         );
         let water = pipeline(
@@ -283,20 +321,8 @@ impl Render {
             HDR,
         );
         complete(Step::Water);
-        let earth = gfx::shader(
-            d,
-            "Island shore",
-            &[
-                HEADER,
-                include_str!("shore.wgsl"),
-                include_str!("tidepool/tidepool.wgsl"),
-                include_str!("coral.wgsl"),
-                include_str!("strata.wgsl"),
-                include_str!("crabs.wgsl"),
-                include_str!("weathering.wgsl"),
-                include_str!("vegetation.wgsl"),
-            ],
-        );
+        let earth = gfx::shader(d, "Island shore", SHORE_SOURCE);
+        eprintln!("Terrain shader ready");
         let cast = pipeline(
             &earth,
             "vs_shadow",
@@ -315,6 +341,26 @@ impl Render {
             Some(gfx::depth_state(true, C::Less)),
             HDR,
         );
+        let placement=pipeline(&earth,"vs_placement",Some("fs_placement"),&[&frame],&model,Some(gfx::depth_state(true,C::Less)),HDR);
+        let flight_attrs = wgpu::vertex_attr_array![5=>Float32x4,6=>Float32x4,7=>Float32x4];
+        let flight = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<wildlife::colonies::Pose>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &flight_attrs,
+        };
+        let roosts = colonies::Roosts::new(
+            d,
+            pipeline(
+                &earth,
+                "vs_cave_animal",
+                Some("fs_cave_animal"),
+                &[&frame, &light],
+                &[model[0].clone(), flight],
+                Some(gfx::depth_state(true, C::Less)),
+                HDR,
+            ),
+        );
+        eprintln!("Terrain pipelines ready");
         complete(Step::Terrain);
         let grade = gfx::shader(d, "Island lens", &[HEADER, include_str!("lens.wgsl")]);
         let glsl = gfx::shader(d, "Polyp bloom", &[HEADER, include_str!("glow.wgsl")]);
@@ -356,9 +402,16 @@ impl Render {
             format,
         );
         let t = Targets::new(d, w, h, &comp);
-        let ocean = Draw::ocean(d);
-        let (objects, blocks, swimmers) =
+        let ocean = water_grid::Grid::new(d);
+        let mut stands = stands::Stand::new(d, &earth, &frame, &light, &stone, &wrap);
+        let (objects, mut blocks, swimmers, trees) =
             Self::upload(d, build.join().map_err(|_| "World generation stopped")??);
+        stands.reset(d, trees, &blocks);
+        clearance::add_stands(stands.reserve_blocks());
+        blocks.extend_from_slice(stands.reserve_blocks());
+        atlas::install(&blocks);
+        let mut meadow = meadow::Meadow::new(d, &earth, &frame, &light);
+        meadow.reset();
         let school = shoal::School::new(
             &gpu,
             &globe,
@@ -366,6 +419,7 @@ impl Render {
             &cmp,
             animals.join().map_err(|_| "Fish generation stopped")?,
         );
+        let herds = herds::Herd::new(d, &frame, &light, &model[0]);
         complete(Step::Fish);
         complete(Step::Upload);
 
@@ -389,7 +443,15 @@ impl Render {
             gpu,
             blocks,
             objects,
+            buildings: None,
+            tools: None, phantom:None, placement,
+            stands,
+            meadow,
+            detail_costs: [0; 5],
+            full_detail: false,
             school,
+            herds,
+            roosts,
             swimmers,
             ocean,
             t,
@@ -398,6 +460,9 @@ impl Render {
             shadow,
             shadow_bind,
             shadow_day: -1.,
+            cover: Default::default(),
+            cover_counts: [0; 3],
+            surface_counts: [0; 2],
             shadow_light: [[0.; 4]; 4],
             shadow_anchor: Vec3::ZERO,
             comp,
@@ -470,7 +535,14 @@ impl Render {
     fn upload(
         d: &wgpu::Device,
         meshes: [Mesh; 3],
-    ) -> (Vec<Draw>, Vec<(Vec3, f32)>, Vec<shoal::Swimmer>) {
+    ) -> (
+        Vec<Draw>,
+        Vec<(Vec3, f32)>,
+        Vec<shoal::Swimmer>,
+        Vec<(Vec3, f32, f32)>,
+    ) {
+        let mut trees = Vec::new();
+        logging::install(&meshes[1]);
         if world::active().generator >= 4 {
             clearance::resident(&meshes[1], &meshes[2]);
         }
@@ -478,6 +550,7 @@ impl Render {
         let mut blocks = Vec::new();
         let mut swimmers = Vec::new();
         for mut m in meshes {
+            trees.append(&mut m.specimen_pines);
             swimmers.extend(shoal::take(&mut m));
             eprintln!(
                 "{} vertices, {} tris, {} colliders",
@@ -490,8 +563,18 @@ impl Render {
             }
             blocks.append(&mut m.blocks);
         }
-        atlas::install(&blocks);
-        (objects, blocks, swimmers)
+        // The separate material pass also keeps five-island worlds below
+        // the vertex-buffer limit. It contains no rigid collision geometry.
+        if world::active().generator >= 10 {
+            let mut gardens = Mesh::default();
+            botany::understory(&mut gardens);
+            trees.append(&mut gardens.specimen_pines);
+            if !gardens.idx.is_empty() {
+                objects.insert(2.min(objects.len()), Draw::resident(d, &mut gardens));
+                logging::garden(&gardens, &objects[2].vb);
+            }
+        }
+        (objects, blocks, swimmers, trees)
     }
     pub fn restart_stream(&mut self, cam: Camera) -> Result<(), String> {
         self.start_stream(cam, stream::skyline())
@@ -521,11 +604,25 @@ impl Render {
             shoal::portrait(cam, index, self.stream.as_ref()?.swimmers())
         }
     }
+    pub(super) fn land_animals(&mut self) -> &mut wildlife::Population {
+        &mut self.herds.residents
+    }
     pub fn replace_meshes(&mut self, meshes: [Mesh; 3], initial: Camera) -> Result<(), String> {
         let horizon = stream::skyline();
-        let (objects, blocks, swimmers) = Self::upload(&self.gpu.device, meshes);
+        let (objects, mut blocks, swimmers, trees) = Self::upload(&self.gpu.device, meshes);
+        self.stands.reset(&self.gpu.device, trees, &blocks);
+        clearance::add_stands(self.stands.reserve_blocks());
+        blocks.extend_from_slice(self.stands.reserve_blocks());
+        atlas::install(&blocks);
+        self.meadow.reset();
+        self.herds.residents = Default::default();
         self.swimmers = swimmers;
         self.objects = objects;
+        self.buildings = None;
+        self.tools = None; self.phantom=None;
+        self.cover = Default::default();
+        self.cover_counts = [0; 3];
+        self.surface_counts = [0; 2];
         self.blocks = blocks;
         self.history_reset();
         self.shadow_day = -1.;
@@ -611,6 +708,23 @@ impl Render {
         enc
     }
 
+    /// Covered screen cells, occluded static batches, full-detail triangles skipped.
+    pub(super) fn occlusion_costs(&self) -> [u64; 3] {
+        self.cover_counts
+    }
+    /// Water grid and horizon triangles, counted separately from static LOD.
+    pub(super) fn surface_costs(&self) -> [u64; 2] {
+        self.surface_counts
+    }
+    pub(super) fn occlusion_enabled(&mut self, enabled: bool) {
+        self.cover.bypass = !enabled;
+    }
+    // Rows are land, cave and open water. Each counts reference triangles,
+    // drawn triangles, then the number of near, medium and distant animals.
+    pub(super) fn animal_costs(&self) -> [[u64; 5]; 3] {
+        [self.herds.costs(), self.roosts.costs(), self.school.costs()]
+    }
+
     fn single(&mut self, cam: Camera, out: &wgpu::TextureView, hud: bool) -> wgpu::CommandEncoder {
         let d = &self.gpu.device;
         let t = &self.t;
@@ -623,13 +737,23 @@ impl Render {
         } else {
             cam.day
         };
-        let rebuild = self.shadow_day != phase || self.shadow_anchor != cam.shadow_center();
+        let rebuild =
+            self.shadow_day != phase || !cam.reuse_shadow(self.shadow_anchor, cam.shadow_center());
         if rebuild {
             self.shadow_light = state.light;
         } else {
             state.light = self.shadow_light;
         }
-        let view = sectors::View::new(cam, size.width, size.height);
+        let mut view = sectors::View::new(cam, size.width, size.height);
+        view.full |= self.full_detail;
+        view.prepare_cover(&mut self.cover, &state);
+        self.surface_counts = [self.ocean.prepare(cam, &view), 0];
+        let water_visible = self.surface_counts[0] > 0;
+        self.stands.prepare(&self.gpu.queue, &view, cam, rebuild);
+        self.meadow.prepare(&self.gpu.queue, &view, cam);
+        let focal = state.viewport[1] * 0.5 / state.gaze[3];
+        self.herds.prepare(&self.gpu, cam, &view, focal);
+        self.roosts.prepare(&self.gpu, cam, &view, focal);
         self.school.prepare(
             &self.gpu,
             &state,
@@ -638,6 +762,7 @@ impl Render {
                 .iter()
                 .chain(self.stream.iter().flat_map(|s| s.swimmers())),
             |lo, hi| view.sees(lo, hi),
+            view.full,
         );
         tidepool::contacts(&mut state.neighbors, cam.eye, self.school.neighbors());
         shoal::memory::habits(&mut state.habits);
@@ -682,54 +807,71 @@ impl Render {
             });
             pass.set_pipeline(&self.cast);
             pass.set_bind_group(0, &self.global, &[]);
-            for group in self.objects.iter().take(2) {
-                group.set(&mut pass);
+            let sun_view = sectors::SunView::new(state.light, cam, view.full);
+            for group in self
+                .objects
+                .iter()
+                .take(if world::active().generator >= 10 {
+                    3
+                } else {
+                    2
+                })
+            {
+                group.shadows(&mut pass, &sun_view, 0);
             }
             if let Some(stream) = &self.stream {
-                stream.shadow(&mut pass, cam);
+                stream.shadow(&mut pass, cam, &sun_view);
             }
+            if let Some(g) = &self.buildings { g.shadows(&mut pass, &sun_view, 0); }
+            self.stands.draw(&mut pass, &self.global, None);
             self.shadow_anchor = cam.shadow_center();
             self.shadow_day = phase;
         }
         {
             let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                color_attachments: &[color(&gfx::view(&t.scene), black)],
+                color_attachments: &[color(
+                    &gfx::view(if water_visible { &t.scene } else { &t.combined }),
+                    black,
+                )],
                 depth_stencil_attachment: depth(&gfx::view(&t.z), L::Clear(1.)),
                 ..Default::default()
             });
             p.set_bind_group(0, &self.global, &[]);
-            p.set_pipeline(&self.sky);
-            p.draw(0..3, 0..1);
+            // Establish occluding geometry first. Only exposed pixels should
+            // evaluate the distant shelf and the full-screen weather shader.
             p.set_pipeline(&self.land);
             p.set_bind_group(1, &self.shadow_bind, &[]);
-            if world::active().generator >= 5 {
-                // Render the offshore shelf behind the resident detail. Use the same
-                // 32-bit projection on both sides of the cut for reflection tracing.
-                if let Some(s) = &self.stream {
-                    s.draw(&mut p, cam, &view, true);
-                }
-                drop(p);
-                p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("Near reef"),
-                    color_attachments: &[color(&gfx::view(&t.scene), L::Load)],
-                    depth_stencil_attachment: depth(&gfx::view(&t.z), L::Load),
-                    ..Default::default()
-                });
-                p.set_bind_group(0, &self.global, &[]);
-                p.set_pipeline(&self.land);
-                p.set_bind_group(1, &self.shadow_bind, &[]);
-            }
-            for g in &self.objects {
-                g.visible(&mut p, &view);
+            for g in self.objects.iter().chain(self.buildings.iter()).chain(self.tools.iter()) {
+                g.visible(&mut p, &view, 0);
             }
             if let Some(s) = &self.stream {
-                s.draw(&mut p, cam, &view, false);
+                self.surface_counts[1] += s.draw(&mut p, cam, &view, false);
+                if world::active().generator >= 5 {
+                    self.surface_counts[1] += s.draw(&mut p, cam, &view, true);
+                }
             }
+            // vs_sky emits exactly the cleared depth. Draw it before cutouts,
+            // transparent receivers and the refraction copy.
+            p.set_pipeline(&self.sky);
+            p.set_bind_group(0, &self.global, &[]);
+            p.draw(0..3, 0..1);
+            p.set_pipeline(&self.land);
+            p.set_bind_group(0, &self.global, &[]);
+            p.set_bind_group(1, &self.shadow_bind, &[]);
+            self.meadow.draw(&mut p, &self.global, &self.shadow_bind);
+            self.stands
+                .draw(&mut p, &self.global, Some(&self.shadow_bind));
+            self.detail_costs = view.costs();
+            self.cover_counts = view.cover_counts();
             self.school.draw(&mut p);
+            self.herds.draw(&mut p, &self.global, &self.shadow_bind);
+            self.roosts.draw(&mut p, &self.global, &self.shadow_bind);
         }
-        enc.copy_texture_to_texture(t.scene.as_image_copy(), t.combined.as_image_copy(), size);
+        // The motion pass always compares pre/post depths. Keep both even
+        // under a solid roof, where opaque colour already went to combined.
         enc.copy_texture_to_texture(t.z.as_image_copy(), t.waves.as_image_copy(), size);
-        {
+        if water_visible {
+            enc.copy_texture_to_texture(t.scene.as_image_copy(), t.combined.as_image_copy(), size);
             let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 color_attachments: &[color(&gfx::view(&t.combined), L::Load)],
                 depth_stencil_attachment: depth(&gfx::view(&t.waves), L::Load),
@@ -738,7 +880,20 @@ impl Render {
             p.set_pipeline(&self.water);
             p.set_bind_group(0, &self.global, &[]);
             p.set_bind_group(1, &t.refraction, &[]);
-            self.ocean.set(&mut p);
+            self.ocean.draw(&mut p);
+        }
+        // Blend the proposed geometry against the completed world, including the water.
+        if let Some(model)=&self.phantom{
+            let mut pass=enc.begin_render_pass(&wgpu::RenderPassDescriptor{
+                color_attachments:&[color(&gfx::view(&t.combined),L::Load)],
+                depth_stencil_attachment:depth(&gfx::view(&t.waves),L::Load),
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.placement);
+            pass.set_bind_group(0,&self.global,&[]);
+            pass.set_vertex_buffer(0,model.vb.slice(..));
+            pass.set_index_buffer(model.ib.slice(..),wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..model.count,0,0..1);
         }
         // At quarter resolution, the two separable taps spread light well
         // beyond a single tip without the thin geometry shimmering as it moves.

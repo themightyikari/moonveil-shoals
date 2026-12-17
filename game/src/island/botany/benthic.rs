@@ -479,14 +479,39 @@ fn urchin(m: &mut Mesh, p: Vec3, n: Vec3, r: f32, id: usize, g: &mut Rng) {
         } else {
             coat.lerp(tip, 0.42)
         };
-        for k in 0..3 {
-            let angle = TAU * k as f32 / 3.;
-            let out = tangent * angle.sin() + side * angle.cos();
-            m.v(root + out * r * 0.058, out, coat, SHELL, 0.55);
+        // Calcified, pale collars at each socket give way to a darker
+        // taper. Preserve the same tips and seeded clearance envelope.
+        let sides = if j % 4 == 0 { 6 } else { 4 };
+        for (band, (t, radius, pigment)) in [
+            (0., 0.052, coat * 0.71),
+            (0.19, 0.046, coat.lerp(tip, 0.51)),
+            (0.29, 0.031, coat * 0.81),
+            (0.77, 0.013, coat.lerp(c, 0.81)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for k in 0..sides {
+                let angle = TAU * k as f32 / sides as f32;
+                let out = tangent * angle.sin() + side * angle.cos();
+                let at = root.lerp(end, t) + out * r * radius;
+                let idx = m.v(
+                    at,
+                    (out + d * 0.11).normalize(),
+                    pigment,
+                    SHELL,
+                    0.55 + 0.34 * t,
+                );
+                if band > 0 {
+                    let next = idx - k + (k + 1) % sides;
+                    m.quad(idx - sides, next - sides, next, idx);
+                }
+            }
         }
         let point = m.v(end, d, c, SHELL, 0.89);
-        for k in 0..3 {
-            m.tri(foot + k, foot + (k + 1) % 3, point);
+        let crown = foot + sides * 3;
+        for k in 0..sides {
+            m.tri(crown + k, crown + (k + 1) % sides, point);
         }
     }
 }
@@ -519,7 +544,14 @@ fn cushion_star(m: &mut Mesh, p: Vec3, n: Vec3, r: f32, id: usize, g: &mut Rng) 
             let mid = p + (d * (0.184 + t * (len - 0.184)) + side * bend * (PI * t).sin()) * r;
             for b in 0..5 {
                 let k = b as f32 * 0.5 - 1.;
-                let height = (0.026 + 0.155 * s) * (1. - k * k) - 0.022 * k * k;
+                let knobs = if b == 2 && j % 2 == 0 {
+                    0.043 * s
+                } else if b % 2 == 1 && j % 2 == 1 {
+                    0.019 * s
+                } else {
+                    0.
+                };
+                let height = (0.026 + 0.155 * s) * (1. - k * k) - 0.022 * k * k + knobs;
                 let q = mid + r * (n * height + side * k * (0.018 + s * width));
                 let top = (n + side * k * 1.55 + d * (0.17 + t * t * 0.53)).normalize();
                 let mark = if b == 2 && j % 2 == 0 {
@@ -534,7 +566,7 @@ fn cushion_star(m: &mut Mesh, p: Vec3, n: Vec3, r: f32, id: usize, g: &mut Rng) 
                 let idx = m.v(
                     q,
                     top,
-                    pigment.lerp(ivory, mark),
+                    pigment.lerp(ivory, mark + knobs * 2.45),
                     SHELL,
                     0.64 + 0.27 * (1. - k * k),
                 );

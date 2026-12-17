@@ -63,6 +63,9 @@ pub fn trough(x: f32, z: f32) -> f32 {
 }
 #[derive(Debug, Clone, Copy)]
 pub struct State {
+    pub foot: bool,
+    pub fall: f32,
+    pub jump_held: bool,
     pub emerged: f32,
     pub immersed: f32,
     previous: f32,
@@ -72,6 +75,9 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            foot: false,
+            fall: 0.,
+            jump_held: false,
             emerged: -99.,
             immersed: -99.,
             previous: 0.,

@@ -212,7 +212,7 @@ fn horizontal(a: f32) -> Vec3 {
 pub(super) struct Animal {
     pub fish: Swimmer,
     family: u64,
-    key: u64,
+    pub(super) key: u64,
     phase: f32,
     rate: f32,
     pub p: Vec3,

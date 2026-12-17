@@ -1,17 +1,61 @@
 # Moonveil Shoals
 
-Windows x64 development preview 17. Extract the whole ZIP to a folder you can write to and open Moonveil Shoals 17.exe. Keep the compiler folder with it. The preview is unsigned. There is no installer or startup task.
+Shoals 32 for Windows x64. Start Moonveil Shoals from the Start menu. Setup installs for the current Windows user. The first launch creates a world on seed 693417. Wait for terrain and shaders to load. Nothing launches at sign-in.
 
-Drag to look. Use WASD to swim, Space to rise and C to dive. Shift swims faster.
+Choose either installer. The standard edition has no NVIDIA runtime. The larger edition includes the same game plus optional DLSS Super Resolution for compatible RTX hardware. Read the NVIDIA terms and select the checkbox to install the four local runtime files. Leaving it clear adds no NVIDIA files. No separate download is needed.
+
+Uninstall Moonveil Shoals under Windows Settings > Apps. Saved worlds stay in your profile.
+
+Press Y on Xbox or I on the keyboard for Inventory. B on Xbox (A on Classic) or Tab on the keyboard opens Plans. Menu or P pauses. Choose a tab with the bumpers or Q and E. See EXPLORE.md for all three layouts.
+
+Find six stones around the upper beach. X on Xbox or E on the keyboard picks them up. Use campfire slot 8 on dry, flat ground. RB on Console 1 or a left click places it for 3 logs and 6 stone. Face the fire and interact to sit and save. Walk to stand. Craft from the second Inventory tab.
+
+1 Wood axe   2 Shovel   3 Pickaxe   4 Hoe   5 Machete
+6 Sow grass   7 Plant tree   8 Campfire   9 Torch   0 Remove
+
+In Console 1, RB uses a tool or places a piece. Rotate with LT or RT and change snap with stick clicks. LB removes when placing structures. With a hand tool, it rolls. View + X toggles tools. On the keyboard use B to toggle tools, right drag to aim, left click to use, wheel to turn, Q for snap and middle click to remove.
+
+Use F1 or D-pad up to change perspective. In Plans, keep moving and aiming with the sticks. Choose with the D-pad and A. Green means you can place the piece, red means the site or your inventory needs attention. In Console 1 with the machete equipped, B rolls and View + B opens Plans.
+
+Equip the torch in slot 9. Find the forge on the Camp page of Plans. Aim at a fire with a Split-log spit selected on the Cooking page. Interact with the spit to hang raw game, wait 16 seconds over a hot fire and interact again. Eat from Inventory, then Crafting. See EXPLORE.md for the other camp stations.
+
+Graphics starts with frame interpolation on and ray tracing off in a 1920 x 1080 window when the display has room. Press P or Menu to change settings.
+
+Select Shore to find room for a first floor. Camp returns to your most recent floor or pier. Find tree takes you to a nearby trunk. Press F5 to save the world. See EXPLORE.md for a full walkthrough.
+
+Use the map at the upper right. Shift + M cycles between an 82 m local view, a 246 m overview and a hidden map. North stays at the top. The white pointer shows your heading and small dots mark recent positions. Press H to bring the controls back if hidden.
+
+Select Beach under the map to land at the water’s edge. Press it again to visit the other shore habitats in this world. The labels under the map identify Shell shallows, High tide line, Grass dunes and Shingle cove. Walk up from the water and look for the line of washed kelp and driftwood. Taller grass and bushes grow farther back, where the waves reach less often. A rocky headland can interrupt a beach.
+
+Select Temple under the map. Cross the water, then look for openings on either side of the first altar. Take the stairs up to the high gallery or down to the tidal crypt. Both wings reconnect in the round hall. From there, climb to the last shrine. The layout and the side with the high gallery vary by temple. On the local map, amber shows high passages, pale stone shows the main floor and turquoise shows low passages.
+
+Grass height and color change as you cross the hills. Look for flowers on gentler slopes with soil, especially below the highest ridges. Use M to open Places, pick a numbered island and try the Open plain, Alpine meadow or Fern gully.
+
+Select Trench to visit a deep passage. Swim along the turquoise line on the map. Look for light through openings in the roof. Press the same button again to move to another entrance.
+
+New geography appears on current generation worlds. Try 693417 for three islands and all three temple designs. Use N to create a fresh world, O to open your library and F5 to save.
+
+Visual detail adjusts automatically to the size of objects on screen. Zooming in brings the finer models back. To compare with the highest available mesh detail, start the executable with --full-geometry. That diagnostic can cost a lot of GPU time and leaves normal visibility checks and terrain streaming enabled.
+
+Drag to look. WASD walks or swims. Space jumps ashore or rises in the water.
+Hold Shift to run or swim faster. Use C to dive. Walk off the stone quay to plunge into the channel.
+M opens Places. Choose a numbered pin on the chart to see its 22 stops and Land wildlife. Enter cycles through destinations. Home returns to your saved home.
+Choose Caves in Places to visit the root caverns, limestone halls, pearl reef caves and blackwater caves.
+Explore the side passages near Amber court and Moss gate. Seed 2036 has all five cave layouts.
+Centre a moth at Moth roost or a minnow at Bell gardens to read its activity. F5 saves its memories.
+Try Summit to see the shape of the island. Use Spring steps to enter a cave, then cross the water and walk out at Root grotto. At the junction you can swim to the older cave system.
+Animal visits show a number and activity. The save keeps your encounters, feeding grounds, learned caution and family ties.
 F12 opens the Dives and wildlife panel. Choose Habitats to find the sites in the gallery.
 Page Down and Page Up change habitat. Insert shows field notes.
 Backspace saves a PNG and camera information to Pictures / Moonveil.
 N creates a world. F5 saves it. O opens your library. P pauses.
 
-Saves live under %LOCALAPPDATA%\Moonveil Island\Worlds\Shoals 17.
-The preview can open worlds previously created with Shoals 17. Keep a backup if you want to preserve a specific state.
+Saves live under %LOCALAPPDATA%\Moonveil Island\Worlds\Shoals 32.
+Older saves stay in their own folders. Choose Preview upgrade to explore a copy with the new islands.
 
-See EXPLORE.md for Xbox and keyboard controls. The game and Streamline bindings are distributed under GPL-3.0-or-later. See LICENSE-streamline.txt, LICENSE.txt, CREDITS.md, THIRD-PARTY.md and Dependencies.txt. NVIDIA runtimes are excluded. Microsoft DXC notices are in compiler.
+See EXPLORE.md for Xbox and keyboard controls. The game and Streamline bindings are distributed under GPL-3.0-or-later. See LICENSE-streamline.txt, LICENSE.txt, CREDITS.md, THIRD-PARTY.md and Dependencies.txt. The optional NVIDIA files have separate terms, installed in dlss-2.14.16 when selected. Microsoft DXC notices are in compiler.
 
 https://github.com/themightyikari/moonveil-shoals
 https://themightyikari.github.io/moonveil-shoals/
+
+
