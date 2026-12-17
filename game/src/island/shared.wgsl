@@ -11,6 +11,7 @@ struct Frame {
  limestone:array<vec4<f32>,2>,
  hearth:array<vec4<f32>,8>,
  wash:vec4<f32>,
+ focus:vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> g:Frame;
 // Project onto the moving weather front. These two large fields mirror

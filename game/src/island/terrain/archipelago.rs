@@ -524,7 +524,8 @@ impl Field {
                 // Include the superelliptic corners, erosion and overhang
                 // before committing an exposed bed to the walking mesh.
                 let reach = 1.89 * span.max(radius) + cant.length() + 0.57;
-                if self.necropolis.iter().any(|s| s.guard_radius(q, reach)) {
+                if self.overlaps_town(q, Vec3::splat(reach))
+                    || self.necropolis.iter().any(|s| s.guard_radius(q, reach)) {
                     continue;
                 }
                 let start = self.v.len() as u32;
@@ -654,7 +655,8 @@ impl Field {
                 let (rows, cols) = if shaft { (37, 26) } else { (20, 18) };
                 let bite = rng.range(0.12, 0.24);
                 let reach = 1.97 * w * aspect.max(1.) + tilt.length() + 0.52;
-                if self.necropolis.iter().any(|s| s.guard_radius(q, reach)) {
+                if self.overlaps_town(q, Vec3::splat(reach))
+                    || self.necropolis.iter().any(|s| s.guard_radius(q, reach)) {
                     continue;
                 }
                 for i in 0..=rows {
@@ -762,7 +764,8 @@ impl Field {
                     // if the axis misses every chamber and bridge.
                     let reach = 2.12 * width * axis.max_element() + lean.length() + 0.47;
                     let base_point = vec3(x, y, z);
-                    if self.necropolis.iter().any(|s| s.guard_radius(base_point, reach)) {
+                    if self.overlaps_town(base_point, Vec3::splat(reach))
+                        || self.necropolis.iter().any(|s| s.guard_radius(base_point, reach)) {
                         continue;
                     }
                     let base = self.v.len() as u32;

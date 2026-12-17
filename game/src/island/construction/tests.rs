@@ -2,6 +2,7 @@ use super::*;
 
 fn tile() -> Piece {
     Piece {
+        toggled: false,
         kind: FLOOR,
         p: vec3(1.125, 0.72, -2.375),
         r: 1,
@@ -59,7 +60,9 @@ fn snaps_across_tile_seam_and_hides_steps() {
     let mut site = vec![floor];
     let eye = floor.p + vec3(0., 1.62, 0.);
     let q = eye + vec3(0., -1.62, 2.35);
-    let centre = adjacent(&site, eye, (q - eye).normalize(), q).unwrap();
+    let centre = socket(&site, eye, (q - eye).normalize(), q, floor, 0)
+        .unwrap()
+        .0;
     assert_eq!(centre, floor.p + Vec3::Z * SPAN);
     let next = Piece {
         kind: PIER,
@@ -213,4 +216,92 @@ fn two_seats_share_a_tile_without_overlap() {
     let mut old = encode(&[tile]);
     old[0].as_array_mut().unwrap().pop();
     assert_eq!(restore(&old).len(), 1);
+}
+
+#[test]
+fn fitted_bays_and_offsets() {
+    let a = tile();
+    let eye = a.p + Vec3::Y * 1.62;
+    for kind in [31, 32, 85] {
+        for r in 0..4 {
+            let mut b = Piece { kind, r, ..a };
+            for (i, v) in SIDES.into_iter().enumerate() {
+                let q = a.p + v * 2.6 + Vec3::Y.cross(v) * 0.6;
+                b.p = socket(&[a], eye, (q - eye).normalize(), q, b, i as u8 + 1)
+                    .unwrap()
+                    .0;
+                assert!(!a.conflicts(b));
+                assert!(b.conflicts(b));
+                assert!(((b.p - a.p).dot(v) - HALF - v.abs().dot(b.half())).abs() < 0.003);
+                assert_eq!(restore(&encode(&[a, b])).len(), 2);
+            }
+        }
+    }
+    for kind in 31..=101 {
+        let b = Piece { kind, ..a };
+        assert!(b.tile() || b.roof() || b.wall() || b.fit().is_some());
+        let mut site = if b.tile() { vec![] } else { vec![a] };
+        let mut wood = 20;
+        commit(
+            &mut site,
+            Plan {
+                b,
+                issue: None,
+                remove: None,
+            },
+            &mut wood,
+        )
+        .unwrap();
+        let mut restored = restore(&encode(&site));
+        assert_eq!(restored.len(), site.len(), "{kind}");
+        let ix = restored.len() - 1;
+        commit(
+            &mut restored,
+            Plan {
+                b,
+                issue: None,
+                remove: Some(ix),
+            },
+            &mut wood,
+        )
+        .unwrap();
+        assert_eq!(wood, 20);
+    }
+}
+
+#[test]
+fn doors_hatches_and_stairs_preserve_clearance() {
+    let a = tile();
+    for kind in [55, 56, 57, 61, 93] {
+        let mut b = Piece { kind, ..a };
+        let eye = b.edge() + Vec3::Y * 1.62;
+        for toggled in [false, true] {
+            b.toggled = toggled;
+            assert_eq!(
+                b.obstructs(eye, 1.62),
+                match kind {
+                    93 => !toggled,
+                    55 | 61 => toggled,
+                    _ => true,
+                }
+            );
+            assert_eq!(restore(&encode(&[a, b]))[1].toggled, toggled);
+            let mut m = Mesh::default();
+            timber::piece(&mut m, b, &[a, b]);
+            assert!(m
+                .vtx
+                .iter()
+                .all(|v| Vec3::from(v.n).is_finite() && Vec3::from(v.p).is_finite()))
+        }
+    }
+    for kind in [82, 83, 84, 86, 87, 88] {
+        let b = Piece { kind, ..a };
+        for (p, ..) in b.treads() {
+            let eye = a.p + p.x * b.right() + p.z * b.side() + Vec3::Y * (1.62 + p.y);
+            assert!(
+                (standing(&[a, b], eye, -20.) - a.p.y - p.y).abs() < 0.025,
+                "{kind} {p:?}"
+            );
+        }
+    }
 }

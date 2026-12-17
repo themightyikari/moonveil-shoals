@@ -1,0 +1,26 @@
+[
+  {
+    "model": 0,
+    "pack": "Fantasy_Characters",
+    "source": "hero_warrior_orc_starter.glb",
+    "sha256": "76d2aee85607be453c47db204d4b0d8ee930cd71ac7f887502fe8d554d07a647"
+  },
+  {
+    "model": 1,
+    "pack": "Fantasy_Characters",
+    "source": "hero_mage_sunmesa_pyromancer.glb",
+    "sha256": "bc93a1c26780e1c2cc512b8d860773922d598c10a96626ada8ed81272145c37d"
+  },
+  {
+    "model": 2,
+    "pack": "Gothic_SciFi_Characters",
+    "source": "hero_warrior_darklands_dreadknight.glb",
+    "sha256": "0395c5d2082eaf724343b96a506605d7029a86e43a825174d092e22ee74e491d"
+  },
+  {
+    "model": 3,
+    "pack": "Gothic_SciFi_Characters",
+    "source": "hero_mage_bloodmoon_warlock.glb",
+    "sha256": "6a03f8a66a00dd3626bf72edaf43d9287961b903d7f403532c647c266b1c19c6"
+  }
+]

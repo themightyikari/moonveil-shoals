@@ -243,7 +243,14 @@ fn quartz_skin(p:vec3<f32>,n:vec3<f32>,v:vec3<f32>,base:vec3<f32>,pixel:f32)->ve
  let right=normalize(cross(select(vec3<f32>(0.,1.,0.),vec3<f32>(1.,0.,0.),abs(heading.y)>.997),heading));
  let basis=mat3x3<f32>(right,cross(heading,right),heading);
  let p=at.xyz+basis*(q*at.w);
- let dye=v.color*(.94+.061*sin(act.w)+.16*act.z);
+ // Alarm is 0..1 in the ordinary colony poses. Values outside that
+ // interval carry lamp proximity and the defender's call envelope.
+ let lamp=clamp(-act.z,0.,1.);
+ let warning=clamp(act.z-1.,0.,1.);
+ let edge=smoothstep(.17,.92,abs(v.pos.x));
+ let color_light=select(vec3<f32>(1.,.54,.20),vec3<f32>(.18,.72,1.),mat>=92.);
+ let lit=v.color*(.94+.061*sin(act.w)+.16*clamp(act.z,0.,1.));
+ let dye=lit+color_light*(lamp*(.09+.28*edge)+warning*(.025+.27*edge));
  let uv=v.motion.xy;
  return Surface(g.vp*vec4<f32>(p,1.),p-g.eye.xyz,basis*n,dye,vec2<f32>(mat,uv.y),select(-1.,uv.x,v.motion.w>.5),v.pos);
 }
@@ -283,6 +290,31 @@ fn quartz_skin(p:vec3<f32>,n:vec3<f32>,v:vec3<f32>,base:vec3<f32>,pixel:f32)->ve
    lit+=hue*(.11+.15*folds)*smoothstep(.21,.66,abs(q.x));
  }
  var color=vaultLight(p,n,v,i.color,lit,mat,.5);
+ // The face and chest travel with the wing rig. Keep short fur running
+ // away from the nose even when the animal turns straight into the lens.
+ if mat==91. {
+    let r=q.xy-vec2<f32>(0.,.017);
+    let guard=1.-smoothstep(.027,.04,length(vec2<f32>(abs(q.x)-.067,q.y-.054)));
+    let muzzle=smoothstep(.408,.433,q.z);
+    let flow=vec2<f32>(r.x*(1.-r.y*1.2),r.y-.36*abs(r.x));
+    let tuft=noise(flow*vec2<f32>(286.,78.)+q.z*16.);
+    let mask=(1.-smoothstep(.11,.17,abs(q.x)))*(1.-guard)*(1.-muzzle);
+    let streak=noise(q.zy*vec2<f32>(91.,267.)+q.x*31.);
+    color*=1.+mask*resolved*((tuft-.5)*.77+(streak-.5)*.42);
+    color+=vec3<f32>(.081,.043,.019)*mask*rim*tuft;
+    color*=1.-.36*guard*(1.-smoothstep(.13,.33,i.color.x));
+ } else if mat==93. {
+    let coord=vec2<f32>(abs(q.x),q.z);
+    let cloud=noise(coord*7.6);
+    let freckles=noise(coord*33.4+.92*cloud);
+    let constellation=smoothstep(.74,.93,freckles)*smoothstep(.01,.085,q.y);
+    let eye_mask=1.-smoothstep(.035,.061,length(coord-vec2<f32>(.13,.32)));
+    let torso=1.-smoothstep(.19,.5,abs(q.x));
+    color*=mix(.51,.95,cloud)*(.94+.09*freckles);
+    color+=vec3<f32>(.13,.42,.61)*constellation*(1.-eye_mask)*resolved;
+    color*=1.-.57*eye_mask*(1.-smoothstep(.25,.49,i.color.x));
+    color+=vec3<f32>(.09,.14,.17)*torso*(1.-smoothstep(-.085,-.031,q.y));
+ }
  // The pattern follows the bending membrane and fades below pixel resolution.
  let uv=vec2<f32>(i.lum,i.info.y);
  let closeup=1.-smoothstep(.025,.13,length(fwidth(uv)));
@@ -319,7 +351,7 @@ fn quartz_skin(p:vec3<f32>,n:vec3<f32>,v:vec3<f32>,base:vec3<f32>,pixel:f32)->ve
       color*=1.-.36*membrane*lace*capillary;
     } else if mat==93. {
       let grain=noise(q.xz*48.);
-      color+=vec3<f32>(.18,.62,.83)*smoothstep(.8,.93,grain)*closeup;
+      color+=vec3<f32>(.14,.43,.64)*smoothstep(.8,.93,grain)*closeup;
       let patchwork=noise(vec2<f32>(abs(q.x),q.z)*9.+grain*.15);
       let cells=1.-smoothstep(.009,.097,abs(patchwork-.59));
       let margin=1.-smoothstep(.008,.047,abs(t-.92+.011*sin(w*23.)));

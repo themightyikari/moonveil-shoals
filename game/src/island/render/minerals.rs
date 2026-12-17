@@ -28,7 +28,7 @@ macro_rules! woodland {
         ]
     };
 }
-const TILES: [[&[u8]; 2]; 48] = [
+static TILES: std::sync::LazyLock<[[&[u8]; 2]; 53]> = std::sync::LazyLock::new(|| [
     pair!("rock_face_03"),
     pair!("forest_ground_04"),
     pair!("rocky_trail"),
@@ -81,12 +81,21 @@ const TILES: [[&[u8]; 2]; 48] = [
     pair!("stone_floor"),
     pair!("rock_wall_10"),
     pair!("grass_path_3"),
-];
+    // Keep building surfaces at the end. The existing world uses stable layer IDs.
+    pair!("WoodPlanks_A"),
+    pair!("RoofShingle_A"),
+    // Diffuse maps use the original glTF texture coordinates. These are
+    // six individual images, not the albedo/normal pairs used for terrain.
+    [crate::artwork::bytes(0), crate::artwork::bytes(1)],
+    [crate::artwork::bytes(2), crate::artwork::bytes(3)],
+    [crate::artwork::bytes(4), crate::artwork::bytes(5)],
+]);
 
 fn decode(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    let mut png = png::Decoder::new(bytes)
-        .read_info()
-        .map_err(|e| e.to_string())?;
+    let mut decoder = png::Decoder::new(bytes);
+    // Loafbrr supplies the building scans in RGB16. The GPU array stores RGBA8.
+    decoder.set_transformations(png::Transformations::STRIP_16);
+    let mut png = decoder.read_info().map_err(|e| e.to_string())?;
     let mut buf = vec![0; png.output_buffer_size()];
     let frame = png.next_frame(&mut buf).map_err(|e| e.to_string())?;
     if (frame.width, frame.height) != (1024, 1024) {

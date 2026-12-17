@@ -434,6 +434,9 @@ impl Field {
         self.finish(base);
     }
     fn column(&mut self, p: Vec3, m: Island, n: usize, stone: Vec3) {
+        if self.overlaps_town(p, Vec3::splat(1.1)) {
+            return;
+        }
         let y = Vec3::Y;
         self.ashlar(p - y * 0.48, m.a, y, vec3(1.39, 1.36, 1.39), SHALE);
         self.drum(p + y * 0.19, 0.19, 0.75, 0.93, stone);
@@ -454,6 +457,12 @@ impl Field {
         }
     }
     fn arcade(&mut self, m: Island, v: f32, base: f32) {
+        // The five piers extend from -7.8 to +13 along the island axis.
+        // Reject the whole arcade so no arch survives without its supports.
+        let half = m.a.abs() * 11.9 + m.b.abs() * 1.5;
+        if self.overlaps_town(m.point(2.6, v, base), half) {
+            return;
+        }
         let y = Vec3::Y;
         for k in -2..=2 {
             let p = m.point((k as f32 + 0.5) * 5.2, v, base);
@@ -504,7 +513,7 @@ impl Field {
             // A processional way points straight down the diving pier.
             if m.id == 0 {
                 self.arcade(m, 31., 2.48);
-            } else {
+            } else if !self.overlaps_town(m.point(0., 31., 0.), m.a.abs() * 8. + m.b.abs() * 2.8) {
                 for sign in [-1., 1.] {
                     for row in 0..14 {
                         let k = row as f32;
@@ -561,6 +570,7 @@ impl Field {
             // The opposite shore has either a round sanctuary with missing
             // roof sectors, or a broken viaduct leading down to the basin.
             if m.id == 0 {
+                let omit = self.overlaps_town(m.point(0., -31., 0.), Vec3::splat(7.5));
                 let mut prev = None;
                 for k in 0..14 {
                     let a = (k as f32 + 0.5) * TAU / 14.;
@@ -570,6 +580,9 @@ impl Field {
                     } else {
                         6
                     };
+                    if omit {
+                        continue;
+                    }
                     self.column(p, m, n, IVORY);
                     if let Some(q) = prev {
                         if n == 6 {

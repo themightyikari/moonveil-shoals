@@ -1098,6 +1098,10 @@ fn thicket(
     for v in &mut m.vtx[foot_start..] {
         v.motion[3] = (0.63 * r).min(0.48 * h).clamp(0.09, 0.96);
     }
+    // Recruits and the attached holdfast survive a harvest. The address
+    // and centreline come from the same primary stem at either mesh tier.
+    let harvest_start = m.vtx.len();
+    let mut guide = [p; 2];
     for j in 0..stems {
         let a = phase + GOLD * j as f32;
         let s = ray(a);
@@ -1127,6 +1131,9 @@ fn thicket(
             let rise = t + 0.56 * canopy * t.powi(4) * (1. - t);
             p + Y * (length * rise - 0.065) + r * offset.clamp_length_max(0.94)
         };
+        if j == 0 {
+            guide = [hinge(spine(0.5)), hinge(spine(1.))];
+        }
         // Wildlife respects the curved stipe. Swimmers can part the blades.
         let span = (0.39 * r).max(0.25);
         let count = (length / span).ceil().max(2.) as i32;
@@ -1256,6 +1263,7 @@ fn thicket(
             forest::raft(m, p, spine(t), r, h, lean, a, t * 0.71, fine);
         }
     }
+    crate::island::salvage::kelp(m, p, guide, r, harvest_start);
 }
 
 fn grow(m: &mut Mesh, a: &Patch, fine: bool) {
@@ -1609,6 +1617,7 @@ fn grow(m: &mut Mesh, a: &Patch, fine: bool) {
     }
     match form {
         Kelp => {
+            let harvest_start = m.vtx.len();
             let gold = rgb([0x9ca139, 0xcd9035, 0x579947, 0x668836][g.below(4)]);
             plume(m, neck, r, stem, phase, gold, tip, fine);
             if fine {
@@ -1623,6 +1632,13 @@ fn grow(m: &mut Mesh, a: &Patch, fine: bool) {
                     fine,
                 );
             }
+            crate::island::salvage::kelp(
+                m,
+                p,
+                [p + Y * (stem * 0.5), p + Y * stem],
+                r,
+                harvest_start,
+            );
         }
         Table | Crown => {
             let rows = if let Some(f) = a.colony {
@@ -2797,6 +2813,7 @@ fn current_shoals(m: &mut Mesh, i: i32, j: i32, seed: u64, field: &[Patch]) {
 // Per-vertex arc length controls the secondary wave in shore.wgsl.
 fn medusa(m: &mut Mesh, p: Vec3, r: f32, ink: Vec3, pearl: Vec3, g: &mut Rng) {
     use crate::island::tidepool::skin_payload;
+    let first_vertex = m.vtx.len();
     let phase = g.f32() * TAU;
     let speed = g.range(0.53, 0.91);
     let motion = [phase, speed, g.range(0.17, 0.31), r * g.range(0.46, 0.78)];
@@ -2879,6 +2896,7 @@ fn medusa(m: &mut Mesh, p: Vec3, r: f32, ink: Vec3, pearl: Vec3, g: &mut Rng) {
             }
         }
     }
+    crate::island::salvage::anchored(m, p, r, "Jellyfish", first_vertex);
 }
 fn drifters(m: &mut Mesh, i: i32, j: i32, seed: u64, field: &[Patch]) {
     let routes = clearance::orbits(m);

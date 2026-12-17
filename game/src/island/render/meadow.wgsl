@@ -28,7 +28,10 @@ fn meadow_spin(v:vec2<f32>,d:vec2<f32>)->vec2<f32>{
     let direction=v.frame.zw;
     let up=sqrt(max(.05,1.-dot(incline,incline)));
     let grow=clamp(v.pos.y,0.,1.4);
-    let offset=meadow_spin(v.pos.xz,direction);
+    // Broader tufts in the distance close gaps left by decimation, using
+    // the existing root buffers and blade counts at every level.
+    let spread=select(1.18+.21*smoothstep(9.,32.,dist),1.,onBank||woody);
+    let offset=meadow_spin(v.pos.xz,direction)*spread;
     let lean=incline*select(.22,.08,woody)*grow;
     let flow=mix(vec2<f32>(.85,.52),g.wind.xy,g.solar.w);
     let side=vec2<f32>(-flow.y,flow.x);
@@ -90,6 +93,8 @@ fn meadow_spin(v:vec2<f32>,d:vec2<f32>)->vec2<f32>{
     let age=smoothstep(.39,.98,v.paint.y);
     let pale=vec3<f32>(.85,.81,.38);
     ink=mix(ink,pale,select(age*.146*seed,0.,petals||isGrain||tissue>7.5));
+    let rime=smoothstep(13.3,19.4,anchor.y+seed*1.3)*smoothstep(.17,.89,grow);
+    ink=mix(ink,vec3<f32>(.81,.9,.96),.92*rime);
     let base=mix(.26,1.04,smoothstep(.02,.79,grow));
     let shade=select(select(base,.74+.29*grow,onBank),.98,petals)*v.paint.z;
     return MeadowPoint(g.vp*vec4<f32>(p,1.),p-g.eye.xyz,n,ink*ink*shade,

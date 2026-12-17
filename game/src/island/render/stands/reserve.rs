@@ -156,6 +156,7 @@ impl Garden<'_> {
             || !coastal_clearance(kind, p, n.y)
             || p.y > terrain::height(q.x, q.z) + 0.22
             || temples::reserved(p)
+            || crate::island::garrison::sites::street(p)
         {
             return None;
         }
@@ -220,7 +221,7 @@ impl Garden<'_> {
             if j % 2 == 0 && (canopy(kind) || matches!(kind, 2..=5)) {
                 let edge = p + axis * (r + 0.14);
                 let (x, z) = isle.local(edge);
-                if upland::reserve(isle, x, z) || temples::reserved(edge) {
+                if upland::reserve(isle, x, z) || temples::reserved(edge) || crate::island::garrison::sites::street(edge) {
                     return None;
                 }
             }

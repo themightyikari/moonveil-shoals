@@ -135,6 +135,7 @@ pub fn recorded_world(path: &Path) -> Option<world::Spec> {
                     | (9, 9)
                     | (10, 10)
                     | (11, 11)
+                    | (12, 12)
             ) && spec.relief <= 2)))
         .then_some(spec)
 }
@@ -356,6 +357,7 @@ mod tests {
         );
         for s in [
             world::DEFAULT,
+            world::V11,
             world::V10,
             world::V2,
             world::LEGACY,

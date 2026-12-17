@@ -165,6 +165,7 @@ impl Diner {
             pt.col = (Vec3::from(pt.col) * tint).into();
             pt.motion = motion;
         }
+        crate::island::salvage::crab(m, p, frame, scale, id, start);
         occupancy.fauna.push((p, frame.z_axis, scale, id));
     }
 }
@@ -264,6 +265,7 @@ fn morsel(m: &mut Mesh, p: Vec3, up: Vec3, owner: Diner, role: u32, clock: u32) 
     for v in &mut m.vtx[start..] {
         v.motion = motion;
     }
+    crate::island::salvage::morsel(m, owner.p, start);
 }
 
 fn cockle(m: &mut Mesh, p: Vec3, n: Vec3, f: Vec3, scale: f32) {

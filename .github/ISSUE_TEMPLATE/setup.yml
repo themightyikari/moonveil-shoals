@@ -1,0 +1,28 @@
+name: Installation or startup problem
+description: Use this when the game cannot open.
+title: "[Setup] "
+body:
+  - type: dropdown
+    id: step
+    attributes:
+      label: Where did you get stuck?
+      options:
+        - Download
+        - Windows Setup
+        - Launch
+        - Loading a world
+        - Updating
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Include the error text or an image if possible. Remove your Windows username and any private information.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Version and system
+      description: Include the installer filename, Windows version and GPU if known.

@@ -519,8 +519,25 @@ impl Population {
             for (id, (q, animals)) in groups.iter().enumerate() {
                 self.territory(m, id, *q, animals);
             }
+            if spec.generator>=11 {
+                use upland::Province;
+                for (index,province) in Province::ALL.into_iter().enumerate() {
+                    let Some(center)=upland::province_anchor(m,province) else {continue};
+                    let (u,v)=m.local(center);
+                    let family:&[Species] = match province {
+                        Province::Swamp=>&[Tortoise,Tortoise],
+                        Province::Coast=>&[Tortoise],
+                        Province::DarkForest=>&[Stag,Doe,Fawn],
+                        Province::Snow=>&[Ibex,Ibex],
+                        Province::Meadow=>&[Hare,Hare,Pheasant],
+                        Province::Plains=>&[Pheasant,Fox],
+                        Province::Grassland=>&[Doe,Hare],
+                    };
+                    self.territory(m,64+index,vec3(u,0.,v),family);
+                }
+            }
             let mut g = Rng::new(world::key(spec.seed, 0x726f616d, m.id as i32, 0, 0));
-            for j in 0..3 {
+            for j in 0..if spec.generator>=11{0}else{3} {
                 let path = upland::trail(m, [0, 1, 6, 8][g.below(4)]);
                 let patch = path[g.below(8)];
                 let kinds: &[Species] = match g.below(4) {
@@ -546,6 +563,7 @@ impl Population {
         }
     }
     pub(super) fn advance(&mut self, cam: Camera) {
+        quarry::begin_land();
         let spec = world::active();
         memory::resume(self, spec);
         let dt = (cam.t - self.clock.replace(cam.t).unwrap_or(cam.t)).clamp(0., 0.2);
@@ -588,7 +606,22 @@ impl Population {
         mut emit: impl FnMut(usize, u64, f32, [[f32; 4]; 5]),
     ) {
         for (index, &a) in self.actors.iter().enumerate() {
-            if cam.eye.distance_squared(a.p) < 105. * 105. && can_see(a.p) {
+            let d2 = cam.eye.distance_squared(a.p);
+            if d2 >= 105. * 105. {
+                continue;
+            }
+            let alive = if d2 < 36. * 36. {
+                let center = a.p + Vec3::Y * a.k.eye() * a.size * 0.64;
+                quarry::land(
+                    a.key,
+                    center,
+                    (a.k.size() * 0.48).clamp(0.17, 0.85),
+                    a.k.name(),
+                )
+            } else {
+                quarry::land_alive(a.key)
+            };
+            if alive && can_see(a.p) {
                 let span = a.k.size() * 1.85;
                 emit(
                     a.k as usize,
@@ -606,6 +639,9 @@ impl Population {
         let mut best = 0.954;
         let mut visible = None;
         for a in &self.actors {
+            if !quarry::land_alive(a.key) {
+                continue;
+            }
             let at = a.p + Vec3::Y * a.k.eye() * a.size * 0.64;
             let line = at - c.eye;
             if line.length_squared() > 16. * 16. {
@@ -637,7 +673,7 @@ impl Population {
         let mut list: Vec<_> = self
             .actors
             .iter()
-            .filter(|a| a.island == isle && a.k == k)
+            .filter(|a| a.island == isle && a.k == k && quarry::land_alive(a.key))
             .collect();
         if list.is_empty() {
             return None;

@@ -572,6 +572,22 @@ pub(super) fn draw(m: &mut Mesh, cam: Camera, sites: &[(Vec3, bool)]) {
         }
     }
     LAMPS.with(|v| v.set(lights));
+    // Underwater glowpots illuminate the rock face without a flame or
+    // smoke volume. The light is centered on the actual glowing glass.
+    super::routes::lights(|p, cool| {
+        let distance = p.distance_squared(cam.eye);
+        if distance > 46. * 46. {
+            return;
+        }
+        let power = if cool {
+            2.0 + (0.97 + 0.068 * (cam.t * 1.71 + p.z).sin())
+                * ((46. - distance.sqrt()) / 9.).clamp(0.001, 1.)
+        } else {
+            0.73 + 0.031 * (cam.t * 7.39 + p.x).cos()
+        };
+        push_lamp(p, cam, false, power)
+    });
+    super::harbor::lights(cam, |p, power| push_lamp(p, cam, false, power));
 }
 
 pub(super) fn guide(m: &mut Mesh, p: Vec3, valid: bool, forge: bool) {
@@ -681,6 +697,10 @@ pub(super) fn lamp(pos: Vec3, cam: Camera, hand: bool) {
     if pos.distance_squared(cam.eye) > 46. * 46. || pos.y < cam.sea() {
         return;
     }
+    let pulse = 0.034 * (cam.t * 12.5 + pos.x).sin() + 0.047 * (cam.t * 7.4).cos();
+    push_lamp(pos, cam, hand, (if hand { 0.68 } else { 0.43 }) + pulse)
+}
+fn push_lamp(pos: Vec3, cam: Camera, hand: bool, power: f32) {
     LAMPS.with(|slot| {
         let mut a = slot.get();
         let d = pos.distance_squared(cam.eye);
@@ -695,10 +715,7 @@ pub(super) fn lamp(pos: Vec3, cam: Camera, hand: bool) {
             return;
         }
         a.copy_within(i..STATIONS - 1, i + 1);
-        let pulse = 0.034 * (cam.t * 12.5 + pos.x).sin() + 0.047 * (cam.t * 7.4).cos();
-        a[i] = pos
-            .extend((if hand { 0.68 } else { 0.43 }) + pulse)
-            .to_array();
+        a[i] = pos.extend(power).to_array();
         slot.set(a)
     })
 }

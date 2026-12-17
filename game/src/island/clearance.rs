@@ -769,6 +769,7 @@ pub(super) fn animals() -> Vec<Forager> {
         .tiles
         .values()
         .flat_map(|tile| tile.fauna.iter().copied())
+        .filter(|&(p, _, _, _)| super::salvage::alive(p))
         .collect()
 }
 

@@ -4,35 +4,63 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Moonveil Shoals</title>
-<meta name="description" content="Download Moonveil Shoals 32 for Windows. Build a camp, explore islands and dive through the reefs in a world created from your seed.">
+<meta name="description" content="Download Moonveil Shoals 45.2 for Windows. Explore Gullwatch, build a harbour and sail between islands.">
 <meta property="og:title" content="Moonveil Shoals">
-<meta property="og:description" content="Swim through the seeded worlds of Moonveil Shoals. Watch the films, compare habitats and download the Windows preview.">
-<meta property="og:image" content="https://themightyikari.github.io/moonveil-shoals/art/title.jpg">
+<meta property="og:description" content="Walk the castle streets, sail a reef cutter and dive among volcanic vents. Download the Windows game and watch the in-game footage.">
+<meta property="og:image" content="https://themightyikari.github.io/moonveil-shoals/gullwatch/vista-castle.png">
 <meta name="theme-color" content="#08141b">
 <link rel="icon" href="art/launcher.svg"><link rel="stylesheet" href="ocean.css"><link rel="stylesheet" href="projects.css">
 <link rel="stylesheet" href="camp.css"><script defer src="explore.js"></script><script defer src="camp.js"></script>
+<link rel="stylesheet" href="gullwatch.css"><script defer src="gullwatch.js"></script>
 </head>
 <body>
-<a class="skip" href="#atlas">Skip to the gallery</a>
+<a class="skip" href="#town">Skip to the gallery</a>
 <header id="top">
-<video id="sea" muted playsinline loop preload="none" data-src="film/reel.mp4" poster="film/island.jpg" aria-hidden="true"></video>
+<video id="sea" muted playsinline loop preload="none" data-src="gullwatch/preview.mp4" poster="gullwatch/vista-castle.png" aria-hidden="true"></video>
 <div class="tint"></div>
 <div class="wrap mast"><a class="logo" href="#top"><img alt="" src="art/launcher.svg" width="42" height="42">Moonveil</a>
-<nav aria-label="Main"><a href="#camp">Camp</a><a href="#atlas">Seed gallery</a><a href="#film">Swim film</a><a href="#wildlife">Wildlife</a><a href="#play">Install</a></nav>
+<nav aria-label="Main"><a href="#town">Gullwatch</a><a href="#sailing">Sailing</a><a href="#atlas">Seed gallery</a><a href="#film">Swim film</a><a href="#play">Install</a></nav>
 <a class="git" href="https://github.com/themightyikari/moonveil-shoals">GitHub ↗</a></div>
 <div class="wrap hero">
-<div class="kicker"><i></i> Shoals 32 &nbsp; / &nbsp; Windows x64</div>
+<div class="kicker"><i></i> Shoals 45.2 &nbsp; / &nbsp; Windows x64</div>
 <h1>Moonveil<br><em>Shoals</em></h1>
-<p>Build a camp above the tide line, swim through the reefs and come back to a hot meal. Your island grows from a seed and remembers what you build.</p>
-<div class="actions"><a class="down" href="https://github.com/themightyikari/moonveil-shoals/releases/download/v0.32.0/Moonveil-Shoals-32-Setup-x64-with-DLSS.exe">Setup with DLSS <span>↓</span></a><a class="standard" href="https://github.com/themightyikari/moonveil-shoals/releases/download/v0.32.0/Moonveil-Shoals-32-Setup-x64.exe">Standard setup ↓</a><a href="#film" id="watch">▶ &nbsp; Swim film &nbsp; 1:11</a></div><p class="choose32">Windows x64 &nbsp; · &nbsp; <a href="#play">Which installer should I use?</a></p>
+<p>Start in a castle above the sea. Learn a trade in town, build a pier and sail out to the reefs. Your world remembers where you left the boat.</p>
+<div class="actions"><a class="down" href="https://github.com/themightyikari/moonveil-shoals/releases/download/v0.45.2/Moonveil-Shoals-45-Setup-x64-with-DLSS.exe">Setup with optional DLSS <span>↓</span></a><a class="standard" href="https://github.com/themightyikari/moonveil-shoals/releases/download/v0.45.2/Moonveil-Shoals-45-Setup-x64.exe">Standard setup ↓</a><a href="#town" id="watch">▶ &nbsp; Town film &nbsp; 0:27</a></div><p class="choose32">Windows x64 &nbsp; · &nbsp; <a href="#play">Which installer should I use?</a></p>
 </div>
-<div class="wrap strip"><div><small>World 693417</small><span id="place">Island shore</span></div>
+<div class="wrap strip"><div><small>World 693417</small><span id="place">Gullwatch</span></div>
 <div class="bar" aria-hidden="true"><div></div></div>
-<button id="quiet" hidden>Pause reel</button><a href="#atlas">Dive log ↓</a></div>
+<button id="quiet" hidden>Pause reel</button><a href="#town">Enter town ↓</a></div>
 </header>
 <main class="wrap">
+<section id="town" aria-labelledby="gullTitle">
+<div class="lead"><div><small>Seed 693417 &nbsp; / &nbsp; Castle district</small><h2 id="gullTitle">Gullwatch</h2></div>
+<p>You wake up in a room inside the castle. The chest is under the window. Leave your spare gear there and follow the lane to the sound of the forge.</p></div>
+<div class="tour"><video id="tour" controls muted playsinline preload="none" aria-label="Gullwatch castle, market and workshops in the game" poster="gullwatch/vista-coast.png" width="1280" height="720" src="gullwatch/town.mp4"></video>
+<div class="tour-notes"><small>Town film &nbsp; / &nbsp; 0:27</small><h3>Walk the streets</h3><p>Choose a stop to play from there.</p>
+<div class="stops" role="group" aria-label="Town film chapters"><button data-stop="0" aria-pressed="true"><span>0:00</span>Castle walls</button>
+<button data-stop="4" aria-pressed="false"><span>0:04</span>Gatehouse</button>
+<button data-stop="7" aria-pressed="false"><span>0:07</span>The high street</button>
+<button data-stop="10" aria-pressed="false"><span>0:10</span>Spice market</button>
+<button data-stop="14" aria-pressed="false"><span>0:14</span>Honeycrust bakery</button>
+<button data-stop="15.8" aria-pressed="false"><span>0:15</span>The forge</button>
+<button data-stop="19.6" aria-pressed="false"><span>0:19</span>Coastal hamlet</button>
+<button data-stop="23" aria-pressed="false"><span>0:23</span>Above the headland</button>
+</div></div></div><p class="foot">Recorded in Shoals 45.2 with directed camera moves. <a href="gullwatch/town.mp4">Open film ↗</a></p>
+</section>
+<section id="workshops" aria-label="Places to explore">
+<div class="lead"><div><small>Town directory</small><h2>Behind the shop doors</h2></div><p>The same walls, signs, furniture and crafting stations appear in your building plans. In an abandoned settlement you can claim a property or take it apart for supplies.</p></div>
+<div class="walk"><a id="room-full" href="gullwatch/baker-close.png" target="_blank" rel="noopener"><img id="room" loading="lazy" width="1280" height="720" src="gullwatch/baker-close.png" alt="The baker by her ovens"></a>
+<div class="story" aria-live="polite"><small id="folio">01 / 08</small><h3 id="location">Honeycrust</h3><p id="activity">Bread cools on the racks beside the ovens. Come back at night and the shop has closed for the day.</p><div><button id="prev" aria-label="Previous location">←</button><button id="next" aria-label="Next location">→</button></div></div></div>
+<div id="directory" role="group" aria-label="Choose an interior or landmark"></div>
+</section>
+<section id="sailing"><div class="lead"><div><small>On the coast</small><h2>The last boat home</h2></div><p>Choose Sailing in your inventory to take the reef cutter. Stow your tools on board, set a course for the next island and drop anchor when you reach shallow water.</p></div>
+<div class="tides"><div class="dock"><img loading="lazy" src="gullwatch/harbor.png" width="1280" height="720" alt="The pier and lantern tower by day"><img loading="lazy" class="dark" src="gullwatch/lantern.png" width="1280" height="720" alt="The pier with its lantern burning at night"><div class="divider"></div><span>Day</span><span>Night</span><input aria-label="Compare daylight and lantern light at the pier" type="range" min="0" max="100" value="52" id="sun"></div>
+<div class="boats"><a href="gullwatch/cutter.png"><img loading="lazy" width="1280" height="720" alt="The red and gold reef cutter underway" src="gullwatch/cutter.png"></a><a href="gullwatch/evening.png"><img loading="lazy" width="1280" height="720" alt="Returning through the channel at dusk" src="gullwatch/evening.png"></a></div></div>
+<p class="foot">Move the divider to compare the harbour in daylight and after dark. <a href="gullwatch/course.png">View the sailing controls in play ↗</a></p></section>
+<section id="vents"><div class="half"><div class="copy"><small>Reef film &nbsp; / &nbsp; 0:15</small><h2>Under the vents</h2><p>The water is only three metres deep at the start of this swim. Watch the fish slip past a smoking chimney, then look over the edge of the shelf.</p><a href="gullwatch/vents.mp4">Watch the continuous swim ↗</a></div>
+<video controls muted playsinline preload="none" width="1280" height="720" aria-label="A continuous 63 metre swim past volcanic vents in Shoals 45.2" poster="gullwatch/vents.jpg" src="gullwatch/vents.mp4"></video></div></section>
 <section id="camp" aria-labelledby="campTitle">
-<div class="lead"><div><small>On shore &nbsp; / &nbsp; Shoals 32</small><h2 id="campTitle">Camp life</h2></div><p>Your first world starts on the shore of seed 693417. Pick up six stones and use three of your starting logs to build a fire. Sit beside it to save.</p></div>
+<div class="lead"><div><small>Earlier camp footage &nbsp; / &nbsp; Shoals 32</small><h2 id="campTitle">Camp life</h2></div><p>Head down from the gate to the upper beach. Pick up six stones and use three of your starting logs to build a fire. Sit beside it to save.</p></div>
 <div class="campstage"><a id="campFull" href="camp/spit.png" target="_blank" rel="noopener"><img id="campImage" src="camp/spit.png" width="1280" height="720" alt="The castaway beside a cooking fire on the beach" loading="lazy"></a>
 <div class="camptext"><small id="campSeed">Seed 2036</small><h3 id="campName">The first meal</h3><p id="campCaption">Fit a split-log spit to the fire and hang a portion of meat. Come back after 16 seconds of heat, or leave a second portion in a smoking basket to preserve it.</p>
 <div class="campbuttons" role="group" aria-label="Camp screenshots"><button type="button" data-camp="0" aria-pressed="true">Roasting</button><button type="button" data-camp="1" aria-pressed="false">Rain hood</button><button type="button" data-camp="2" aria-pressed="false">Building</button><button type="button" data-camp="3" aria-pressed="false">Felling</button><button type="button" data-camp="4" aria-pressed="false">Boars</button><button type="button" data-camp="5" aria-pressed="false">Swimming</button></div><a class="manual" href="https://github.com/themightyikari/moonveil-shoals/blob/main/EXPLORE.md">Field guide ↗</a></div></div></section>
@@ -50,10 +78,10 @@
 </section>
 <section id="surface">
 <div class="half"><div class="copy"><small>02 &nbsp; / &nbsp; The surface</small><h2>Off the beach</h2><p>The first sign of land can be a palm reflected in a wave. Hold <kbd>Space</kbd> to rise, then dive with <kbd>C</kbd> to see the coral growing just below the waterline.</p><a href="film/shore.mp4">Open the island film ↗</a></div>
-<video controls muted playsinline loop preload="none" src="film/shore.mp4" poster="film/island.jpg" aria-label="Crossing the waterline beside the island"></video></div>
+<video controls muted playsinline loop preload="none" src="film/shore.mp4" poster="gullwatch/vista-castle.png" aria-label="Crossing the waterline beside the island"></video></div>
 </section>
 <section id="film">
-<div class="lead"><div><small>03 &nbsp; / &nbsp; Seed 693417</small><h2>Into the deep</h2></div><p>Start in the grass channels and swim toward a whale skeleton 82 metres down. The film cuts between separate dives. Select a reef to begin there.</p></div>
+<div class="lead"><div><small>03 &nbsp; / &nbsp; Seed 693417</small><h2>Into the deep</h2></div><p>In this earlier film, start in the grass channels and swim toward a whale skeleton 82 metres down. The film cuts between separate dives. Select a reef to begin there.</p></div>
 <video id="dive" controls muted playsinline preload="metadata" poster="atlas/site-693417-1.webp" src="film/dive.mp4" aria-label="71-second swim through seven habitats"></video>
 <div id="chapters"><button data-sec="0"><small>0:00</small>Lagoon</button><button data-sec="9"><small>0:09</small>Mid-Pacific</button><button data-sec="20"><small>0:20</small>Kelp</button><button data-sec="30"><small>0:30</small>Ember</button><button data-sec="39"><small>0:39</small>Moonveil</button><button data-sec="49"><small>0:49</small>Ruins</button><button data-sec="59"><small>0:59</small>Abyss</button></div>
 <p class="foot">Silent in-game footage at 30 frames per second. Recording speed is independent of live performance. <a href="film/dive.mp4">Open film ↗</a></p></section>
@@ -61,12 +89,12 @@
 <div class="lead"><div><small>04 &nbsp; / &nbsp; Field notes</small><h2>Watch a little longer</h2></div><p>Press <kbd>Insert</kbd> to follow a nearby animal. Familiar partners, a good feeding spot or a recent scare can influence what it does next.</p></div>
 <div class="animals"><article><a href="atlas/animal3.webp"><img loading="lazy" src="atlas/animal3.webp" alt="Hawksbill in Shoals"></a><h3>Hawksbill</h3><p>Amber streaks run through the shell plates. Watch for a smaller fish following the turtle and picking at its skin.</p></article><article><a href="atlas/animal7.webp"><img loading="lazy" src="atlas/animal7.webp" alt="Seal in Shoals"></a><h3>Seal</h3><p>Look up as you move beneath the kelp. A school may split before you see the seal that sent it scattering.</p></article><article><a href="atlas/animal6.webp"><img loading="lazy" src="atlas/animal6.webp" alt="Anglerfish in Shoals"></a><h3>Anglerfish</h3><p>The lure is easier to spot than the fish. Keep an eye on the faint dots along the flank when it turns.</p></article><article><a href="atlas/animal4.webp"><img loading="lazy" src="atlas/animal4.webp" alt="Green turtle in Shoals"></a><h3>Green turtle</h3><p>Look down from above for a softly marbled shell with fine lines marking the edges of the plates.</p></article><article><a href="atlas/animal9.webp"><img loading="lazy" src="atlas/animal9.webp" alt="Sea otter in Shoals"></a><h3>Sea otter</h3><p>Watch the water behind an otter. Other animals can take advantage of a disturbed patch of seabed.</p></article><article><a href="atlas/animal5.webp"><img loading="lazy" src="atlas/animal5.webp" alt="Leatherback in Shoals"></a><h3>Leatherback</h3><p>Long, pale ridges run down its back. Compare it with the individual plates of the hawksbill.</p></article></div>
 </section>
-<section id="play"><div class="half"><div class="copy"><small>05 &nbsp; / &nbsp; Windows x64</small><h2>Install Shoals 32</h2><p>Choose one installer. Both work offline. Run the EXE and open Moonveil Shoals from Start. Your worlds stay in your profile when you uninstall.</p>
-<a class="down" href="https://github.com/themightyikari/moonveil-shoals/releases/download/v0.32.0/Moonveil-Shoals-32-Setup-x64-with-DLSS.exe">Setup with DLSS <span>↓</span></a><p>307 MiB. On compatible RTX hardware, review the NVIDIA terms and check the box to install DLSS Super Resolution. The files are inside Setup.</p>
-<a class="down plain32" href="https://github.com/themightyikari/moonveil-shoals/releases/download/v0.32.0/Moonveil-Shoals-32-Setup-x64.exe">Standard setup <span>↓</span></a><p>279 MiB. The same game and shader compiler without NVIDIA runtime files.</p><p class="foot">These installers are unsigned. Windows may show an unknown publisher warning. <a href="https://github.com/themightyikari/moonveil-shoals/releases/tag/v0.32.0">Release notes and SHA-256 ↗</a></p></div>
+<section id="play"><div class="half"><div class="copy"><small>05 &nbsp; / &nbsp; Windows x64</small><h2>Install Shoals 45.2</h2><p>Choose one installer. Both include the full game and work offline. Run the EXE and open Moonveil Shoals from Start. Your worlds stay in your profile when you uninstall.</p>
+<a class="down" href="https://github.com/themightyikari/moonveil-shoals/releases/download/v0.45.2/Moonveil-Shoals-45-Setup-x64-with-DLSS.exe">Setup with optional DLSS <span>↓</span></a><p>343 MiB. On compatible RTX hardware, review the NVIDIA terms and check the box to install DLSS Super Resolution. The files are inside Setup.</p>
+<a class="down plain32" href="https://github.com/themightyikari/moonveil-shoals/releases/download/v0.45.2/Moonveil-Shoals-45-Setup-x64.exe">Standard setup <span>↓</span></a><p>315 MiB. The same game and shader compiler without NVIDIA runtime files.</p><p class="foot">These installers are unsigned. Windows may show an unknown publisher warning. <a href="https://github.com/themightyikari/moonveil-shoals/releases/tag/v0.45.2">Release notes and SHA-256 ↗</a></p></div>
 <div class="keys"><div><kbd>W A S D</kbd>Walk or swim</div><div><kbd>I / Tab</kbd>Inventory or plans</div><div><kbd>E</kbd>Interact or collect</div><div><kbd>F1</kbd>First or third person</div><div><kbd>Space / C</kbd>Jump or dive</div><div><kbd>F12</kbd>Habitats and wildlife</div><div><kbd>N / F5 / O</kbd>New world, save, open</div><div><kbd>Backspace</kbd>Save a screenshot</div><div><kbd>P</kbd>Pause</div><a href="https://github.com/themightyikari/moonveil-shoals/blob/main/EXPLORE.md">Keyboard and Xbox controls ↗</a></div></div>
-<p class="foot">The Windows preview runs without optional NVIDIA libraries. You may still see clipping, abrupt lighting changes or uneven frame times. <a href="https://github.com/themightyikari/moonveil-shoals/issues">Report an issue ↗</a></p></section>
+<p class="foot">Press <kbd>P</kbd> or Xbox Menu to open a public GitHub report for review. Backspace saves a picture you can attach yourself. You may still see clipping, abrupt lighting changes or uneven frame times. <a href="https://github.com/themightyikari/moonveil-shoals/issues">Report an issue ↗</a></p></section>
 </main>
-<aside id="projects" aria-label="Related projects"><h2>Moonveil projects</h2><div class="trio"><a href="https://themightyikari.github.io/moonveil/"><img loading="lazy" alt="" src="projects/giants.webp"><small>Desktop aquarium</small><strong>Moonveil ↗</strong><span>Watch your apps turn into fish in a fixed view.</span></a><a href="https://themightyikari.github.io/moonveil-cove/"><img loading="lazy" alt="" src="projects/ruins.webp"><small>3D wallpaper</small><strong>Moonveil Cove ↗</strong><span>Swim a hand-built route and keep a favorite view.</span></a><a href="#top" aria-current="page"><img loading="lazy" alt="" src="projects/lagoon.webp"><small>Exploration game · Here</small><strong>Moonveil Shoals ↑</strong><span>Choose a seed, follow wildlife and return to a saved world.</span></a></div></aside>
+<aside id="projects" aria-label="Related projects"><h2>Moonveil projects</h2><div class="trio"><a href="https://themightyikari.github.io/moonveil/"><img loading="lazy" alt="" src="projects/giants.webp"><small>Desktop aquarium</small><strong>Moonveil ↗</strong><span>Watch your apps turn into fish in a fixed view.</span></a><a href="https://themightyikari.github.io/moonveil-cove/"><img loading="lazy" alt="" src="projects/ruins.webp"><small>3D wallpaper</small><strong>Moonveil Cove ↗</strong><span>Swim a hand-built route and keep a favorite view.</span></a><a href="#top" aria-current="page"><img loading="lazy" alt="" src="projects/lagoon.webp"><small>Exploration game · Here</small><strong>Moonveil Shoals ↑</strong><span>Build a home, explore the reefs and sail to other islands.</span></a></div></aside>
 <footer class="wrap"><a class="logo" href="#top"><img alt="" src="art/launcher.svg" width="40" height="40">Moonveil ↑</a><div>Created by <a href="https://github.com/themightyikari">themightyikari</a>. Shoals grew out of <a href="https://github.com/themightyikari/moonveil-cove">Cove</a> and the Moonveil fork of <a href="https://github.com/ahmtsahin/pc-aquarium">Ahmet Şahin’s PC Aquarium</a>. <a href="https://github.com/themightyikari/moonveil-shoals/blob/main/CREDITS.md">Credits ↗</a></div></footer>
 </body></html>

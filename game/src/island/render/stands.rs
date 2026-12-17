@@ -238,6 +238,7 @@ impl Stand {
                     if p.y < 0.70
                         || p.y > terrain::height(q.x, q.z) + 0.24
                         || normal.y < 0.77
+                        || crate::island::garrison::sites::street(p)
                         || (p.y < 4.61 && crate::island::littoral::sample(p, normal.y).is_some())
                     {
                         continue;
@@ -281,7 +282,8 @@ impl Stand {
                         .into_iter()
                         .any(|axis| {
                             let spot = p + axis * test;
-                            (terrain::bed_contact(spot.x, spot.z).0.y - p.y).abs()
+                            crate::island::garrison::sites::street(spot)
+                                || (terrain::bed_contact(spot.x, spot.z).0.y - p.y).abs()
                                 > 0.09 + extent * 0.21
                         })
                     {

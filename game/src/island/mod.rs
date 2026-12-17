@@ -42,7 +42,23 @@ mod trenches;
 mod upland;
 mod walking;
 mod construction;
+mod garden;
+mod harbor;
+mod furnish;
+mod borough;
+mod interiors;
+mod joinery;
+mod settlement;
+mod voyage;
+mod fishery;
+mod stone;
+mod routes;
 mod logging;
+mod salvage;
+mod climbing;
+mod garrison;
+mod spider;
+mod quarry;
 mod hearth;
 mod husbandry;
 mod homestead;
@@ -151,11 +167,12 @@ pub fn requested() -> bool {
                     || s.eq_ignore_ascii_case("Moonveil Shoals 28")
                     || s.eq_ignore_ascii_case("Moonveil Shoals 29")
                     || s.eq_ignore_ascii_case("Moonveil Shoals 30")
-                    || s.eq_ignore_ascii_case("Moonveil Shoals 32") || s.eq_ignore_ascii_case("Moonveil Shoals 31")
+                    || s.eq_ignore_ascii_case("Moonveil Shoals 40") || s.eq_ignore_ascii_case("Moonveil Shoals 39") || s.eq_ignore_ascii_case("Moonveil Shoals 38") || s.eq_ignore_ascii_case("Moonveil Shoals 37") || s.eq_ignore_ascii_case("Moonveil Shoals 36") || s.eq_ignore_ascii_case("Moonveil Shoals 35") || s.eq_ignore_ascii_case("Moonveil Shoals 34") || s.eq_ignore_ascii_case("Moonveil Shoals 33") || s.eq_ignore_ascii_case("Moonveil Shoals 32") || s.eq_ignore_ascii_case("Moonveil Shoals 31")
             })
         }))
 }
 pub fn run() -> Result<(), String> {
+    crate::artwork::check()?;
     if std::env::var_os("PC_AQUARIUM_BACKEND").is_none()
         && !std::env::args().any(|a| a == "--vulkan")
     {
@@ -183,6 +200,7 @@ struct Vertex {
 #[derive(Default)]
 pub struct Mesh {
     trees: Vec<logging::Tree>,
+    harvest: Vec<salvage::Site>,
     plants: Vec<logging::Plant>,
     specimen_pines: Vec<(Vec3, f32, f32)>,
     vtx: Vec<Vertex>,
@@ -563,6 +581,7 @@ impl Camera {
             limestone,
             hearth: hearth::lights(),
             wash: terrain::digging::wash(self.t),
+            focus: [0.;4],
             vp: vp.to_cols_array_2d(),
             inv: vp.inverse().to_cols_array_2d(),
             eye: self.eye.extend(self.t).into(),
@@ -611,4 +630,5 @@ struct Frame {
     limestone: [[f32; 4]; 2],
     hearth: [[f32; 4]; 8],
     wash:[f32;4],
+    focus:[f32;4],
 }

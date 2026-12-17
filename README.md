@@ -1,34 +1,68 @@
-<p align="center"><a href="https://github.com/themightyikari/moonveil">Moonveil Studio ↗</a>　 ·　 <a href="https://github.com/themightyikari/moonveil-cove">Moonveil Cove ↗</a>　 ·　 <strong>Moonveil Shoals</strong></p>
+<p align="center"><a href="https://themightyikari.github.io/moonveil-shoals/">Visit the island</a>　 ·　 <a href="https://themightyikari.github.io/moonveil-shoals/#town">Watch Gullwatch</a>　 ·　 <a href="https://themightyikari.github.io/moonveil-shoals/#vents">Dive the reef</a>　 ·　 <a href="https://github.com/themightyikari/moonveil-shoals/issues/new/choose">Report a problem</a></p>
 
 # Moonveil Shoals
 
-<p align="center"><a href="https://themightyikari.github.io/moonveil-shoals/#camp"><img width="100%" src="docs/camp/spit.png" alt="The castaway roasting a meal beside the lagoon after dark. Shoals 32 on seed 2036."></a></p>
+<p align="center"><a href="https://themightyikari.github.io/moonveil-shoals/#town"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gullwatch/vista-castle.png"><img src="docs/gullwatch/castle.webp" alt="Flying over the tiled roofs of Gullwatch Castle toward the sea. Watch the town film." width="100%"></picture></a></p>
 
-Explore an archipelago, find a dry stretch of shore and build a camp where you can return after a dive. Shoals runs on Windows in a custom Rust and wgpu engine. The world, trees you fell, channels you dig and contents of your chests persist between visits.
+**[Download Shoals 45.2 for Windows x64](https://github.com/themightyikari/moonveil-shoals/releases/download/v0.45.2/Moonveil-Shoals-45-Setup-x64.exe)**　 ·　 **[Setup with optional DLSS](https://github.com/themightyikari/moonveil-shoals/releases/download/v0.45.2/Moonveil-Shoals-45-Setup-x64-with-DLSS.exe)**　 ·　 [Release notes and checksums](https://github.com/themightyikari/moonveil-shoals/releases/tag/v0.45.2)
 
-## Install Shoals 32 on Windows x64
+You wake up in Gullwatch Castle with a chest under the window and a view of the town. Follow the lane to the smithy, take a boat out through the channel or head down to the beach. The first stone you pick up can go into a campfire. The first fish you catch can help you improve a workbench.
 
-Choose **one** installer. Both include the game and the DirectX Shader Compiler. No Rust installation or separate asset download is needed.
+Both installers contain the complete game. Choose **Standard** (315 MiB) or **optional DLSS** (343 MiB) if you want the extra NVIDIA runtime for a compatible RTX card. Setup asks before installing DLSS. Windows may show an unknown publisher warning because the installers are unsigned. Open **Moonveil Shoals** from Start. No compiler or separate content download is needed to play.
 
-| Download | What’s inside |
-| --- | --- |
-| **[Windows Setup with optional DLSS](https://github.com/themightyikari/moonveil-shoals/releases/download/v0.32.0/Moonveil-Shoals-32-Setup-x64-with-DLSS.exe)** · 307 MiB | The game plus four local NVIDIA runtime files. For a compatible RTX GPU, read the terms in Setup and check the box to install DLSS Super Resolution. This option works offline. |
-| **[Standard Windows Setup](https://github.com/themightyikari/moonveil-shoals/releases/download/v0.32.0/Moonveil-Shoals-32-Setup-x64.exe)** · 279 MiB | The same game without NVIDIA runtime files. Choose this if you don’t need DLSS. |
+## A morning in Gullwatch
 
-Run the downloaded EXE and open **Moonveil Shoals** from Start. Setup installs for the current Windows account. The installers are unsigned, so Windows may show an unknown publisher warning. Compare the file’s SHA-256 against the [published checksums](https://github.com/themightyikari/moonveil-shoals/releases/download/v0.32.0/SHA256SUMS.txt).
+[Watch the 27-second walkthrough](https://themightyikari.github.io/moonveil-shoals/#town) or [browse the rooms](https://themightyikari.github.io/moonveil-shoals/#workshops). These are in-game scenes from seed **693417**. The camera passes through the gate, follows the high street and drops in on the baker before heading back over the water.
 
-[Release notes and source](https://github.com/themightyikari/moonveil-shoals/releases/tag/v0.32.0) · [Interactive gallery](https://themightyikari.github.io/moonveil-shoals/) · [Keyboard and Xbox controls](EXPLORE.md) · [Build the installer](packaging/README.md)
+<table>
+<tr><td width="50%" valign="top"><a href="https://themightyikari.github.io/moonveil-shoals/#town"><img src="docs/gullwatch/square.webp" alt="The camera gliding into the spice market" width="100%"></a><br><strong>Market day</strong><br>Follow the painted signs to the stalls. Trade spare supplies while the shops are open. Come back after closing and the residents have gone to bed.</td><td width="50%" valign="top"><a href="https://themightyikari.github.io/moonveil-shoals/#workshops"><img src="docs/gullwatch/oven.webp" alt="The baker walking into view beside her oven" width="100%"></a><br><strong>Honeycrust</strong><br>Follow the braid and the green bodice to the bakery. The oven, flour, trays and bread racks are part of the shop.</td></tr>
+<tr><td width="50%" valign="top"><a href="docs/gullwatch/house.png"><img src="docs/gullwatch/house.png" alt="The player bedroom and storage chest" width="100%"></a><br><strong>Your room</strong><br>Try the bed, store supplies and use the armour stand. <b>E</b> or Xbox <b>X</b> interacts with the object in front of you.</td><td width="50%" valign="top"><a href="docs/gullwatch/vista-forge.png"><img src="docs/gullwatch/vista-forge.png" alt="The smith at a lit forge" width="100%"></a><br><strong>At the forge</strong><br>Bring ore and charcoal. Make bars for tools, or use iron to press fittings for your next building project.</td></tr>
+<tr><td width="50%" valign="top"><a href="docs/gullwatch/brewhouse.png"><img src="docs/gullwatch/brewhouse.png" alt="The brewing room" width="100%"></a><br><strong>Brewing</strong><br>Start a batch, leave it in the cask and come back to it after a dive. The Brew tab shows the recipes.</td><td width="50%" valign="top"><a href="docs/gullwatch/enchanting.png"><img src="docs/gullwatch/enchanting.png" alt="Enchanting table under the rose windows" width="100%"></a><br><strong>Making magic</strong><br>Check the enchanting table, then take a rough gem to the lapidary to cut and set it.</td></tr>
+</table>
 
-## Your first camp
+The town uses the same building pieces as the player. Claim an abandoned property or salvage the materials. For a project of your own, open **Plans** with **Tab** or **B** on Console 1, position a blueprint and supply the materials. [Building guide](game/Building%20guide.md) · [Town generation](game/src/island/borough.rs)
 
-You arrive on seed **693417** with tools and eight logs. Look for six small stones along the upper beach. Press **X** on Xbox or **E** on the keyboard to pick them up. A campfire costs three logs and six stone. Aim at the fire and interact to sit and save.
+## Sailing out
+
+[![A reef cutter crossing the channel at dusk](docs/gullwatch/evening.png)](https://themightyikari.github.io/moonveil-shoals/#sailing)
+
+Open **Inventory → Sailing** and choose **Take the cutter**. Stow a tool, try the anchor and climb back on board from the water. [Compare the harbour by day and night](https://themightyikari.github.io/moonveil-shoals/#sailing).
+
+<table>
+<tr><td width="50%" valign="top"><a href="docs/gullwatch/course.png"><img src="docs/gullwatch/course.png" alt="Following the channel on the minimap" width="100%"></a><br><strong>At the helm</strong><br>Use the shore and the minimap to pick a route. Watch the depth as you approach the beach.</td><td width="50%" valign="top"><a href="https://themightyikari.github.io/moonveil-shoals/#sailing"><img src="docs/gullwatch/lantern.png" alt="Lanterns at the end of the jetty" width="100%"></a><br><strong>Coming home</strong><br>Build your own jetty. A lamp at the end makes the landing easier to spot in the dark.</td></tr>
+<tr><td width="50%" valign="top"><a href="https://themightyikari.github.io/moonveil-shoals/#vents"><img src="docs/gullwatch/vent-loop.webp" alt="Black smoke from an underwater vent" width="100%"></a><br><strong>On the shelf</strong><br>Swim past the smoking chimneys and over the lip of the reef. The film follows a continuous 63-metre route.</td><td width="50%" valign="top"><a href="docs/gullwatch/hunt.png"><img src="docs/gullwatch/hunt.png" alt="A shark above a reef seen from the water" width="100%"></a><br><strong>In the water</strong><br>Look for fish bones for your tool rack. Save a harpoon for bigger prey.</td></tr>
+<tr><td width="50%" valign="top"><a href="docs/gullwatch/spider.png"><img src="docs/gullwatch/spider.png" alt="The spider telegraphs its attack on the beach" width="100%"></a><br><strong>At the edge of the forest</strong><br>Click the right stick or press <b>L</b> to lock on. Read the wind-up. A quick guard can parry a melee hit.</td><td width="50%" valign="top"><a href="docs/gullwatch/castaway.png"><img src="docs/gullwatch/castaway.png" alt="The player at the edge of a beach" width="100%"></a><br><strong>After a fight</strong><br>Eat from your pack and rest. If you fall, follow the marker back to your dropped materials.</td></tr>
+</table>
+
+## First controls
+
+| Action | Keyboard | Xbox · Console 1 |
+| --- | --- | --- |
+| Inventory | I | Y |
+| Interact | E | X |
+| Building plans | Tab | B |
+| Jump | Space | A |
+| Lock on | L | Right stick click |
+| Guard or parry | Q | LT |
+| Light or heavy attack | Enter or R | RB or RT |
+| Pause or send feedback | P | Menu |
+
+**F5** saves and **O** opens the world library. The game uses the Shoals 45 save folder. Shoals 32 worlds stay separate. [Full controls and progression](EXPLORE.md) · [See the inventory](docs/gullwatch/inventory.png) · [See food effects](docs/gullwatch/food-menu.png) · [See gem crafting](docs/gullwatch/gem-menu.png)
+
+## Reporting a bug
+
+Press **Backspace** to save a picture in **Pictures / Moonveil**. Choose **Report a bug** or **Share feedback** from Pause to open a draft with your build, world seed, position, camera angles and controller preset. Review it before submitting. Issues are public. Pictures and saves are never attached automatically.
+
+[Installation trouble](https://github.com/themightyikari/moonveil-shoals/issues/new?template=setup.yml) · [Feedback](https://github.com/themightyikari/moonveil-shoals/issues/new?template=feedback.yml) · [Pause menu](docs/gullwatch/report.png)
+
+## Camp life
+
+The following camp studies show earlier builds. The new starting room is in Gullwatch. Head down to the beach to collect six stones. Add three logs to build a campfire and sit beside it to save.
 
 <table><tr><td width="50%" valign="top"><a href="docs/camp/picker.png"><img width="100%" src="docs/camp/picker.png" alt="Controller plans showing the split-log spit above the fire"></a><br><b>Place a cooking spit</b><br>Open Plans with B or Tab. Choose Cooking, aim at your fire and turn the preview with the triggers. Green means it fits and you have the materials.</td><td width="50%" valign="top"><a href="docs/camp/hood.png"><img width="100%" src="docs/camp/hood.png" alt="A tiled rain hood over an open fire"></a><br><b>Cook through a shower</b><br>Roasting takes 16 seconds over a hot fire. A rain hood keeps the fire cooking. Store your food in a chest before heading inland.</td></tr>
 <tr><td valign="top"><a href="docs/camp/fall.png"><img width="100%" src="docs/camp/fall.png" alt="A split palm tipping toward the sea"></a><br><b>Find a grove</b><br>Cut a trunk and watch which way it leans. A falling tree can knock another one down. Collect the wood and plant seeds where you want new trees.</td><td valign="top"><a href="docs/camp/hop.png"><img width="100%" src="docs/camp/hop.png" alt="The castaway swimming toward a sandy bank"></a><br><b>Return to shore</b><br>Tap Jump at the surface to rise above the waves. Switch between first and third person with D-pad up or F1. Carry a torch from slot 9 at night.</td></tr></table>
 
 The 38 new plans cover outdoor kitchens, storage, shelters and lighting. Shore boars can drop meat and hide. Lock on with the right stick or **L** and roll with **B** while holding the machete or **Left Alt** on a keyboard. [See an encounter](docs/camp/lock.png).
-
-**F5** saves the world and **O** opens your library. The game stores worlds under `%LOCALAPPDATA%\Moonveil Island\Worlds\Shoals 32`. Updating or uninstalling the game leaves them in place. Older versions keep separate folders.
 
 ## Explore the reefs
 
@@ -64,12 +98,10 @@ The generator uses depth, terrain and local conditions to place habitat features
 
 Press **Insert** for field notes on a nearby animal. Watch a school react to hunters with **End**, or visit crabs and lobsters with **K**. In an active world, a previous encounter can influence the next one. [Explore the wildlife code](game/src/island/shoal/)
 
-## About this preview
+## About the public build
 
-The game uses a custom Rust and wgpu renderer. Terrain streams around the player in a roughly two-kilometre world. Performance depends on the scene and your hardware. There can still be clipping, abrupt changes in lighting and uneven frame times. The optional DLSS files use their own terms. **U** opens water settings, **Y** opens graphics settings.
+This repository holds the source for the published Windows build. Development builds are kept separately. The game uses Rust and wgpu. Terrain streams across a seeded world roughly two kilometres wide. You may still see clipping, lighting changes and uneven frame times.
 
-To report a view, use **Backspace** and attach the PNG from **Pictures / Moonveil** to a [GitHub issue](https://github.com/themightyikari/moonveil-shoals/issues). The PNG contains the seed, camera and graphics settings. Nothing is uploaded automatically.
-
-[Build from source](game/README.md) · [Terrain and simulation](game/src/island/) · [Artwork and licenses](CREDITS.md) · [Project history](PROJECTS.md)
+The [asset inventory](ASSETS.md) explains what is included in the source tree and which art comes with the installed game. To run a source build use the matching **Shoals.dat** from Setup. The game can be compiled without it. [Build instructions](game/README.md) · [Installer scripts](packaging/) · [Art notices](ART-NOTICES.txt) · [Credits](CREDITS.md)
 
 Shoals grew out of [Moonveil Cove](https://github.com/themightyikari/moonveil-cove), the hand-built 3D successor to the [Moonveil aquarium](https://github.com/themightyikari/moonveil). **Ahmet Şahin** created [PC Aquarium](https://github.com/ahmtsahin/pc-aquarium), the original project that made these experiments possible.

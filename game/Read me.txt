@@ -1,10 +1,194 @@
 # Moonveil Shoals
 
-Shoals 32 for Windows x64. Start Moonveil Shoals from the Start menu. Setup installs for the current Windows user. The first launch creates a world on seed 693417. Wait for terrain and shaders to load. Nothing launches at sign-in.
+Shoals 45.2 for Windows
 
-Choose either installer. The standard edition has no NVIDIA runtime. The larger edition includes the same game plus optional DLSS Super Resolution for compatible RTX hardware. Read the NVIDIA terms and select the checkbox to install the four local runtime files. Leaving it clear adds no NVIDIA files. No separate download is needed.
+The game shortcuts start at Gullwatch Castle on seed 693417 on first launch. F5 saves. When you return, the game loads your last Shoals 45 world from %LOCALAPPDATA%\Moonveil Island\Worlds\Shoals 45. This version uses its own saves. You can still open the earlier builds with their own saves.
 
-Uninstall Moonveil Shoals under Windows Settings > Apps. Saved worlds stay in your profile.
+## Report a bug or leave feedback
+
+1. Press Backspace during play if a picture will help. Screenshots and camera notes go to Pictures\Moonveil.
+2. Pause with P or the Xbox Menu button. Choose Report a bug or Share feedback. Your game stays paused.
+3. Sign in to GitHub. Reports are public. The browser opens a draft with the build, seed, camera position, view angles, travel mode and controller preset. Edit or remove details as needed.
+4. Give the issue a short title and describe what happened. Attach a screenshot if useful. Only press Create when you want to post it publicly. Files and saves are never attached automatically.
+
+If the game will not start, open Issues and feedback from the Moonveil Shoals Start menu or visit https://github.com/themightyikari/moonveil-shoals/issues/new/choose.
+
+## Your first day in Gullwatch
+
+* Your home has a canopy bed, a storage chest below the window and an armour stand. Face a furnishing and use X or E. The stand opens your equipment choices.
+* Press Y or I for Inventory. From Gear, press LB or Q for Food. Select a portion and press A or Enter to eat it. The preview shows the effect on your current health and stamina.
+* On foot, tap Jump again in the air to spend 12 stamina on a small boost. Use A on either Console layout, B on Classic or Space on keyboard. Hold LB or Ctrl to grip a wall and press Jump to lunge up it.
+* Draw the weapon in slot 5. On Console 1, press RB for a light attack or RT for a heavy attack. On Console 2 and Classic use RT for light and RB for heavy. On keyboard use Enter for light or R for heavy. Click the right stick or press L to lock on.
+* Face a melee attack and tap LT or Q to parry. Hold it to guard with the weapon. A shield cuts stamina and health loss. Release guard to regain stamina. A clean hit can interrupt a swing. Roll away from large attackers and projectiles.
+* Keep landing hits within 3.25 seconds. The counter shows the chance of bonus gem material on an eligible kill. The chance reaches 34% at eight hits.
+* After a defeat, the game pauses for 2.35 seconds. Follow the direction and distance to your pack and use X or E to recover the dropped materials. Your tools stay with you. A claimed refuge takes precedence over your starter home.
+
+For the read-only Valheim file inspector, see Valheim files.md.
+
+## Fishing and the first bench upgrade
+
+* Press I or Xbox Y to open Inventory. From Gear, go left with Q or LB once for Food, twice for Skills, three times for Gems, four times for Brew, or five times for Arms. Move with the arrow keys or D-pad and confirm with Enter or A.
+* At the fighters guild workbench in Gullwatch Castle, open Skills and make a harpoon with two logs, two stone and one kelp. This equips a spear on land. Underwater, aim at a fish or use L or the right stick to lock on nearby. Attack with RB on Console 1 or RT on Console 2 and Classic. The barbs return after each cast.
+* Hold C or LT to dive. A common bony fish gives bones directly on the killing hit. Collect its meat separately. Try two small reef fish first. Save two bones for the tool rack and another for your first socket. Wounded sharks charge from farther away. Dodge sideways when they line up.
+* Woodcutting, running, swimming and breath control advance with use, up to level 100. Rested gives 25% more experience. Breath capacity rises from 44 to 92 seconds in shallow water. Deeper water consumes air faster. Empty lungs prevent fast swimming and prism gathering. You can still swim to safety.
+* Look for tide prisms on deep reefs. Face the crystal and press E or X. The depth bands starting at 24, 48 and 65 metres yield one, two and three prisms respectively. They regrow after nine minutes of play. With Bench II unlocked, take a prism, two copper and two bones to a forge to extend harpoon range from 11 to 16 metres.
+
+## Brewing and enchanting
+
+* Use the still in the castle inn, the enchanting table at the mage guild and the gem bench at Tidecut Gems in Port Saffron. You can also build your own under Plans > Artisans. Station upgrades follow your character within this world.
+* Stand by a bee shelter from Orchard and choose Gather honey in Brew. Crops nearby improve the yield. At the still, thresh one grass seed or two planting seeds for three grain. Refill water at a rain barrel.
+* Start honey mead with two honey and one water, or malt beer with three grain and one water. Close the menu to let time pass. Select the same recipe at a still after 18 seconds for mead or 24 seconds for beer to bottle three drinks. You have one cask per save. You can leave and return while it works.
+* Choose Drinks and upgrades in Brew to improve the still or drink a bottle. Keep some mead for Myrtle tonic and Moonwell. Keep beer for Pearl lung, which halves air use for two minutes, or Stormskin, which softens incoming hits.
+* At the enchanting table, open Brew and choose Enchanting table. Try Reef mail with two kelp and a beer, or Bone edge with two bones and a mead. There are five inscriptions. Switch between learned inscriptions at the table with one active at a time.
+
+## Cutting and setting gems
+
+* Visit Suri at Tidecut Gems by day for rough stones or split malachite at a lapidary bench. In Gems select a piece of gear, a socket and a colour. Cut a stone, drill the setting and fit the gem. Removing a gem returns it to the pack.
+* Ruby increases weapon damage, jade saves stamina, sapphire lowers the mana cost of staff spells and topaz strengthens the shield. A ruby needs rough stone and coral. Upgrade your tools to unlock a second socket and finer cuts. Choose different colours on the same item. Gems have three grades.
+
+## Exploring settlements
+
+* Press Shift+N or hold View and tap Y to cycle through Gullwatch Castle, Port Saffron and Reed End. Press F1 for a first-person view.
+* Shift+T or View with D-pad down takes you to a trader. Approach during the day and use E or X. In the evening the shops close and their residents go to bed.
+* At the castle, find Honeycrust and look for the bread rack, oven and trough. Visit the forge, guilds, oracle, cathedral, watchtowers and gaol. The gatehouse deed costs 145 coins and includes the fortifications. The buildings inside have separate deeds.
+* In the port, walk across the patterned paving to the spice stall. Look for the shop signs on either side. Signs on your property can be edited.
+* In Reed End, try claiming the abandoned cottage marked For Sale or the Old Armoury for free. Aim at a wall or property sign, press E or X to see the offer, then press it again within seven seconds to agree. Buying an inhabited property removes its resident and ends trade there. Collect pending orders first.
+* Use a bed on your own property to claim it. Use it again to sleep. Occupied beds are reserved. On your property Dismantle recovers the building materials for each part once. Empty storage first.
+* A bakery you own can turn garden produce into food at its dough trough beside a range or fire. Use a workshop or forge to craft. Residents follow schedules and the stores replenish their stock without simulating a complete economy.
+
+## Building
+
+Open Blueprints with Tab then P on the keyboard, or B then X on Console 1. Choose a design, mark a site and deposit materials there until the entire structure appears. Use Edit design on the cottage or gatehouse to try different doors, roofs or finishes. Interiors and Architecture open the building pages. See Building guide.md for the controls and starter costs.
+
+Exploring the islands
+
+Swim straight at a low bank. You should start walking in the shallows. For a high lip, leave Plans and the helm. Hold LB or Left Ctrl and push into the face. While attached, tap A on Console 1 or 2, B on Classic or Space to lunge upward. This costs 28 stamina. Keep holding the grip and centre the stick at a gold rest seam. Release the grip to drop. Hold LT or C to dive.
+
+Open Arms from Gear by pressing LB or Q five times. Choose an unmade weapon at a bench. Each costs one log and two stone. Select it again to equip it. The machete slot draws your selected weapon. A shield absorbs some frontal camp damage while you hold a melee weapon. Stow it by selecting it again. A spear gives extra reach. The axe and maul trade speed for damage. Lock on nearby or aim the bow and staff with the centre of the screen.
+
+Improve gear raises weapons and shields. For a pick or wood axe make the first two metal heads in Workshop. Then use Arms → Tools. The hoe gathers extra fibre and the shovel recovers stone. New weapons use these recipes.
+
+| Tier | Station | Materials |
+| --- | --- | --- |
+| Stone | Bench | 1 log and 2 stone |
+| Bronze | Bench II | 2 copper and 1 pine resin |
+| Iron | Bench III | 2 iron and 1 hardwood |
+| Steel | Forge | 2 iron, 2 charcoal and 1 mined coal |
+| Pearlsteel | Forge | 2 coral, 2 shells and 1 star silver |
+| Stormglass | Forge | 2 star silver and 1 coral after recovering a storm heart |
+
+Arrows and runes is the last entry in Arms. At a bench, spend a log and stone to make 12 arrows. Dive and look for small spiral shells and coral clusters with a point of light. Face a cluster and press X or E to collect it. Cast a line or empty a fish trap for swim bladders. One sea snail and one bladder coat six arrows. Toggle the arrow type here. You use your remaining arrows automatically when one type runs out.
+
+Magic starts with a staff. At a campfire, combine a sunbloom with kelp for three teas. Drink one for 100 mana and five minutes of recovery. Bind a spell at the right station. Select the spell again to switch spells. Cinder costs 14 mana per cast, Frost lance 21 and Chain spark 33. Spells and arrows currently hit garrison enemies including dragons.
+
+* Cinder needs a bench, pine resin and coral.
+* Frost lance needs a bench, bog myrtle and two shells. A hit briefly interrupts a target.
+* Chain spark needs a forge, two coral and one star silver after you earn a storm heart. A bolt can arc to three nearby guards.
+
+Track the dragon from town, or choose Find dragon’s roost in Arrows and runes. Watch for the wind-up, move sideways when it fires and attack during recovery. Defeat the guardian and use X or E at its chest. The heart unlocks recipes permanently for that save.
+
+Field notes
+
+Each region has three local plant communities. Their sizes, animal sightings and nearby camps vary with the seed.
+
+| Region | Places | Look for |
+| --- | --- | --- |
+| Coast | Shingle banks, Salt brush, Drift dunes | Marram, tortoises, bog myrtle and shore patrols |
+| Dark forest | Fern hollow, Yew thicket, Old growth | Stags, shaded resin plants and the haunted chapel |
+| Swamp | Reed fen, Blackwater pools, Cypress brake | Bog myrtle, tortoises, drowned dead and fen witches |
+| Plains | Chalk flats, Amber steppe, Heather downs | Foxes, pheasants, coal and red knights |
+| Snow peaks | Rime pines, Ice pass, Snow crown | Ibex, coal, icy guards and snowfall at high elevations |
+| Grassland | Foxtail prairie, Dry savanna, Bison grass | Deer, hares, resin, sunbloom and boar raiders |
+| Meadows | Buttercup vale, Orchard pasture, Bluebell bank | Hares, pheasants, sunbloom and the broken cart |
+
+Trading, mining and combat
+
+Visit a trader with View + D-pad down or Shift+T. Interact with X or E near the trader. Choose Talk for the next line. Sell spare logs, stone, hide or kelp. Four coins buy local supplies. Visit a second trader to compare goods. Their stock excludes weapons, tools, metal bars and station upgrades.
+
+Find ore through Pause → Field guide → Find an ore seam, or press Shift+J. Repeating cycles through exposed types and selects the pick. Break the visible part, then dig to the side with the shovel to uncover buried parts. Each part remembers its remaining ore. The guide only visits exposed sections.
+
+1. Place a workbench on a complete floor. Build a forge and make charcoal from logs at a fire. Look for a hide from game and a fang from a spider or guard drop.
+2. Open Inventory → Bench, or interact at the bench or forge. A rack takes two logs, one hide, one fang and two fish bones. It unlocks level II at every bench, including more wall, shutter and door plans.
+3. Mine green malachite with your starter pick. Smelt each piece at the forge with one charcoal. Make the bronze pick and axe for two copper bars and a log each.
+4. The bronze pick breaks red hematite. The bronze axe fells ironwood. The axe prompt identifies the trunk. Cast iron with one hematite and one charcoal. Two iron, two hardwood and two fangs fit the bellows. Level III opens more roof plans and iron tools.
+5. Each iron tool needs its bronze predecessor, two iron and one hardwood. Use the iron pick on blue star silver and the iron axe on old ironwood. At the forge, three star silver and two charcoal improve the machete against guards. At the bench, combine a silver, three fangs and two hide for armour lining. Improvements apply directly to the tools you already carry.
+
+Parry with LT or Q on foot with a melee weapon drawn. Face the attacker and tap just before contact. The attempt costs 9 stamina. Keep holding to guard. Each blocked hit uses stamina and an empty guard can break. Follow a deflection with an attack. Roll away from heavy golems and missiles. A dodge pressed near the end of recovery can carry into the next move.
+
+Look for Tuskgate on open ground or in woodland. Give the orc shaman room and move out of the fireball's path. Watch for dawn sabres on patrol between 06:00 and 18:00. After dusk, watch for a mist wolf near the night watch. Ordinary packs still roam at both hours. Where a temple supports two occupied galleries, clear the guards and open the coffer on each side. The matching halves grant the Ash ward. It cuts incoming stronghold projectile damage by a quarter, rounded up to whole damage.
+
+Save and sleep. Face the campfire and interact to sit and save. F5 still works. A sheltered bed advances to dusk during the day or dawn at night. Rest starts at two minutes plus a minute per comfort point. A fire and several kinds of furnishings help. Repeating an item in the same category gives no extra point. Bed rest increases stamina recovery.
+
+Strongholds and climbing
+
+Use View + D-pad left or Shift+G on foot to visit the next stronghold. You can also choose Next stronghold in the pause menu under Field guide. Travel equips the machete if it is available. The tour picks one approach per available site type, then the upper vault and a cave den where terrain permits. Follow red rings on the local map to explore other sites.
+
+The shore camps have raiders and scorpions. Watch for a pack on the ridges and look for a sabertooth hunting near a mossback in the woods. Cinder giants defend high quarries. Temple reavers protect a lich. In dry caves, watch the silk for a brood of spiders. The terrain and the room for guards determine which groups can appear.
+
+Use LB or Left Ctrl to grip a wall. Jump while attached to lunge upward.
+
+Treasure stays sealed until you clear its guard group. Face the chest at close range and press X or E. Each one contains two to seven coins. Gold marks an emptied chest. For the first tideglass edge, cross the temple bridge, defeat the Choir of ashes and climb the gold ledges behind the guards. The edge adds one damage against stronghold guards when you use the machete. The Field guide also offers Climb to a vault to try the ascent. It leaves the seal in place while the guards are alive.
+
+F5 saves your progress. Opened chests stay empty when guards return.
+
+Guard attacks
+
+- Tide raider (Slash · Thrust · Riposte). Wait for the cutlass to extend. Hitting a raised guard invites a riposte.
+- Dune sting (Claws · Sting · Spit). Leave the line of the tail and watch for venom while closing the gap.
+- Sabertooth (Rake · Pounce · Fangs). Dodge across the leap. Retreating in a straight line gives the cat room to pounce.
+- Mossback (Crush · Sweep · Hurl). Get clear of the broad swing and keep moving when the stone comes up.
+- Bone reaver (Cleave · Lunge · Parry). The shield buys time for the lich. Circle outside the cleave and attack on recovery.
+- Grave lich (Staff · Bolt · Curse). Leave the mark on the floor. Move sideways as the staff releases a bolt.
+- Cinder giant (Smash · Flame · Stomp). Break the line of fire with cover. Back out of the ground ring before the foot comes down.
+- Timber wolf (Bite · Leap · Feint). Watch for the second step. A wolf can draw out your roll with a false start.
+
+Settlements and field notes
+
+Open Plans with B (A on Classic) or Tab on the keyboard. Hold View with the plans button if the machete is out. Press X or P for Blueprints and choose Interiors. From Kitchen, press LB or Q once for Courtyard and twice for Expeditions. RB or E goes the other way.
+
+Dive to within six metres of the bottom and press View + D-pad up or Shift+E to record a reef sample. The journal keeps one entry for each habitat in each 64 m square. Inside a temple, that same command takes a rubbing, one per temple. A world holds up to 256 entries. Repeating a survey shows the existing entry.
+
+Build a survey board and face it to see the locations. Press X or E to pin an entry, then press again to change it. The highlighted square marks your selection. Try a specimen stand for a reef sample or a relic plinth for a rubbing. Carvings, flags and courtyard pieces can use colours from your discoveries. Save with F5. The world remembers each display separately.
+
+The dive tether and deepwater marker mark positions. The tether does not constrain the swimmer. The waterproof cache is a way to display records. The furnishings, pavilion and carvings are decorative.
+
+Fighting on shore
+
+Approach to within 7 m before you click the right stick or press L. A lock releases beyond 9 m. A brief loss of sight can recover before the lock breaks. Switching away from the machete also drops the lock.
+
+Watch a spider's front legs. Dodge across the lunge and wait for the counter prompt. A precise roll gives you a strike for eight stamina. A missed slash leaves you exposed during recovery. Boars can turn for another pass. Watch your stamina while circling and leave space for a dodge. For a quick test press View + D-pad right or Shift+V to travel to a den.
+
+Diving and combat
+
+Tap LT at the surface to break through a wave, then hold it to go deeper. Release to coast. Use A to rise (B on Classic). D-pad down dives while placing a building piece, so LT can still turn it. When sailing, LT remains the brake. On the keyboard, use C to dive and Space to rise.
+
+Click the right stick or press L to lock onto an animal. This draws the machete. Move left or right to circle it, push forward to close in and pull back to retreat. The small brackets show the tracked animal. Use D-pad left/right or the arrow keys to change targets. Click the stick again to release. Moving behind cover or out of range breaks the lock after a short grace period.
+
+| Xbox preset | Attack | Dodge | Dive | Rise |
+| --- | --- | --- | --- | --- |
+| Console 1 | RB | B | LT | A |
+| Console 2 | RT | B | LT | A |
+| Classic | RT | A | LT | B |
+
+For a quick fight, hold View and press D-pad right or use Shift+V on the keyboard. This takes you to a living Venomfang on foot. Press V by itself to record your path as usual. To hunt without moving to a den, explore the edges of woodland and caves. Look for raised front legs and an amber warning before a pounce. Step aside as it commits, then hit it during recovery. Its chitin and silk count toward hide and fibre.
+
+Small fish can scatter when you approach. A wounded shark can start a run from farther out. Watch its nose and dodge across the run. Use X or E near a drop to collect it. Defeated wildlife and remaining drops are recorded when you save with F5. Animal populations recover over time.
+
+On a free swim the castaway packs idle tools and leaves both hands free. The torch stays in hand. D-pad up or F1 switches the camera.
+
+To sail, open Inventory and go right four times to Sail. Press A on Xbox or Enter on keyboard for the optional cutter. A course to another island is already set. For a fresh start, choose Boats and launch a canoe with six logs.
+
+Use RT and LT or W and S for power and braking. Steer with the left stick or A and D. Slow down beside a dock. LB or Space ties up or drops anchor. Press again to cast off. X or E steps off. Y or I opens the hold, B or Tab opens Sailing, RB or F casts or reels. D-pad right or Q changes course. D-pad up or M changes chart range. See EXPLORE.md for the boat capacities, fishing gear and shortcuts.
+
+To try Stage 4, open Inventory with Y or I and press RB or E three times for Stonework. Choose Take survey kit for an optional starter pack. Choose Find a dry cave. Place a landing, then aim at its edge and add a stone stair and chasm grating from Crossings. Use a nearby glowpot to keep wildlife away or dodge and counter with the machete. Return to landing takes you to the newest clear platform. EXPLORE.md covers production, protection and the cave controls.
+
+For Stage 3, press Y or I for Inventory, then the tab controls to reach Garden. Open crop plans and try a taro bed. Rotate with the triggers or R and place it on level soil. X or E waters the crop or picks the harvest. Start with eight planting seeds and four pours. Try a barrel, flume and soak trench to feed the garden in rain. Close a wattle gate to help protect the plants from boars.
+
+If you dodge just before a hit, watch for a gold bar and attack to counter for 8 stamina. Kelp grows back in 2 to 3 minutes. Crabs and lobsters return after 4 to 5 minutes away from the diver. Boar dens recover in 5 to 7 minutes. These timers advance in play and when you sleep. See EXPLORE.md for recipes.
+
+Stage 2 adds 71 construction plans. Try Bay shapes, Roof joins and Access. Full decks support walls, workbenches and roofs. Set half and quarter decks along the shoreline. An equipped axe can fell a tree. Chop the whole fallen trunk twice and split each log twice. Pick up the marked bundles with E or Xbox X. Pause > Controller > Auto pickup can collect nearby drops for you.
+
+With the machete, tap attack again during recovery to chain three swings. Use L or press the right stick to lock on. Left Alt or Xbox B (A on Classic) dodges. With tools stowed, K finds a nearby crustacean. Crab meat can be cooked at a spit. Cut kelp stems and collect the fronds for stamina. Crush shells into building material in Crafting.
 
 Press Y on Xbox or I on the keyboard for Inventory. B on Xbox (A on Classic) or Tab on the keyboard opens Plans. Menu or P pauses. Choose a tab with the bumpers or Q and E. See EXPLORE.md for all three layouts.
 
@@ -13,7 +197,7 @@ Find six stones around the upper beach. X on Xbox or E on the keyboard picks the
 1 Wood axe   2 Shovel   3 Pickaxe   4 Hoe   5 Machete
 6 Sow grass   7 Plant tree   8 Campfire   9 Torch   0 Remove
 
-In Console 1, RB uses a tool or places a piece. Rotate with LT or RT and change snap with stick clicks. LB removes when placing structures. With a hand tool, it rolls. View + X toggles tools. On the keyboard use B to toggle tools, right drag to aim, left click to use, wheel to turn, Q for snap and middle click to remove.
+In Console 1, RB uses a tool or places a piece. Rotate with LT or RT and change snap with stick clicks. LB removes when placing structures. With a hand tool, hold LB to climb. B rolls with a melee weapon. View + X toggles tools. On the keyboard use B to toggle tools, right drag to aim, left click to use, wheel to turn, Q for snap and middle click to remove.
 
 Use F1 or D-pad up to change perspective. In Plans, keep moving and aiming with the sticks. Choose with the D-pad and A. Green means you can place the piece, red means the site or your inventory needs attention. In Console 1 with the machete equipped, B rolls and View + B opens Plans.
 
@@ -50,12 +234,10 @@ Page Down and Page Up change habitat. Insert shows field notes.
 Backspace saves a PNG and camera information to Pictures / Moonveil.
 N creates a world. F5 saves it. O opens your library. P pauses.
 
-Saves live under %LOCALAPPDATA%\Moonveil Island\Worlds\Shoals 32.
+Saves live under %LOCALAPPDATA%\Moonveil Island\Worlds\Shoals 42.
 Older saves stay in their own folders. Choose Preview upgrade to explore a copy with the new islands.
 
 See EXPLORE.md for Xbox and keyboard controls. The game and Streamline bindings are distributed under GPL-3.0-or-later. See LICENSE-streamline.txt, LICENSE.txt, CREDITS.md, THIRD-PARTY.md and Dependencies.txt. The optional NVIDIA files have separate terms, installed in dlss-2.14.16 when selected. Microsoft DXC notices are in compiler.
 
 https://github.com/themightyikari/moonveil-shoals
 https://themightyikari.github.io/moonveil-shoals/
-
-

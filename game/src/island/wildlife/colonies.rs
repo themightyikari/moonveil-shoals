@@ -7,6 +7,7 @@ use glam::{vec3, Vec3};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::f32::consts::TAU;
+pub(in crate::island) mod roost;
 
 const DT: f32 = 1. / 24.;
 const MOTH: usize = 0;
@@ -126,7 +127,7 @@ impl Resident {
             self.trust += DT * 0.106 * (1. - self.trust);
         }
     }
-    fn advance(&mut self, group: &[Resident], eye: Vec3) {
+    fn advance(&mut self, group: &[Resident], eye: Vec3, lamp: Option<Vec3>) {
         let k = self.kind;
         self.trust *= 1. - DT / 420.;
         self.fear *= 1. - DT / 24.;
@@ -298,6 +299,9 @@ impl Resident {
             dir += away(self.threat)
                 * self.fear
                 * (2.5 - 0.56 * self.p.distance(self.threat)).clamp(0., 1.);
+        }
+        if let Some(light) = lamp {
+            roost::light_response(self, light, &mut dir, &mut effort);
         }
         let to_home = self.home - self.p;
         dir += separate * 1.21 + to_home * (0.13 + 0.32 * (to_home.length() - 1.44).max(0.));
@@ -514,6 +518,9 @@ struct Room {
     center: Vec3,
     animals: Vec<Resident>,
     previous: Vec<Resident>,
+    quiet: f32,
+    lamp: Option<Vec3>,
+    sentry: Option<u8>,
 }
 impl Room {
     fn generate(m: atoll::Island, site: usize) -> Self {
@@ -618,12 +625,21 @@ impl Room {
             center,
             previous: animals.clone(),
             animals,
+            quiet: 0.,
+            lamp: None,
+            sentry: None,
         }
     }
     fn tick(&mut self, eye: Vec3) {
         self.previous.clone_from(&self.animals);
         for a in &mut self.animals {
-            a.advance(&self.previous, eye);
+            if self.sentry == Some(a.slot) {
+                // Freeze only the defended perch. The combat path is applied
+                // at draw time and never written to the colony save.
+                a.phase = (a.phase + DT * if a.kind == BAT { 25. } else { 6.8 }).rem_euclid(TAU);
+            } else {
+                a.advance(&self.previous, eye, self.lamp);
+            }
         }
     }
     fn recall(&mut self, data: &Value) {
@@ -651,6 +667,7 @@ struct Colonies {
     clock: Option<f32>,
     fraction: f32,
     watched: Option<(usize, usize, u8)>,
+    guard: roost::Guard,
 }
 impl Colonies {
     fn load(id: &str, spec: world::Spec, raw: &Value) -> Self {
@@ -677,6 +694,7 @@ impl Colonies {
                 let mut room = Room::generate(m, site);
                 if valid {
                     room.recall(&raw["rooms"][m.id * 12 + site]);
+                    room.quiet = roost::read_quiet(&raw["quiet"][m.id * 12 + site]);
                 }
                 for a in &room.animals {
                     census[a.kind] += 1;
@@ -700,9 +718,10 @@ impl Colonies {
             .iter()
             .map(|r| r.animals.iter().map(|a| a.record()).collect())
             .collect();
+        let quiet: Vec<_> = self.rooms.iter().map(|r| r.quiet.to_bits()).collect();
         Some(
             json!({"v":1,"id":id,"seed":spec.seed,"generator":spec.generator,
-            "revision":spec.revision,"relief":spec.relief,"rooms":rooms}),
+            "revision":spec.revision,"relief":spec.relief,"rooms":rooms,"quiet":quiet}),
         )
     }
     fn advance(&mut self, cam: Camera) {
@@ -846,10 +865,25 @@ pub(in crate::island) fn frame(
                 continue;
             }
             for (&a, &b) in room.animals.iter().zip(&room.previous) {
-                if visible(a.p) {
-                    let id = ((room_id as u64) << 8) | u64::from(a.slot);
+                let id = ((room_id as u64) << 8) | u64::from(a.slot);
+                let mut pose = a.pose(b, state.fraction / DT);
+                state.guard.pose(id, room.lamp, &mut pose);
+                let at = vec3(pose[0][0], pose[0][1], pose[0][2]);
+                let key = u64::MAX - id;
+                let alive =
+                    if room.sentry == Some(a.slot) || at.distance_squared(cam.eye) > 36. * 36. {
+                        crate::island::quarry::land_alive(key)
+                    } else {
+                        crate::island::quarry::land(
+                            key,
+                            at,
+                            a.radius().clamp(0.12, 0.30),
+                            NAMES[a.kind],
+                        )
+                    };
+                if alive && visible(at) {
                     let span = [2.08, 2.08, 2.20, 2.25][a.kind];
-                    emit(a.kind, id, span, a.pose(b, state.fraction / DT));
+                    emit(a.kind, id, span, pose);
                 }
             }
         }
@@ -863,6 +897,11 @@ pub(in crate::island) fn observe(cam: Camera, island: usize, site: usize) -> Opt
         let mut best = 0.949;
         let mut target = None;
         for &a in &r.animals {
+            if !crate::island::quarry::land_alive(
+                u64::MAX - (((island * 12 + site) as u64) << 8 | u64::from(a.slot)),
+            ) {
+                continue;
+            }
             let delta = a.p - cam.eye;
             // A moving flock can cross the centre line several times per
             // second. Hold focus on one individual through a brief overlap.

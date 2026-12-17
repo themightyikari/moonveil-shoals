@@ -926,9 +926,10 @@ dependencies = [
 
 [[package]]
 name = "moonveil-shoals"
-version = "0.32.0"
+version = "0.45.2"
 dependencies = [
  "bytemuck",
+ "flate2",
  "fontdue",
  "glam",
  "png",
@@ -937,6 +938,7 @@ dependencies = [
  "sha2",
  "sysinfo",
  "tracing",
+ "ttf-parser",
  "wgpu",
  "windows 0.58.0",
  "windows-sys 0.59.0",

@@ -62,7 +62,7 @@ fn key(&(p, r): &Ball) -> Key {
 }
 #[derive(Clone)]
 pub(super) struct Tree {
-    id: u64,
+    pub(super) id: u64,
     root: Vec3,
     h: f32,
     r: f32,
@@ -187,9 +187,15 @@ impl Mesh {
         }
     }
 }
+mod bundles;
 mod fall;
+mod harvest;
+mod review;
 mod saw;
 pub(super) use fall::{advance, review_chain, take_seeds, Cut};
+pub(super) use harvest::{pickup, pickup_hint};
+use harvest::{Part, Segment};
+pub(super) use review::{review_crop, review_harvest};
 #[derive(Default)]
 struct Forest {
     plants: Vec<Plant>,
@@ -439,7 +445,16 @@ fn snapshot(f: &Forest) -> Value {
     Value::Array(
         f.cuts
             .iter()
-            .map(|(id, c)| json!([id, c.hits, c.direction, c.collected, c.uprooted, c.encode()]))
+            .map(|(id, c)| {
+                json!([
+                    id,
+                    c.hits,
+                    c.direction,
+                    c.collected(),
+                    c.uprooted,
+                    c.encode()
+                ])
+            })
             .collect(),
     )
 }
@@ -462,103 +477,126 @@ fn restore(f: &mut Forest, v: &Value) {
         };
         let direction = row[2].as_i64().unwrap_or(0).clamp(-3142, 3142) as i16;
         let collected = n == t.strikes() as u64 && row[3].as_bool() == Some(true);
-        f.cuts.insert(
-            id,
-            Cut {
-                hits: n as u8,
-                direction,
-                collected,
-                uprooted: collected && row[4].as_bool() == Some(true),
-                ..Cut::decode(n as u8, n == t.strikes() as u64, &row[5])
-            },
-        );
+        let mut cut = Cut::decode(n as u8, n == t.strikes() as u64, &row[5]);
+        cut.direction = direction;
+        if collected {
+            cut.close();
+            cut.uprooted = row[4].as_bool() == Some(true);
+        }
+        f.cuts.insert(id, cut);
     }
     f.dirty = true;
 }
 struct Aim {
     idx: usize,
+    planted: Option<(Tree, Cut)>,
     at: Vec3,
     r: f32,
     score: f32,
-    felled: bool,
+    part: Part,
 }
-fn end_points(t: &Tree, c: Cut) -> (Vec3, Vec3) {
-    let dir = c.dir();
-    let point = |x: f32| {
-        let p = t.root + dir * x;
-        p.with_y(terrain::height(p.x, p.z).max(-0.08) + t.r * 0.71)
-    };
-    (
-        point(t.r + 0.26),
-        point(t.r + 0.26 + (t.h * 0.29).clamp(0.82, 2.18)),
-    )
+impl Aim {
+    fn source<'a>(&'a self, f: &'a Forest) -> (&'a Tree, Cut) {
+        match &self.planted {
+            Some((t, cut)) => (t, *cut),
+            None => {
+                let t = &f.trees[self.idx];
+                (t, f.cuts.get(&t.id).copied().unwrap_or_default())
+            }
+        }
+    }
+}
+fn unobstructed(eye: Vec3, p: Vec3, stop: f32) -> bool {
+    // The clearance query leaves 27 cm around its probe. Stop short of
+    // ground level so small rounds resting on soil remain reachable.
+    let q = p - eye;
+    let d = q.normalize_or_zero();
+    let steps = ((q.length() - stop).max(0.) * 4.).floor() as u32;
+    (1..=steps).all(|n| terrain::safe(eye + d * (n as f32 * 0.25)))
 }
 fn aimed(f: &Forest, c: Camera) -> Option<Aim> {
     let eye = c.eye;
     let d = c.dir();
     let mut best: Option<Aim> = None;
-    for (idx, t) in f.trees.iter().enumerate() {
-        if eye.distance_squared(t.root) > 8.5 * 8.5 {
-            continue;
+    let mut inspect = |idx: usize, t: &Tree, cut: Cut, planted: bool| {
+        let felled = cut.hits >= t.strikes();
+        if cut.uprooted || cut.moving() {
+            return;
         }
-        let felled = f.fallen(t);
-        let mut test = |p: Vec3, r: f32| {
+        let mut test = |p: Vec3, r: f32, part: Part| {
             let q = p - eye;
             let dist = q.dot(d);
             if !(0.08..=5.8).contains(&dist) {
                 return;
             }
             let miss = q.cross(d).length();
-            let slack = 0.13 + dist * 0.056;
+            let slack = 0.13 + dist * 0.056 + if part == Part::Standing { 0. } else { 0.11 };
             if miss > r + slack {
                 return;
             }
             let cost = (miss - r).max(0.) / slack + dist * 0.124 + 0.092 * miss;
-            if best.as_ref().is_some_and(|a| a.score < cost) {
+            if best.as_ref().is_some_and(|a| a.score <= cost) {
                 return;
             }
-            // Reject trunks behind rock faces and floors.
-            let forward = (q.length() - r).max(0.);
-            for n in 1..=(forward * 3.).floor() as u32 {
-                let probe = eye + q.normalize_or_zero() * (n as f32 / 3.);
-                if !terrain::safe(probe) {
-                    return;
-                }
+            if !unobstructed(eye, p, r.max(0.35)) {
+                return;
             }
             best = Some(Aim {
                 idx,
+                planted: planted.then(|| (t.clone(), cut)),
                 at: p,
                 r,
                 score: cost,
-                felled,
+                part,
             });
         };
-        if felled {
-            let cut = f.cuts[&t.id];
-            if cut.uprooted || cut.moving() {
-                continue;
-            }
-            // Include the sawn top and a little air above it. Grass can
-            // stand higher than the log on a sheltered bank.
-            let ground = terrain::height(t.root.x, t.root.z);
-            for h in [0.26, 0.48, 0.69] {
-                test(t.root.with_y(ground + h), t.r.max(0.22) + 0.08);
-            }
-            if cut.collected {
-                continue;
-            }
-            let (a, b) = end_points(t, cut);
-            for j in 0..=7 {
-                test(a.lerp(b, j as f32 / 7.) + Y * 0.15, t.r.max(0.25));
-            }
-        } else {
+        if !felled {
             for k in 1..=14 {
                 let y = k as f32 * 0.21;
                 if y > t.h * 0.87 {
                     break;
                 }
-                test(t.trunk(y), t.r);
+                test(t.trunk(y), t.r, Part::Standing);
             }
+        } else if cut.collected() {
+            let ground = terrain::height(t.root.x, t.root.z);
+            for h in [0.26, 0.48, 0.69] {
+                test(t.root.with_y(ground + h), t.r.max(0.22) + 0.08, Part::Stump);
+            }
+        } else {
+            let mut span = |seg: Segment, part: Part| {
+                let steps = ((seg.a.distance(seg.b) / 0.21).ceil() as u32).clamp(2, 120);
+                for j in 0..=steps {
+                    let at = seg.a.lerp(seg.b, j as f32 / steps as f32);
+                    test(at + Y * 0.11, seg.r.max(0.22), part);
+                }
+            };
+            if cut.whole() {
+                span(cut.stem(t), Part::Stem)
+            } else {
+                for i in 0..2 {
+                    if cut.ready(i) && cut.hits_on(Part::Log(i)) < 2 {
+                        span(cut.section(t, i), Part::Log(i));
+                    }
+                }
+            }
+        }
+    };
+    for (idx, t) in f.trees.iter().enumerate() {
+        let near = eye.distance_squared(t.root);
+        if near > 8.5 * 8.5 && (near > (t.h + 7.).powi(2) || !f.fallen(t)) {
+            continue;
+        }
+        inspect(
+            idx,
+            t,
+            f.cuts.get(&t.id).copied().unwrap_or_default(),
+            false,
+        );
+    }
+    for (t, cut) in super::husbandry::fallen() {
+        if eye.distance_squared(t.root) < 15. * 15. {
+            inspect(0, &t, cut, true)
         }
     }
     best
@@ -566,49 +604,60 @@ fn aimed(f: &Forest, c: Camera) -> Option<Aim> {
 pub(super) fn aim(c: Camera) -> Option<(Vec3, String)> {
     let f = FOREST.read().unwrap();
     let target = aimed(&f, c)?;
-    let t = &f.trees[target.idx];
-    let hits = f.cuts.get(&t.id).map_or(0, |c| c.hits);
-    let label = if target.felled && f.cuts[&t.id].collected {
-        "Remove stump".to_string()
-    } else if target.felled {
-        format!("Collect log  +{} timber", t.wood().div_ceil(5))
-    } else {
-        format!("{}  {hits}/{}  +{} timber", t.name, t.strikes(), t.wood())
+    let (t, cut) = target.source(&f);
+    let hits = cut.hits_on(target.part);
+    let label = match target.part {
+        Part::Standing => format!("{}  {hits}/{} cuts", match grade(t){1=>"Ironwood / Copper axe",2=>"Old ironwood / Iron axe",_=>t.name}, t.strikes()),
+        Part::Stem => format!("Split fallen tree  {hits}/2 cuts"),
+        Part::Log(i) => format!("Split log  {hits}/2 cuts   {} wood", cut.portion(t, i)),
+        Part::Stump => "Remove stump".to_owned(),
     };
     Some((target.at, label))
 }
-pub(super) fn hit(c: Camera) -> (u32, String) {
+fn grade(t:&Tree)->u32{
+    if t.garden|| t.name=="Palm"||t.h<4.5 {return 0}
+    match super::world::mix(t.id)%9 {0=>2,1|2=>1,_=>0}
+}
+pub(super) fn wood_counts()->[usize;3]{let mut counts=[0;3];for t in &FOREST.read().unwrap().trees{counts[grade(t) as usize]+=1;} counts}
+pub(super) fn hardwood(c:Camera)->u32{
+    let f=FOREST.read().unwrap();
+    let Some(a)=aimed(&f,c)else{return 0};
+    if a.part==Part::Standing { grade(a.source(&f).0) }else{0}
+}
+pub(super) fn hit(c: Camera, edge: bool) -> (u32, String) {
     let mut f = FOREST.write().unwrap();
     let Some(target) = aimed(&f, c) else {
         return (0, "Aim at a nearby trunk".into());
     };
-    strike(&mut f, target, c.eye)
+    strike(&mut f, target, c.eye, edge)
 }
-fn strike(f: &mut Forest, target: Aim, eye: Vec3) -> (u32, String) {
+fn strike(f: &mut Forest, target: Aim, eye: Vec3, edge: bool) -> (u32, String) {
+    if let Some((t, mut cut)) = target.planted {
+        let note = cut.chop(target.part, target.at);
+        super::husbandry::apply_impacts(&[(t.id, cut)]);
+        return (0, note);
+    }
     let t = &f.trees[target.idx];
-    let (id, wood, hits, name) = (t.id, t.wood(), t.strikes(), t.name);
-    let away = (t.root - eye).with_y(0.).normalize_or_zero();
-    let entry = f.cuts.entry(id).or_default();
-    if entry.collected {
-        entry.uprooted = true;
-        return (0, "Stump cleared".into());
+    let entry = f.cuts.entry(t.id).or_default();
+    if target.part != Part::Standing {
+        let whole = entry.whole();
+        let note = entry.chop(target.part, target.at);
+        f.dirty |= whole != entry.whole();
+        return (0, note);
     }
-    if entry.hits >= hits {
-        entry.collected = true;
-        entry.impact = 0.61;
-        entry.angle = 0.;
-        entry.stop = 0.;
-        entry.speed = 0.;
-        entry.generation = 0;
-        let n = wood.div_ceil(5);
-        return (n, format!("Recovered log  +{n} timber"));
+    if entry.hits >= t.strikes() {
+        return (0, "Aim at the fallen trunk".into());
     }
-    entry.contact(entry.hits + 1, away, entry.hits + 1 == hits);
+    let away = (t.root - eye).with_y(0.).normalize_or(Vec3::Z);
+    let felled = entry.hits + 1 == t.strikes();
+    entry.contact(entry.hits + 1, away, felled);
     f.dirty = true;
-    if entry.hits == hits {
-        (wood, format!("{name} felled  +{wood} timber"))
+    let name = t.name;
+    if felled {
+        entry.sharpened(edge);
+        (0, format!("{name} felled   Chop the fallen trunk twice"))
     } else {
-        (0, format!("{name}  {}/{} cuts", entry.hits, hits))
+        (0, format!("{name}  {}/{} cuts", entry.hits, t.strikes()))
     }
 }
 
@@ -699,7 +748,10 @@ fn scatter(m: &mut Mesh, t: &Tree, cut: Cut) {
     if time > 0.57 {
         return;
     }
-    let site = t.hinge() - cut.dir() * t.r;
+    let site = cut
+        .harvest
+        .wound
+        .unwrap_or_else(|| t.hinge() - cut.dir() * t.r);
     for j in 0..14 {
         let a = j as f32 * 2.399;
         let side = cut.dir().cross(Y);
@@ -820,7 +872,7 @@ fn impact_litter(m: &mut Mesh, t: &Tree, c: Cut) {
         m.quad(a + 3, a + 2, a + 1, a);
     }
 }
-pub(super) fn remains(m: &mut Mesh, t: &Tree, cut: Cut) {
+pub(super) fn remains(m: &mut Mesh, t: &Tree, cut: Cut, camera: Camera) {
     let bark = if t.name == "Palm" {
         vec3(0.53, 0.37, 0.21)
     } else {
@@ -840,50 +892,10 @@ pub(super) fn remains(m: &mut Mesh, t: &Tree, cut: Cut) {
         15,
         true,
     );
-    if cut.collected {
-        return;
-    }
-    if cut.moving() {
-        return;
-    }
-    let (a, b) = end_points(t, cut);
-    cylinder(m, a, b, radius * 0.95, radius * 0.79, bark, 16, true);
-    // Each round retains an exposed sapwood ring and two or three broken
-    // lateral branch collars. Short lengths settle to local grade on a hill.
-    let tangent = (b - a).normalize_or(Y);
-    let offset = tangent.cross(Y).normalize_or(Vec3::Z);
-    for i in 0..3 {
-        let at = a.lerp(b, 0.18 + 0.31 * i as f32);
-        let d = (offset * (if i == 1 { -1. } else { 1. })
-            + Y * (0.26 + i as f32 * 0.71)
-            + tangent * 0.46)
-            .normalize_or(Y);
-        cylinder(
-            m,
-            at + d * radius * 0.58,
-            at + d * radius * 1.42,
-            radius * 0.35,
-            radius * 0.2,
-            bark,
-            7,
-            true,
-        );
-    }
-    let n = ((t.shaft() / 2.4).floor() as usize).min(6);
-    for i in 1..n {
-        let along = t.r + 0.26 + i as f32 * 2.3;
-        let p = t.root + cut.dir() * along;
-        let q = p + cut.dir() * 2.14;
-        let thick = radius * (1. - i as f32 * 0.1);
-        let foot = |p: Vec3| p.with_y(terrain::rock_top(p.x, p.z).max(-0.08) + 0.7 * thick);
-        let a = foot(p);
-        let b = foot(q);
-        if (b.y - a.y).abs() < 0.96 && (a.y - base.y).abs() < 2.4 {
-            cylinder(m, a, b, thick * 0.92, thick * 0.79, bark, 11, true);
-        }
+    if !cut.collected() && !cut.moving() {
+        bundles::draw(m, t, cut, camera, bark);
     }
 }
-
 pub(super) fn draw(m: &mut Mesh, c: Camera, highlight: bool) {
     let f = FOREST.read().unwrap();
     if !f.cuts.is_empty() {
@@ -896,14 +908,14 @@ pub(super) fn draw(m: &mut Mesh, c: Camera, highlight: bool) {
             }
             damage(m, t, cut);
             if cut.hits >= t.strikes() {
-                remains(m, t, cut)
+                remains(m, t, cut, c)
             }
         }
     }
     if highlight {
         if let Some(a) = aimed(&f, c) {
-            let t = &f.trees[a.idx];
-            if a.felled {
+            let (t, _) = a.source(&f);
+            if a.part != Part::Standing {
                 band(
                     m,
                     a.at + Y * 0.055,
@@ -939,50 +951,94 @@ mod tests {
         }
         data
     }
-    fn click(data: &mut Forest, idx: usize) -> u32 {
+    fn click(data: &mut Forest, idx: usize, part: Part) -> u32 {
         let at = data.trees[idx].root;
         let a = Aim {
             idx,
             at,
+            part,
+            planted: None,
             r: 0.31,
             score: 0.,
-            felled: data.fallen(&data.trees[idx]),
         };
-        strike(data, a, at + Vec3::X * 2.).0
+        strike(data, a, at + Vec3::X * 2., true).0
     }
     #[test]
-    fn reload_between_hits_and_after_collection_preserves_credits_and_collision() {
+    fn every_stage_is_recoverable_and_only_bundles_give_wood() {
         for seed in [405, 2036, 693417] {
-            let mut original = make(seed);
-            let id = original.trees[0].id;
-            assert_eq!(click(&mut original, 0), 0);
-            let partial = snapshot(&original);
-            let mut fresh = make(seed);
-            fresh.trees.swap(0, 1); // e.g. another tile streaming order
-            restore(&mut fresh, &partial);
-            assert_eq!(fresh.cuts[&id].hits, 1);
-            assert_eq!(fresh.trunks().len(), 2);
-            assert_eq!(click(&mut fresh, 1), 0);
-            assert_eq!(click(&mut fresh, 1), 14);
-            assert_eq!(fresh.trunks().len(), 1);
-            let log = snapshot(&fresh);
-            restore(&mut original, &log);
-            assert!(original.fallen(&original.trees[0]));
-            assert_eq!(click(&mut original, 0), 3);
-            let final_state = snapshot(&original);
-            restore(&mut fresh, &final_state);
-            assert_eq!(snapshot(&fresh), final_state);
-            assert_eq!(click(&mut fresh, 1), 0);
-            let cleared = snapshot(&fresh);
-            restore(&mut original, &cleared);
-            assert!(original.cuts[&id].uprooted);
-            assert_eq!(click(&mut original, 0), 0);
-            assert_eq!(snapshot(&original), cleared);
-            restore(&mut fresh, &Value::Null);
-            assert_eq!(fresh.trunks().len(), 2);
+            let mut f = make(seed);
+            let id = f.trees[0].id;
+            let reload = |f: &mut Forest| {
+                let journal = snapshot(f);
+                *f = make(seed);
+                f.trees.swap(0, 1);
+                restore(f, &journal);
+                assert_eq!(snapshot(f), journal);
+            };
+            assert_eq!(click(&mut f, 0, Part::Standing), 0);
+            reload(&mut f);
+            assert_eq!(f.trunks().len(), 2);
+            for _ in 0..2 {
+                assert_eq!(click(&mut f, 1, Part::Standing), 0);
+                reload(&mut f);
+            }
+            assert_eq!(f.trunks().len(), 1);
+            assert!(f.cuts[&id].moving());
+            assert_eq!(click(&mut f, 1, Part::Stem), 0);
+            assert_eq!(f.cuts[&id].hits_on(Part::Stem), 0);
+            for _ in 0..180 {
+                assert_eq!(fall::physics(&mut f, 1. / 30., |_, _| 2.).0, 0);
+            }
+            reload(&mut f);
+            let t = f.trees[1].clone();
+            assert!(!f.cuts[&id].moving() && f.cuts[&id].visible(&t));
+            for step in 1..=2 {
+                assert_eq!(click(&mut f, 1, Part::Stem), 0);
+                reload(&mut f);
+                assert_eq!(f.cuts[&id].visible(&t), step == 1);
+            }
+            let mut total = 0;
+            for i in [1, 0] {
+                assert_eq!(click(&mut f, 1, Part::Log(i)), 0);
+                reload(&mut f);
+                assert_eq!(f.cuts.get_mut(&id).unwrap().take(&t, i), 0);
+                assert_eq!(click(&mut f, 1, Part::Log(i)), 0);
+                reload(&mut f);
+                total += f.cuts.get_mut(&id).unwrap().take(&t, i);
+                reload(&mut f);
+                assert_eq!(f.cuts.get_mut(&id).unwrap().take(&t, i), 0);
+                assert_eq!(f.cuts[&id].collected(), i == 0);
+            }
+            assert_eq!(total, 14 + 3 + 3);
+            assert_eq!(click(&mut f, 1, Part::Stump), 0);
+            reload(&mut f);
+            assert!(f.cuts[&id].uprooted);
             let mut other = make(seed + 1);
-            restore(&mut other, &final_state);
+            restore(&mut other, &snapshot(&f));
             assert!(other.cuts.is_empty());
+            restore(&mut f, &Value::Null);
+            assert_eq!(f.trunks().len(), 2);
+        }
+    }
+    #[test]
+    fn old_trees_cannot_pay_twice() {
+        let mut f = make(405);
+        let tree = f.trees[0].clone();
+        for taken in [true, false] {
+            let old = json!([[
+                tree.id,
+                3,
+                0,
+                taken,
+                false,
+                [0, 0, 0, 0, 0.61f32.to_bits(), 0]
+            ]]);
+            restore(&mut f, &old);
+            let c = f.cuts.get_mut(&tree.id).unwrap();
+            assert!(!c.whole());
+            assert_eq!(c.take(&tree, 0), if taken { 0 } else { 3 });
+            assert_eq!(c.take(&tree, 1), 0);
+            assert!(c.collected());
         }
     }
     #[test]

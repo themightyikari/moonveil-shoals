@@ -39,7 +39,36 @@ impl WindowState {
             p.key(k, true, &self.w);
             p.key(k, false, &self.w);
         };
-        if std::env::args().any(|s| s == "--recall-check") {
+        if std::env::args().any(|s|s=="--first-town") {
+            c.book.diagnostics=false;
+            let districts=terrain::districts();
+            let here=|p:Vec3|districts.iter().find(|d|d.distance(p)<0.).map(|d|d.kind);
+            check(here(c.cam.eye)==Some(0)&&construction::room(c.cam.eye),"Castle arrival blocked")?;
+            if std::env::args().any(|s| s == "--recall-check") {
+                // Town travel ends at the castle entrance. Returning players
+                // should resume there rather than being sent back to the bed.
+                let saved = library::load(&c.book.current.id)?;
+                check(saved.updated > 0 && library::recent().as_ref() == Some(&saved.id),
+                      "Wrong town save on restart")?;
+                check(c.cam.eye.distance(saved.cam.eye) < 0.35,
+                      "Did not restore the last town position")?;
+                eprintln!("NATIVE TOWN RELOAD PASS restored player position");
+                return Ok(());
+            }
+            let h=borough::player_home().ok_or("No player residence")?;
+            check(c.cam.eye.distance(h.spawn+Vec3::Y*walking::EYE)<1.72,"Shortcut missed the home spawn")?;
+            for town in [1,2,0]{
+                c.key(K::ShiftLeft,true,&self.w);
+                use_key(c,K::KeyN);
+                c.key(K::ShiftLeft,false,&self.w);
+                check(here(c.cam.eye)==Some(town)&&construction::room(c.cam.eye),"Town travel failed")?;
+            }
+            if !c.workshop.open{use_key(c,K::KeyB)}
+            use_key(c,K::F5);
+            check(library::load(&c.book.current.id)?.settlement==c.workshop.save(),"Town F5 save failed")?;
+            c.book.diagnostics=true;
+            eprintln!("NATIVE TOWN PASS castle arrival / town controls / save");
+        } else if std::env::args().any(|s| s == "--recall-check") {
             check(
                 construction::len() == 2 && c.workshop.timber == START - 6,
                 "Native launch failed to reload pier and floor",
@@ -275,7 +304,12 @@ fn camp(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture, start: Camera) -> Re
             p.build_action(Command::Interact);
             check(
                 p.desk.sheet == Some(dashboard::Sheet::Bag) && p.desk.tab == 1,
-                "Forge interaction failed",
+                &format!(
+                    "Forge interaction failed: {} {:?} near {:?}",
+                    p.notice,
+                    p.cam.eye,
+                    p.workshop.bag.near(p.cam, false)
+                ),
             )?;
             p.produce(2);
             p.produce(2);
@@ -331,16 +365,23 @@ fn check_site(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Result<(), 
     let trunk = logging::aim(tree).ok_or("Trunk moved")?.0;
     shot(p, r, out, "01-tree", true)?;
     for _ in 0..9 {
-        if p.workshop.timber > START {
+        if p.notice.contains("felled") {
             break;
         }
         p.build_action(Command::Use);
-        if p.workshop.timber == START {
+        for _ in 0..26 {
+            p.attack_tick(1. / 60.);
+            p.workshop.actor.tick(1. / 60., p.cam)
+        }
+        if !p.notice.contains("felled") {
             shot(p, r, out, "29-cut", false)?
         }
         eprintln!("Tree   {}", p.notice);
     }
-    check(p.workshop.timber > START, "Tree did not yield wood")?;
+    check(
+        p.workshop.timber == START && p.notice.contains("felled"),
+        "Unexpected tree payout or failed felling",
+    )?;
     r.sync_site(false);
     for _ in 0..113 {
         let _ = logging::advance(1. / 60.);
@@ -356,6 +397,12 @@ fn check_site(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Result<(), 
     p.workshop.camp.first = true;
     p.workshop.open = false;
     shot(p, r, out, "30-fall", false)?;
+    let gain = logging::review_harvest(tree, |cam, name| {
+        p.cam = cam;
+        shot(p, r, out, name, false)
+    })?;
+    p.workshop.timber += gain;
+    check(gain > 0, "No wood from split logs")?;
     p.cam = tree;
     p.workshop.camp.first = false;
     p.workshop.open = true;
@@ -409,6 +456,28 @@ fn check_site(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Result<(), 
     check(
         p.workshop.use_at(miss).is_err() && stock == p.workshop.stock(),
         "Locked miss cut grass",
+    )?;
+    // Wait through contact frames. Input alone must not change health.
+    let old = p.workshop.herd.tracked(id, p.cam).unwrap().1;
+    p.build_action(Command::Use);
+    check(
+        p.workshop.herd.tracked(id, p.cam).unwrap().1 == old,
+        "Damage before contact",
+    )?;
+    for i in 0..118 {
+        if i == 19 || i == 56 {
+            p.build_action(Command::Use);
+        }
+        p.attack_tick(1. / 60.);
+        p.workshop.herd.tick(1. / 60., p.cam, false);
+        p.workshop.actor.tick(1. / 60., p.cam);
+        if i == 14 {
+            shot(p, r, out, "32-contact", true)?
+        }
+    }
+    check(
+        p.workshop.herd.tracked(id, p.cam).is_none(),
+        "Three timed strikes failed to defeat boar",
     )?;
     p.target();
     check(p.workshop.controls.lock.is_none(), "Target not released")?;
@@ -628,6 +697,7 @@ fn check_site(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Result<(), 
     p.cam.motion.foot = false;
     p.workshop.open = false;
     shot(p, r, out, "07-landing", false)?;
+    bank_check(p, r, out, step, center, front)?;
     // Test a placed bench and a crafting transaction independently of the
     // exact bill of materials below. Restore the pre-bench settlement.
     let state = p.workshop.save();
@@ -708,6 +778,27 @@ pub(in crate::island) fn review_site(r: &mut Render, out: &wgpu::Texture) -> Res
     }
     let mut p = Pilot::new();
     p.setup(true)?;
+    if std::env::args().any(|s|s=="--line-check"){return line_review(&mut p,r,out)}
+    if std::env::args().any(|s|s=="--borough-check"){return borough_review(&mut p,r,out)}
+    if std::env::args().any(|s|s=="--blueprint-check"){return blueprint_review(&mut p,r,out)}
+    if std::env::args().any(|s|s=="--fort-check"){return fort_check(&mut p,r,out)}
+    if std::env::args().any(|s|s=="--village-check"){let land=shore(p.cam).ok_or("No shore")?;return village_check(&mut p,r,out,land)}
+    if std::env::args().any(|s| s == "--hunt-check") {return hunt_check(&mut p,r,out)}
+    if std::env::args().any(|s| s == "--sail-check") {
+        return sail_check(&mut p,r,out)
+    }
+    if std::env::args().any(|s| s == "--stone-check") {
+        return stone_check(&mut p, r, out);
+    }
+    if std::env::args().any(|s| s == "--garden-check") {
+        return garden_check(&mut p, r, out);
+    }
+    if std::env::args().any(|s| s == "--roost-check") {
+        return roost_check(&mut p, r, out);
+    }
+    if std::env::args().any(|s| s == "--reef-check") {
+        return reef_check(&mut p, r, out);
+    }
     if !std::env::args().any(|s| s == "--resume-site") {
         return check_site(&mut p, r, out);
     }
@@ -852,6 +943,26 @@ fn camp_life(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Result<(), S
     )?;
     eprintln!("DODGE PASS {:.2} m in 250 ms", p.cam.eye.distance(cam.eye));
     shot(p, r, out, "27-roll", false)?;
+    // Isolate the input buffer from enemy pathfinding. Simulate contact on
+    // this frame of the actual roll, then send a single early attack press.
+    p.build_action(Command::Tool(36));
+    check(p.workshop.controls.avoided(), "Missed dodge timing")?;
+    for _ in 0..10 {
+        p.tick(1. / 60., &r.blocks);
+    }
+    p.build_action(Command::Use);
+    check(
+        p.workshop.controls.stamina == 72.,
+        "Counter fired before roll finished",
+    )?;
+    for _ in 0..14 {
+        p.tick(1. / 60., &r.blocks);
+    }
+    check(
+        p.workshop.controls.combo == 2 && p.workshop.controls.stamina == 64.,
+        "Early counter press lost",
+    )?;
+    eprintln!("COUNTER PASS   buffered during roll, one finisher, 8 stamina");
     p.vel = initial_velocity;
     p.workshop.load(&backup);
     p.cam = cam;
@@ -908,3 +1019,295 @@ fn surface_hop(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Result<(),
     p.cam = start;
     Ok(())
 }
+
+fn bank_check(
+    p: &mut Pilot,
+    r: &mut Render,
+    out: &wgpu::Texture,
+    c: Camera,
+    center: Vec3,
+    front: Vec3,
+) -> Result<(), String> {
+    let prior = p.workshop.save();
+    let old = p.cam;
+    let side = front.cross(Vec3::Y);
+    let dock = center + front * 6.4;
+    let eye = dock + Vec3::Y * walking::EYE;
+    p.workshop.timber = 60;
+    p.workshop.open = true;
+    // A real headland may block any one direction. Try an L-shaped
+    // continuation round the bend before abandoning the bank.
+    let before = p.workshop.save();
+    let mut heading = None;
+    let mut last = String::new();
+    'fit: for d in [front, side, -side] {
+        p.workshop.load(&before);
+        p.workshop.open = true;
+        let tangent = d.cross(Vec3::Y);
+        let turn = if d.x.abs() > 0.5 { 1 } else { 0 };
+        let next = dock + d * 2.4;
+        p.cam = aim_from(c, eye, next);
+        p.workshop.choose(80, p.cam);
+        p.workshop.turn = turn;
+        if let Err(e) = p.workshop.use_at(p.cam) {
+            last = e;
+            continue;
+        }
+        let foot = next + Vec3::Y * walking::EYE;
+        check(
+            (construction::support(foot, -5.) - dock.y).abs() < 0.01,
+            "Half deck had no walking surface",
+        )?;
+        for point in [
+            next + d * 1.6 + tangent * 0.8,
+            next + d * 1.6 - tangent * 0.8,
+            next + tangent * 2.4,
+            next - tangent * 2.4,
+        ] {
+            p.cam = aim_from(c, foot, point);
+            p.workshop.choose(81, p.cam);
+            if let Err(e) = p.workshop.use_at(p.cam) {
+                last = e;
+                continue;
+            }
+            heading = Some(d);
+            break 'fit;
+        }
+    }
+    let heading = heading
+        .ok_or_else(|| format!("Both partial decks could not fit around the bank: {last}"))?;
+    let placed = p.workshop.save();
+    p.workshop.load(&before);
+    p.workshop.open = true;
+    p.cam = aim_from(c, eye, dock + heading * 2.4);
+    p.workshop.choose(80, p.cam);
+    p.sheet(Some(dashboard::Sheet::Plans));
+    p.workshop.turn = if heading.x.abs() > 0.5 { 1 } else { 0 };
+    shot(p, r, out, "36-sockets", true)?;
+    p.sheet(None);
+    p.workshop.load(&placed);
+    p.workshop.open = true;
+    let dock = center + front * 3.2;
+    let eye = dock + Vec3::Y * walking::EYE;
+    for (k, point) in [
+        (118, dock),
+        (136, dock + side * 1.25),
+        (104, dock - side * 1.21),
+    ] {
+        p.cam = aim_from(c, eye + front * 0.3, point);
+        p.workshop.choose(k, p.cam);
+        p.workshop
+            .use_at(p.cam)
+            .map_err(|e| format!("{} {e}", name(k)))?;
+    }
+    let open_ray = -side;
+    check(
+        construction::gate(eye, open_ray) == Some("Door closed"),
+        "Pocket door did not close",
+    )?;
+    check(
+        !construction::room(eye - side * 1.5),
+        "Closed door allowed entry",
+    )?;
+    let stage = p.workshop.save();
+    p.workshop.load(&stage);
+    check(
+        stage == p.workshop.save() && construction::len() == 13,
+        "Failed to restore Stage 2 bays",
+    )?;
+    check(
+        construction::gate(eye, open_ray) == Some("Door opened")
+            && construction::room(eye - side * 1.5),
+        "Restored door failed to open",
+    )?;
+    r.sync_site(true);
+    p.cam = aim_from(
+        c,
+        dock + side * 7.2 + front * 8.8 + Vec3::Y * 5.5,
+        dock + front * 1.1 + Vec3::Y * 0.9,
+    );
+    p.cam.motion.foot = false;
+    p.workshop.open = false;
+    p.workshop.camp.first = true;
+    shot(p, r, out, "37-inlet", false)?;
+    p.cam = aim_from(c, eye + front * 1.78, dock + side * 0.80 + Vec3::Y * 1.12);
+    shot(p, r, out, "38-carpentry", false)?;
+    eprintln!("STAGE 2 PASS half, quarter, roof valley, ladder, pocket door, walk, restore");
+    p.workshop.load(&prior);
+    p.cam = old;
+    r.sync_site(true);
+    Ok(())
+}
+fn roost_check(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Result<(), String> {
+    use wildlife::colonies::{self, roost};
+    let spec = world::active();
+    const DT: f32 = 1. / 60.;
+    p.book.current.drift = false;
+    p.workshop.open = true;
+    p.workshop.camp.first = true;
+    p.pad.active = true;
+    p.hud = true;
+    for wet in [false, true] {
+        let label = if wet { "ray" } else { "bat" };
+        colonies::restore("flight", spec, &Value::Null);
+        p.cam = roost::review_approach(p.cam, wet)
+            .ok_or_else(|| format!("No available {label} flight path"))?;
+        r.ensure(p.cam)?;
+        // Repeat selection against the destination's streamed obstacles.
+        p.cam = roost::review_approach(p.cam, wet)
+            .ok_or_else(|| format!("No clear {label} flight path"))?;
+        r.ensure(p.cam)?;
+        p.workshop.controls = Default::default();
+        p.workshop.actor.tick(0.1, p.cam);
+        if !wet {
+            p.workshop.choose(41, p.cam);
+            for _ in 0..18 {
+                let held = roost::tick(DT, p.cam, true, true);
+                check(
+                    held.damage == 0 && held.call == 0 && roost::acquire(p.cam).is_none(),
+                    "Torch failed to ward off bat",
+                )?;
+            }
+            shot(p, r, out, "65-torch", false)?;
+        }
+        p.workshop.choose(36, p.cam);
+        let drops = if wet {
+            p.workshop.tides[1]
+        } else {
+            p.workshop.bag.coal
+        };
+        let mut call = 0;
+        for _ in 0..16 {
+            let hit = roost::tick(DT, p.cam, false, true);
+            check(hit.damage == 0, "Cave contact before the warning")?;
+            if hit.call != 0 {
+                call = hit.call;
+                break;
+            }
+        }
+        check(call == if wet { 13 } else { 12 }, "Missing cave warning")?;
+        p.target();
+        check(
+            p.workshop.controls.kind==tactics::Kind::Sentry && p.workshop.controls.lock.is_some(),
+            "No cave lock",
+        )?;
+        p.expiry = 0.;
+        let hp = p.workshop.herd.hp;
+        let mut rolled = false;
+        let mut counter = false;
+        for i in 0..165 {
+            if let Some((age, contact)) = roost::review_clock() {
+                if !rolled && contact - age < 0.18 {
+                    p.dodge(vec2(1., 0.));
+                    rolled = true;
+                }
+            }
+            p.advance_survival(DT, Vec2::ZERO, 0.);
+            p.cam.t += DT;
+            p.workshop.actor.tick(DT, p.cam);
+            if i == 14 {
+                shot(p, r, out, &format!("66-{label}"), false)?;
+                shot(p, r, out, &format!("66-{label}-hud"), true)?;
+            }
+            if !counter && rolled && p.workshop.controls.rolling <= 0. {
+                check(p.workshop.herd.hp == hp, "Roll failed to evade defender")?;
+                shot(p, r, out, &format!("67-{label}"), false)?;
+                shot(p, r, out, &format!("67-{label}-counter"), true)?;
+                p.queue_strike();
+                check(p.workshop.controls.combo == 2, "No counter finisher")?;
+                counter = true;
+            }
+        }
+        let total = if wet {
+            p.workshop.tides[1]
+        } else {
+            p.workshop.bag.coal
+        };
+        check(
+            counter && total == drops + if wet { 2 } else { 1 },
+            "Unexpected defender reward",
+        )?;
+        check(
+            roost::strike(p.cam, None, 2).is_none(),
+            "Duplicate defender reward",
+        )?;
+        let save = colonies::snapshot("flight").ok_or("No colony memory")?;
+        colonies::restore("flight", spec, &save);
+        check(roost::review_resting(), "Lost defender respite")?;
+        roost::rest(180.);
+        check(!roost::review_resting(), "Sleep did not clear respite")?;
+        eprintln!("ROOST PASS seed {} {label} call {call}, roll, counter, reward {}, reload, sleep at {:?}",spec.seed,total-drops,p.cam.eye);
+    }
+    Ok(())
+}
+fn reef_check(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Result<(), String> {
+    p.workshop.open = true;
+    p.workshop.choose(36, p.cam);
+    p.book.current.drift = false;
+    for k in [2, 4, 3, 0, 1, 5, 6] {
+        let t = habitat::sites()[k];
+        let mut c = p.cam;
+        c.look(t, t + Vec3::Z);
+        r.ensure(c)?;
+        eprintln!(
+            "Habitat {k} {:?}  crab, kelp, shell {:?}",
+            t,
+            salvage::count()
+        );
+        if let Some(a) = salvage::focus(c, false) {
+            p.cam = a;
+            p.target();
+            check(
+                p.workshop.controls.lock.is_some() && p.workshop.controls.kind==tactics::Kind::Crab,
+                "Failed crab lock",
+            )?;
+            p.workshop.actor.tick(0.05, a);
+            shot(p, r, out, "45-diver", true)?;
+            let prior = p.workshop.save();
+            p.build_action(Command::Use);
+            for i in 0..34 {
+                p.attack_tick(1. / 60.);
+                p.workshop.actor.tick(1. / 60., a);
+                if i == 14 {
+                    shot(p, r, out, "46-swim-cut", true)?
+                }
+            }
+            check(
+                p.notice.contains("health") || p.notice.contains("shell"),
+                &format!("No swimming hit {}", p.notice),
+            )?;
+            p.workshop.load(&prior);
+            p.workshop.open = true;
+            p.notice.clear();
+            p.expiry = 0.;
+        }
+        p.workshop.camp.first = true;
+        r.ensure(c)?;
+        match salvage::review_cycle(c, |a, label| {
+            p.cam = a;
+            shot(p, r, out, label, false)
+        }) {
+            Ok(()) => {
+                eprintln!("REEF PASS seed {}", world::active().seed);
+                return Ok(());
+            }
+            Err(e) if e.starts_with("No local") => eprintln!("{e}"),
+            Err(e) => return Err(e),
+        }
+    }
+    Err("No harvestable habitat found".into())
+}
+
+include!("orchard_review.rs");
+include!("stone_review.rs");
+
+include!("sail_review.rs");
+
+include!("hunt_review.rs");
+include!("fort_review.rs");
+include!("shark_review.rs");
+
+include!("village_review.rs");
+include!("blueprint_review.rs");
+include!("borough_review.rs");
+include!("line_review.rs");

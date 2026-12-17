@@ -13,7 +13,9 @@ use anatomy::*;
 // shader. Decode them before interpolation. This avoids a larger stride on
 // millions of unrelated reef vertices. Each local axis spans [-8,8).
 pub(super) fn skin_payload(color: Vec3, local: Vec3) -> Vec3 {
-    let pigment = (color * 1024.).round().clamp(Vec3::ZERO, Vec3::splat(4095.));
+    let pigment = (color * 1024.)
+        .round()
+        .clamp(Vec3::ZERO, Vec3::splat(4095.));
     let rest = (local * 256. + Vec3::splat(2048.))
         .round()
         .clamp(Vec3::ZERO, Vec3::splat(4095.));
@@ -253,8 +255,10 @@ pub(super) fn settle(m: &mut Mesh, t: &mut clearance::Tile, flora: &Mesh, i: i32
             {
                 continue;
             }
+            let first = m.vtx.len();
             let mut rig = Rig::new(m, p, f, s, world::mix(key ^ ord));
             rig.squid();
+            crate::island::salvage::anchored(m, p, s, NAMES[1], first);
             t.add_soft_blocks(&cover);
             let aim = (f.x_axis + f.z_axis * 0.27 + Y * 0.07).normalize();
             record(t, 1, p + f.z_axis * s * 0.36, aim, s);
@@ -368,10 +372,19 @@ pub(super) fn settle(m: &mut Mesh, t: &mut clearance::Tile, flora: &Mesh, i: i32
                 }
             }
             .normalize();
+            crate::island::salvage::anchored(
+                m,
+                root + y * scale * focus,
+                scale * 0.47,
+                NAMES[k],
+                first_vertex,
+            );
             if matches!(k, 0 | 6) {
+                let hunter = m.vtx.len();
                 if let Some((c, d, s)) =
                     clam_hunter(m, t, root, f, scale, id, u, first_vertex, &valid)
                 {
+                    crate::island::salvage::anchored(m, c, s * 0.45, NAMES[4], hunter);
                     record(t, 4, c, d, s);
                 }
             }
@@ -394,7 +407,15 @@ pub(super) fn shell(m: &mut Mesh, p: Vec3, y: Vec3, x: Vec3, s: f32) {
     let y = y.normalize();
     let z = x.normalize().cross(y).normalize();
     let f = Mat3::from_cols(y.cross(z), y, z);
-    Rig::new(m, p, f, s, seed).clam(seed % 4 == 0)
+    let first = m.vtx.len();
+    Rig::new(m, p, f, s, seed).clam(seed % 4 == 0);
+    crate::island::salvage::anchored(
+        m,
+        p + y * s * 0.18,
+        s * 0.52,
+        NAMES[if seed % 4 == 0 { 0 } else { 6 }],
+        first,
+    );
 }
 
 fn frame(mut c: Camera, (at, dir, s, id): clearance::Feature) -> Option<Camera> {

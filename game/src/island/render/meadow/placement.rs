@@ -113,6 +113,7 @@ fn root_plant(
     g: &mut Rng,
 ) {
     let (sin, cos) = (g.f32() * TAU).sin_cos();
+    if crate::island::garrison::sites::street(p) {return}
     let p = p - Vec3::Y * (0.007 + 0.022 * h).min(0.035);
     let pose = [
         [p.x, p.y, p.z, h],
@@ -159,7 +160,9 @@ fn scatter(
     scrub::thicket(patch, isle, i, j, u, v, seed, counts, coast);
     let limits = corners.map(|site| palette(site.kind).3);
     let maximum = limits.into_iter().fold(0., f32::max);
-    let attempts = (1.32 * maximum * STEP * STEP + g.f32()) as usize;
+    let pasture=corners.iter().any(|s|matches!(s.kind,Grassland|Wildflowers|Savanna));
+    let cover=if isle.cave!=0 && pasture{1.55}else{1.32};
+    let attempts = (cover * maximum * STEP * STEP + g.f32()) as usize;
     let shift = (g.f32(), g.f32());
     for k in 0..attempts {
         // A scrambled additive sequence avoids a square lattice at a
@@ -298,8 +301,7 @@ pub(super) fn populate(out: &mut Vec<Patch>, isle: atoll::Island, counts: &mut [
             if terrain::height(q.x, q.z) < -0.9 {
                 continue;
             }
-            let site = upland::sample(isle, u, v);
-            let kind = upland::zone(isle, u, v).kind;
+            let (kind,site) = upland::cover(isle, u, v);
             field[address(i, j)] = Bed {
                 kind,
                 moisture: site.moisture,

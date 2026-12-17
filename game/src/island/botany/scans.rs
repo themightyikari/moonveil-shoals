@@ -110,7 +110,7 @@ pub(super) fn add(m: &mut Mesh, spec: world::Spec) {
                 }
             } else {
                 let s = upland::sample(island, u, v);
-                if s.trail > 0.51 || karst::reserved(island, u, v) || s.forest < 0.18 {
+                if crate::island::garrison::sites::street(p) || s.trail > 0.51 || karst::reserved(island, u, v) || s.forest < 0.18 {
                     continue;
                 }
             }
@@ -141,7 +141,8 @@ pub(super) fn add(m: &mut Mesh, spec: world::Spec) {
             for leaf in 0..rng.below(3) + 1 {
                 let spot = p + ray(phase + leaf as f32 * GOLD) * scale * rng.range(0.2, 0.75);
                 let (root, up) = terrain::bed_contact(spot.x, spot.z);
-                if up.y < 0.54 || (root.y - p.y).abs() > 0.55 || root.y < 0.2 {
+                if up.y < 0.54 || (root.y - p.y).abs() > 0.55 || root.y < 0.2
+                    || (!cave && crate::island::garrison::sites::street(root)) {
                     continue;
                 }
                 let h = scale * if leaf == 0 { 1. } else { rng.range(0.4, 0.84) };

@@ -7,6 +7,7 @@ use std::f32::consts::{PI, TAU};
 const TERN: f32 = 24.;
 
 fn bird(m: &mut Mesh, centre: Vec3, phase: f32, rate: f32, s: f32) {
+    let first = m.vtx.len();
     let white = vec3(0.99, 0.995, 1.);
     let pearl = vec3(0.83, 0.88, 0.94);
     let ash = vec3(0.52, 0.60, 0.71);
@@ -127,6 +128,7 @@ fn bird(m: &mut Mesh, centre: Vec3, phase: f32, rate: f32, s: f32) {
         section(m, 0.048, -0.258, 0.092, 0.021, white, true);
         section(m, 0.094, -0.342, 0.004, 0.035, white, true);
     }
+    salvage::anchored(m, centre, s * 0.25, "Tern", first);
 }
 
 pub(super) fn build(m: &mut Mesh, i: i32, j: i32) {

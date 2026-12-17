@@ -304,6 +304,68 @@ impl Field {
         // An open clockwork globe hangs over a fully walkable floor.
         self.meridian(f.shift(0., 0., c), s, tint, trim);
         self.choir_wall(f.shift(0., h, r), s, tint, trim, &mut g);
+        self.votive_stair(f, s, tint, trim);
+    }
+
+    // A pair of narrow, solid shelves leads to a recess above one flank
+    // of the choir. Keep it clear of both side entrances and the aisle.
+    fn votive_stair(&mut self, f: Court, s: Site, tint: Vec3, trim: Vec3) {
+        let p = s.plan();
+        let axis = f.shift(p.hand * 4.33, p.throne, p.choir);
+        let mut last = 0.;
+        for (index, (top, lip)) in crate::island::climbing::shelves(s).into_iter().enumerate() {
+            let h = top - last;
+            let panel = axis.shift(0., last, lip);
+            let z = lip + 1.3;
+            // Ashlar joints, a worn bronze edge and two inlaid footing
+            // marks. All trim sits flush enough for the climber to pass.
+            for j in 0..3 {
+                let cy = h * (j as f32 + 0.5) / 3.;
+                self.course(
+                    panel.shift(0., cy, -z * 0.5),
+                    vec3(1.91, h / 3., z),
+                    tint * (0.62 + 0.12 * ((j + index) % 3) as f32),
+                    52.,
+                );
+            }
+            for side in [-1., 1.] {
+                self.course(
+                    panel.shift(side * 0.85, h * 0.5, 0.),
+                    vec3(0.102, h, 0.066),
+                    PATINA,
+                    BRONZE,
+                );
+                for j in 0..3 {
+                    let y = (j as f32 + 0.48) / 3. * h;
+                    let x = side * if j == 1 { 0.28 } else { 0.38 };
+                    self.course(
+                        panel.shift(x, y, 0.),
+                        vec3(0.29, 0.075, 0.079),
+                        GOLD,
+                        BRONZE,
+                    );
+                }
+                self.course(
+                    panel.shift(side * 0.56, h - 0.123, 0.027),
+                    vec3(0.36, 0.055, 0.03),
+                    trim,
+                    LIGHT,
+                );
+                self.course(
+                    panel.shift(side * 0.6, h - 0.008, -0.15),
+                    vec3(0.47, 0.018, 0.083),
+                    trim,
+                    LIGHT,
+                );
+            }
+            self.course(
+                panel.shift(0., h - 0.047, 0.),
+                vec3(1.97, 0.094, 0.082),
+                GOLD,
+                BRONZE,
+            );
+            last = top;
+        }
     }
 
     // Continuous load-bearing slabs below the individual worn pavers.

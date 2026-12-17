@@ -305,7 +305,7 @@ impl Pilot {
                 spec,
                 0,
                 if spec == DEFAULT {
-                    "Moonveil Shoals 31"
+                    "Moonveil Shoals 45"
                 } else {
                     ""
                 },
@@ -381,6 +381,8 @@ impl Pilot {
         self.cam = s.cam;
         if s.settlement.get("v").and_then(|x|x.as_u64()).unwrap_or(0)<2 && s.spec.generator>=10 && !self.cam.sky.locked {self.cam.sky.clock=1;}
         weather::restore(&mut self.cam, s.spec, s.rain, s.weather_clock);
+        self.workshop.sea.fleet.resume(&mut self.cam);
+        if self.workshop.sea.sailing(){self.workshop.open=false;s.drift=false;}
         if s.spec.generator >= 5 && s.updated == 0 && !s.cam.sky.active() {
             self.cam.sky.clock = 1;
         }
@@ -525,6 +527,7 @@ impl Pilot {
         }
     }
     pub(super) fn travel(&mut self, c: Camera) {
+        self.workshop.sea.fleet.clear_helm();
         self.closeup = false;
         self.land_scout = None;
         self.scout = None;

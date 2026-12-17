@@ -206,7 +206,9 @@ pub(super) fn wash(
             }) {
                 continue;
             }
+            let first = m.vtx.len();
             shell(m, p, up, r, kind, &mut g);
+            crate::island::salvage::shell(m, p, r, first);
             if trace && placed == 0 {
                 eprintln!("Wrack {i} {j} {} {} {} {r}", p.x, p.y, p.z);
             }

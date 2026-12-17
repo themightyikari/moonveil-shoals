@@ -186,6 +186,7 @@ pub(super) fn add(m: &mut Mesh, spec: world::Spec) {
                     let (u, v) = isle.local(p);
                     if n.y < 0.89
                         || p.y < 0.61
+                        || spec.generator >= 12 && crate::island::garrison::sites::street(p)
                         || (p.y - terrain::floor(p.x, p.z)).abs() > 0.12
                         || karst::reserved(isle, u, v)
                         || upland::sample(isle, u, v).trail > 0.71

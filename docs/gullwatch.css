@@ -1,0 +1,43 @@
+:root{--lime:#f5ce83;--base:#08161c;--warm:#ffdeac}
+#sea{object-position:55% center}
+.tint{background:linear-gradient(90deg,#021017ed 0%,#06131ea3 33%,#03081708 79%),linear-gradient(0deg,#06161efa,transparent 30%,transparent 70%,#0310199c)}
+.hero h1{font-size:clamp(84px,min(10.2vw,14.5vh),168px)}
+.hero h1 em{color:var(--warm)}
+.hero .kicker i{box-shadow:0 0 16px #ffc477}
+.mast nav{gap:clamp(14px,2vw,32px)}
+.hero p{max-width:27rem}
+.actions a:not(.down){text-shadow:0 2px 7px #061219}
+.tour,.walk,.tides{display:grid;grid-template-columns:2.45fr 1fr;align-items:stretch;border:1px solid var(--line);overflow:hidden;border-radius:18px;background:#0a212a}
+.tour video,.walk img,.boats img,.dock img{display:block;width:100%;height:100%;object-fit:cover}
+.tour video{object-fit:contain;background:#020b11}
+.tour-notes,.story{display:flex;flex-direction:column;justify-content:center;padding:clamp(18px,2.2vw,35px);gap:.85rem}
+.tour h3,.story h3{font-size:clamp(2rem,3.2vw,3rem);margin:0}
+.tour-notes>p{font-size:.88rem}
+.stops button{display:flex;align-items:center;text-align:left;font-size:.91rem;gap:17px;border-top:1px solid var(--line);width:100%;padding:8px 0}
+.stops span{font: .76rem var(--mono);opacity:.8}
+.stops [aria-pressed=true],#directory [aria-pressed=true]{color:var(--lime)}
+.stops [aria-pressed=true]:after{content:'▶';font-size:.7em;margin-left:auto}
+.walk{grid-template-columns:1.95fr 1fr;background:radial-gradient(ellipse at top right,#392a22,#08191f 65%)}
+.walk .story{padding:clamp(22px,3.2vw,54px)}
+.story p{color:#e2d9cc}
+.story div{display:flex;gap:12px;margin-top:1rem}
+.story button{border:1px solid #e7ca9091;border-radius:100%;width:44px;height:44px;font-size:1.3rem}
+.story button:hover,.story button:focus-visible{color:#13191b;background:var(--warm)}
+#directory{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:12px;margin-top:18px}
+#directory button{font-size:.82rem;text-align:left;padding:0;line-height:1.8;color:var(--muted)}
+#directory img{display:block;width:100%;border-radius:7px;aspect-ratio:16/10;object-fit:cover;opacity:.72;margin-bottom:3px}
+#directory button:is(:hover,[aria-pressed=true]) img{outline:2px solid var(--lime);outline-offset:2px;opacity:1}
+.tides{grid-template-columns:2.04fr 1fr;gap:10px;background:none;border:none}
+.dock{position:relative;isolation:isolate;--split:52%;overflow:hidden;border-radius:12px}
+.dock .dark,.dock input{position:absolute;inset:0;width:100%;height:100%}
+.dock .dark{clip-path:inset(0 0 0 var(--split))}
+.dock .divider{position:absolute;inset:0 0 0 var(--split);width:2px;background:#fff}
+.dock .divider:before{content:'‹  ›';white-space:pre;display:grid;place-items:center;position:absolute;top:50%;left:1px;transform:translate(-50%,-50%);border-radius:50%;width:46px;height:46px;background:#092534d9;border:2px solid white;font:25px Georgia}
+.dock input{margin:0;opacity:0;cursor:ew-resize;touch-action:pan-y}
+.dock:focus-within{outline:3px solid var(--lime);outline-offset:-3px}
+.dock span{position:absolute;top:14px;background:#04131ebd;border-radius:24px;padding:5px 14px;font-size:.8rem}
+.dock span:first-of-type{left:14px}.dock span:last-of-type{right:14px}
+.boats{display:grid;gap:10px}.boats a,.boats img{border-radius:12px}
+@media(max-width:1060px){.tour{grid-template-columns:1fr}.stops{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:25px}.tour-notes>p{display:none}#directory{grid-template-columns:repeat(4,1fr)}.walk{grid-template-columns:1.7fr 1fr}.story p{font-size:.95rem}}
+@media(max-width:760px){.tour,.walk,.tides{display:flex;flex-direction:column}.hero h1{font-size:clamp(68px,18vw,112px)}.boats{grid-template-columns:1fr 1fr}.story div{margin:0}.stops{column-gap:12px}.stops button{font-size:.81rem;gap:6px}.stops span{font-size:.63rem}.stops [aria-pressed=true]:after{display:none}.tint{background:linear-gradient(0deg,#03151df7,#03161db3 46%,#04101875)}#directory{gap:10px}#directory button{font-size:.74rem}.actions{gap:16px}.strip>div:first-child{min-width:100px}.strip{gap:10px}}
+.actions .standard,.plain32{border-color:#ffd694ab;color:var(--warm)!important}.actions .standard:hover,.plain32:hover{color:#0a2228!important;background:var(--warm)}

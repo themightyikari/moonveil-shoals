@@ -77,6 +77,28 @@ fn drift(dir:vec3<f32>,range:f32)->f32{
  }
  return motes*select(1.,.42,sparse);
 }
+// Thin shells of snow, advected through the same world-space wind as
+// the grass. Occlude by the scene depth, including the player's shelter.
+fn flurries(dir:vec3<f32>,distance_to_surface:f32,time:f32)->f32 {
+ var amount=0.;
+ for(var layer=0;layer<4;layer++){
+    let k=f32(layer);
+    let d=1.29+1.42*k+.28*k*k;
+    if distance_to_surface<d-.4 {break;}
+    let drift=g.wind.xy*(.48+.11*k)*time+vec2<f32>(.21*sin(.77*time+.8*k),.09*cos(.55*time+k));
+    let p=(g.eye.xyz+dir*d-vec3<f32>(drift.x*.31,-time*(.43+.064*k),drift.y*.31))*(1.68-.22*k);
+    let tile=floor(p);
+    let r=rand(tile.xz+vec2<f32>(4.1,8.4)*tile.y+vec2<f32>(k));
+    let flakeCenter=vec3<f32>(r,fract(9.41*r),fract(51.24*r))*.78+.11;
+    let delta=fract(p)-flakeCenter;
+    let zd=dot(delta,dir);
+    let radius=.014+.015*r+.0032*k;
+    let k2=delta-dir*zd;
+    let edge=1.-smoothstep(radius*.19,radius,dot(k2,k2)/radius);
+    amount+=edge*(1.-smoothstep(.04,.29,abs(zd)))*smoothstep(d-.22,d+.25,distance_to_surface);
+ }
+ return min(1.,amount);
+}
 fn rain(p:vec2<f32>,t:f32)->f32{
  var result=0.;
  for(var i=0;i<3;i++){
@@ -291,6 +313,7 @@ fn hearth_volume(ray:vec3<f32>,limit:f32,background:vec3<f32>,grain:f32)->vec3<f
     for(var j=0u;j<8u;j++){
         let lamp=g.hearth[j];
         if lamp.w==0.{break;}
+        if lamp.w>2.{continue;} // sealed glowpot, no hot plume
         let forge=lamp.w<0.;
         let power=abs(lamp.w);
         let q=g.eye.xyz-lamp.xyz;
@@ -498,13 +521,18 @@ fn hearth_volume(ray:vec3<f32>,limit:f32,background:vec3<f32>,grain:f32)->vec3<f
  if wet<.99 && g.hearth[0].w!=0.{
    c=mix(c,hearth_volume(dir,z/max(.08,dot(dir,g.gaze.xyz)),c,rot),1.-wet);
  }
+ let frost=smoothstep(11.2,16.8,g.eye.y);
+ if frost>.001 && wet<.1 {
+   let flakes=flurries(dir,z/max(.19,dot(dir,g.gaze.xyz)),t);
+   c=mix(c,vec3<f32>(.79,.9,1.)*(.38+.62*g.sun.w),frost*flakes*(.56+.39*storm));
+ }
  if wet<.99 && storm>.001 {
    let q=vec2<f32>(frag.x/ g.viewport.y-.21*uv.y,uv.y);
    let overhang=1.-smoothstep(2.,9.,length((g.eye.xz-vec2<f32>(52.,8.))*vec2<f32>(1.3,.84)));
    let sheltered=select(overhang,.13*g.squall.z,g.solar.w>.5);
    var streaks=0.;
    if(g.ocean.y>.5){streaks=shower(vec2<f32>(frag.x/g.viewport.y,uv.y),t);}else{streaks=rain(q,t);}
-   let drops=streaks*storm*(1.-wet)*(1.-sheltered)*smoothstep(.19,1.1,z);
+   let drops=streaks*(1.-frost)*storm*(1.-wet)*(1.-sheltered)*smoothstep(.19,1.1,z);
    let glowRain=mix(1.,.32+.69*g.sun.w+.36*sky_flash(),g.solar.w);
    c+=vec3<f32>(.38,.47,.52)*drops*glowRain;
  }

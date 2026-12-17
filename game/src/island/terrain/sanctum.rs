@@ -537,6 +537,7 @@ mod tests {
             kind: 0,
         };
         let mut field = Field {
+            boroughs:Vec::new(),
             geo: Geology::new(405, 11, 1),
             digest: std::sync::OnceLock::new(),
             edits: std::sync::OnceLock::new(),

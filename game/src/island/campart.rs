@@ -154,9 +154,9 @@ fn frame(dir: Vec3) -> (Vec3, Vec3) {
     let a = dir.cross(u).normalize();
     (a, dir.cross(a))
 }
-struct Art<'a> {
-    m: &'a mut Mesh,
-    fine: bool,
+pub(super) struct Art<'a> {
+    pub(super) m: &'a mut Mesh,
+    pub(super) fine: bool,
 }
 impl Art<'_> {
     fn n(&self, f: u32, coarse: u32) -> u32 {
@@ -176,7 +176,7 @@ impl Art<'_> {
         });
         idx
     }
-    fn face(&mut self, pts: [Vec3; 4], dye: Vec3, mat: f32) {
+    pub(super) fn face(&mut self, pts: [Vec3; 4], dye: Vec3, mat: f32) {
         let [a, b, c, d] = pts;
         let long = (b - a).normalize();
         let normal = long.cross(d - a).normalize();
@@ -195,12 +195,12 @@ impl Art<'_> {
         }
         self.m.quad(first, first + 1, first + 2, first + 3);
     }
-    fn sheet(&mut self, q: [Vec3; 4], dye: Vec3, mat: f32) {
+    pub(super) fn sheet(&mut self, q: [Vec3; 4], dye: Vec3, mat: f32) {
         self.face(q, dye, mat);
         self.face([q[3], q[2], q[1], q[0]], dye * 0.91, mat)
     }
     // Chamfered milled board. Grain always follows its long axis.
-    fn beam(&mut self, a: Vec3, b: Vec3, width: f32, height: f32, dye: Vec3) {
+    pub(super) fn beam(&mut self, a: Vec3, b: Vec3, width: f32, height: f32, dye: Vec3) {
         let axis = (b - a).normalize();
         let (x, y) = frame(axis);
         let (w, h) = (width * 0.5, height * 0.5);
@@ -237,12 +237,12 @@ impl Art<'_> {
             }
         }
     }
-    fn board(&mut self, p: Vec3, len: f32, depth: f32, thick: f32, dye: Vec3) {
+    pub(super) fn board(&mut self, p: Vec3, len: f32, depth: f32, thick: f32, dye: Vec3) {
         self.beam(p - X * (len * 0.5), p + X * (len * 0.5), depth, thick, dye)
     }
     // A revolved profile is a list of axial positions and radii. The last
     // section can turn back on itself, forming a lip or hollow vessel.
-    fn lathe(
+    pub(super) fn lathe(
         &mut self,
         p: Vec3,
         d: Vec3,
@@ -300,10 +300,10 @@ impl Art<'_> {
         }
         debug_assert!(self.m.vtx.len() > first as usize)
     }
-    fn vessel(&mut self, p: Vec3, profile: &[(f32, f32)], col: Vec3, mat: f32) {
+    pub(super) fn vessel(&mut self, p: Vec3, profile: &[(f32, f32)], col: Vec3, mat: f32) {
         self.lathe(p, Y, profile, self.n(20, 10), col, mat, true)
     }
-    fn rod(&mut self, a: Vec3, b: Vec3, r: f32, col: Vec3, mat: f32) {
+    pub(super) fn rod(&mut self, a: Vec3, b: Vec3, r: f32, col: Vec3, mat: f32) {
         let len = a.distance(b);
         if len < 0.0001 {
             return;
@@ -332,7 +332,7 @@ impl Art<'_> {
     fn iron(&mut self, a: Vec3, b: Vec3, r: f32) {
         self.rod(a, b, r, IRON, METAL)
     }
-    fn bead(&mut self, p: Vec3, d: Vec3, len: f32, r: f32, col: Vec3, mat: f32) {
+    pub(super) fn bead(&mut self, p: Vec3, d: Vec3, len: f32, r: f32, col: Vec3, mat: f32) {
         self.lathe(
             p,
             d,
@@ -350,7 +350,7 @@ impl Art<'_> {
             true,
         )
     }
-    fn hoop(&mut self, p: Vec3, axis: Vec3, r: f32, thick: f32, dye: Vec3, mat: f32) {
+    pub(super) fn hoop(&mut self, p: Vec3, axis: Vec3, r: f32, thick: f32, dye: Vec3, mat: f32) {
         let (u, w) = frame(axis);
         let rows = self.n(18, 9);
         let sides = self.n(6, 4);

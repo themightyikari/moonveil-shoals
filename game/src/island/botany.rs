@@ -13,6 +13,8 @@ mod wayside;
 mod scans;
 pub(super) use forest::seabed_light;
 mod water;
+mod recruits;
+pub(super) use recruits::{recruits_tip, regrowth};
 use crate::util::Rng;
 use glam::{vec3, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -313,6 +315,8 @@ fn palm(m: &mut Mesh, p: Vec3, h: f32, lean: Vec3, g: &mut Rng) {
 fn palm_mesh(m: &mut Mesh, p: Vec3, h: f32, lean: Vec3, g: &mut Rng) {
     if crate::island::temples::reserved(p)
         || crate::island::temples::reserved(p + lean * h)
+        || crate::island::garrison::sites::street(p)
+        || crate::island::garrison::sites::street(p + lean * h)
         || crate::island::littoral::sample(p,1.).is_some_and(|b| b.scrub < 0.36)
         || ecology::reserved(p + Y * h * 0.45, h * 0.74)
     {
@@ -420,7 +424,7 @@ fn palm_mesh(m: &mut Mesh, p: Vec3, h: f32, lean: Vec3, g: &mut Rng) {
 
 // Wind-sheared pandanus and bird's nest ferns, mixed with red bracts.
 fn tuft(m: &mut Mesh, p: Vec3, r: f32, g: &mut Rng) {
-    if crate::island::temples::reserved(p) || crate::island::littoral::sample(p,1.).is_some() || ecology::reserved(p, r * 1.28) {
+    if crate::island::temples::reserved(p) || crate::island::garrison::sites::street(p) || crate::island::littoral::sample(p,1.).is_some() || ecology::reserved(p, r * 1.28) {
         return;
     }
     let start = g.f32() * TAU;
@@ -497,7 +501,7 @@ fn island_strand(seed: u64, p: Vec3) -> bool {
 // A pandanus in the gap beneath two palms. Aerial roots find their own
 // points on the dry bank while the forked stem leans out toward the sun.
 fn screw_pine(m: &mut Mesh, p: Vec3, d: Vec3, h: f32, g: &mut Rng) {
-    if crate::island::temples::reserved(p) || crate::island::littoral::sample(p,1.).is_some() || ecology::reserved(p + Y * h * 0.43, h) {
+    if crate::island::temples::reserved(p) || crate::island::garrison::sites::street(p) || crate::island::littoral::sample(p,1.).is_some() || ecology::reserved(p + Y * h * 0.43, h) {
         return;
     }
     let phase = g.f32() * TAU;
@@ -761,6 +765,7 @@ fn kelp(m: &mut Mesh, p: Vec3, h: f32, g: &mut Rng) {
     if ecology::reserved(p + Y * h * 0.5, h * 0.59 + 0.6) {
         return;
     }
+    let first = m.vtx.len();
     let modern = world::active().generator > 1;
     let angle = g.f32() * TAU;
     let s = ray(angle);
@@ -833,6 +838,7 @@ fn kelp(m: &mut Mesh, p: Vec3, h: f32, g: &mut Rng) {
             3,
         );
     }
+    super::salvage::kelp(m, p, [path(0.5), path(1.)], 1.07, first);
 }
 fn grass(m: &mut Mesh, p: Vec3, r: f32, g: &mut Rng) {
     if ecology::reserved(p, r * 1.36) {
@@ -1117,6 +1123,7 @@ fn garden(m: &mut Mesh, center: Vec3, count: usize, scale: f32, cave: bool, g: &
 
 // Shells are aligned to the slope, so their ridges stay visible in the wash.
 fn scallop(m: &mut Mesh, p: Vec3, r: f32, a: f32, g: &mut Rng) {
+    let first = m.vtx.len();
     let d = ray(a);
     let side = ray(a + FRAC_PI_2);
     let incline = |v: Vec3| {
@@ -1158,6 +1165,7 @@ fn scallop(m: &mut Mesh, p: Vec3, r: f32, a: f32, g: &mut Rng) {
             }
         }
     }
+    super::salvage::shell(m, p, r, first);
 }
 
 fn tide_line(m: &mut Mesh, g: &mut Rng) {
@@ -1593,6 +1601,7 @@ fn bull_kelp(m: &mut Mesh, g: &mut Rng) {
                     + bend * ((t * 6.4 + phase).sin() - phase.sin()) * 0.54
             };
             let c = rgb([0x99ab40, 0x89a634, 0xb58329, 0x7ab055, 0x439574][g.below(5)]);
+            let first = m.vtx.len();
             let blade_color = c.lerp(rgb(0xfad862), 0.52);
             pipe(
                 m,
@@ -1682,6 +1691,7 @@ fn bull_kelp(m: &mut Mesh, g: &mut Rng) {
                     }
                 }
             }
+            super::salvage::kelp(m, p, [trail(0.5), crown], 1.25, first);
         }
     }
 }

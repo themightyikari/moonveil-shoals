@@ -2,6 +2,20 @@
 //! cast shadows. A pending placement is deliberately absent from that pass.
 use super::*;
 impl Render {
+    pub(in crate::island) fn refresh_towns(&mut self,eye:Vec3){
+        let list=crate::island::borough::visible(eye);
+        self.borough_draws.retain(|k,_|list.iter().any(|(i,_)|i==k));
+        for (i,rev) in list {
+            if self.borough_draws.get(&i).is_some_and(|(r,_)|*r==rev){continue}
+            let mut mesh=Mesh::default();
+            crate::island::borough::scene(&mut mesh,i,rev%4);
+            self.borough_draws.remove(&i);
+            if !mesh.idx.is_empty(){
+                self.borough_draws.insert(i,(rev,Draw::resident(&self.gpu.device,&mut mesh)));
+            }
+            self.shadow_day=-1.;
+        }
+    }
     pub(in crate::island) fn sync_site(&mut self, rebuild: bool) {
         let d = &self.gpu.device;
         let q = &self.gpu.queue;
@@ -16,16 +30,23 @@ impl Render {
                 changed = true;
             }
         }
+        let refit = changed && crate::island::routes::recheck();
         if world::active().generator >= 7
             && self.objects.len() >= 2
             && logging::flush(d, q, &self.objects[1].vb, &mut self.blocks)
         {
             changed = true;
         }
-        if rebuild {
+        let towns = world::active().generator >= 10;
+        if rebuild || refit || (towns && self.buildings.is_none()) {
             let mut m = Mesh::default();
             construction::draw(&mut m);
-            self.buildings = (!m.idx.is_empty()).then(|| Draw::new(d, &m.vtx, &m.idx));
+            crate::island::furnish::scene(&mut m);
+            crate::island::routes::draw(&mut m);
+            if towns {
+                crate::island::garrison::sites::streetscape(&mut m);
+            }
+            self.buildings = (!m.idx.is_empty()).then(|| Draw::resident(d, &mut m));
         }
         if changed && self.objects.len() >= 2 {
             logging::soil(d, q, &self.objects[1].vb);

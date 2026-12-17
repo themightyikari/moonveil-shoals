@@ -10,7 +10,7 @@ fn learned_caution(p:vec3<f32>,reach:f32)->f32 {
     let record=g.habits[k];
     let delta=p-record.xyz;
     let dist=dot(delta,delta);
-    if dist<nearest && abs(record.w)>.00001{nearest=dist;attention=record.w;}
+    if dist<nearest && abs(record.w)>.00001 && record.w<8.{nearest=dist;attention=record.w;}
  }
  return attention;
 }
@@ -80,7 +80,42 @@ fn benthos(v:Model,p:vec3<f32>)->vec3<f32>{
      alarm=max(alarm,smoothstep(.15,.39,q.w)*(1.-smoothstep(.32+q.w,1.34+q.w*2.+.64*max(0.,recall),dst)));
    }
  }
- let scuttle=mix(clamp(-.51+1.08*urge+backing,-.636,.636),-.655,alarm);
+ // Only the near, reacting animals carry a short-lived stance record.
+ // The CPU freezes aim for the last part of the wind-up, so a diver
+ // passing the claw will actually see it close on the previous bearing.
+ var scuttle=mix(clamp(-.51+1.08*urge+backing,-.636,.636),-.655,alarm);
+ var angle=.0;
+ var brace=.0;
+ var snap=.0;
+ var recoil=.0;
+ if g.habits[19].w>=8. && distance(root,g.eye.xyz)<17. {
+   for(var j=14u;j<20u;j++){
+     let entry=g.habits[j];
+     if entry.w<8. || distance(root,entry.xyz)>.055 {continue;}
+     let code=entry.w-8.;
+     let bin=floor(code*.125);
+     let stage=floor(code)-bin*8.;
+     let progress=fract(code);
+     var turn=.0;
+     if stage==0.{
+       recoil=sin(progress*3.14159265);
+       scuttle=mix(scuttle,-.55,recoil);
+     }else if stage==1.{
+       turn=smoothstep(.0,.59,progress);
+       brace=smoothstep(.0,.7,progress);
+     }else if stage==2.{
+       turn=1.;
+       brace=1.-smoothstep(.0,.37,progress);
+       snap=crab_window(.0,.15,.37,1.,progress);
+     }else if stage==3.{
+       turn=1.-smoothstep(.12,.85,progress);
+     }else{
+       scuttle=mix(scuttle,-.62,crab_window(.0,.24,.55,1.,progress));
+     }
+     angle=(bin-32.)*.09817477*turn;
+     scuttle*=1.-turn;
+   }
+ }
  let pace=clamp(1.-abs(scuttle)*1.67,.08,1.);
  let long_body=species==0. || species==4. || species==6.;
  let stride=array<f32,7>(21.1,17.8,19.8,18.2,20.7,21.5,17.5)[u32(species)];
@@ -93,6 +128,7 @@ fn benthos(v:Model,p:vec3<f32>)->vec3<f32>{
  let forward=normalize(cross(axis,vec3<f32>(0.,1.,0.))+vec3<f32>(.00001,0.,0.));
  let lift=cross(forward,axis)*size;
  var offset=travel*scuttle;
+ offset+=forward*size*(.29*snap-.17*recoil-.085*brace)+lift*(.11*brace-.063*recoil);
  if tag==1. || tag==2. {
    let step=progress+select(0.,3.14159,tag==2.);
    let swing=max(.0,-cos(step));
@@ -107,6 +143,7 @@ fn benthos(v:Model,p:vec3<f32>)->vec3<f32>{
    let display=clamp(signal+alarm,0.,1.);
    let rise=mix(.016+(.022+.075*feed)*scoop,.097+.021*wave,display);
    offset+=reach*(lift*rise+travel*(s*.044*cos(phase+t*1.13+s)));
+   offset+=reach*(lift*(.29*brace+.072*snap)+forward*size*(.28*snap-.076*brace)+travel*s*(.13*brace-.097*snap));
    if tag==8. {
      let tug=smoothstep(.15,.54,scuttle)*smoothstep(.17,.95,feed);
      let fold=lift*.022*sin(t*3.07+phase+s);
@@ -116,6 +153,7 @@ fn benthos(v:Model,p:vec3<f32>)->vec3<f32>{
      let bite=smoothstep(.29,.84,feed)*max(0.,-scoop);
      let open=select(.028,.018,species==4.);
      offset+=lift*w*(open+.024*wave-.032*bite+.015*signal);
+     offset+=lift*w*(.094*brace-.026*snap);
    }
  }else if tag==4. {
    let probe=select(1.77,2.32,species==4.);
@@ -130,6 +168,14 @@ fn benthos(v:Model,p:vec3<f32>)->vec3<f32>{
    let curl=alarm*w*w;
    offset+=w*(lift*.034*(1.+sin(wave))+travel*.037*sin(t*2.1+phase-w));
    offset+=curl*(lift*.082+forward*size*.058);
+ }
+ if abs(angle)>.0001 {
+    let q=p+offset-root;
+    let x=dot(q,axis);
+    let z=dot(q,forward);
+    let sn=sin(angle);
+    let cs=cos(angle)-1.;
+    offset+=axis*(x*cs+z*sn)+forward*(z*cs-x*sn);
  }
  return offset;
 }

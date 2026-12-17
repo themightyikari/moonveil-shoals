@@ -37,7 +37,7 @@ pub enum Tool {
 // its collision bins. The last strike empties the range in CPU and GPU.
 pub(super) struct Block {
     pub(super) first_face: u32,
-    last_face: u32,
+    pub(super) last_face: u32,
     vertices: std::ops::Range<u32>,
     foot: f32,
     hits: u8,
@@ -323,17 +323,39 @@ pub fn aim(eye: Vec3, dir: Vec3) -> Result<Vec3, &'static str> {
 pub fn pick_target(eye: Vec3, dir: Vec3) -> Result<Vec3, &'static str> {
     trace(eye, dir, true)
 }
-fn trace(eye: Vec3, dir: Vec3, pick: bool) -> Result<Vec3, &'static str> {
-    let miss = if pick {
-        "Aim at weathered rock or exposed bedrock"
-    } else {
-        "Aim down at exposed soil within 8 m"
-    };
-    let dir = dir.try_normalize().ok_or(miss)?;
-    if !eye.is_finite() || !dir.is_finite() {
-        return Err(miss);
+/// First visible physical surface, including non-diggable cave floors.
+/// A planner must aim below the vault rather than at the highest elevation.
+pub(in crate::island) fn first_surface(eye: Vec3, dir: Vec3) -> Option<Vec3> {
+    let dir = dir.try_normalize()?;
+    if !eye.is_finite() {
+        return None;
+    }
+    if eye.x.abs().max(eye.z.abs()) + REACH >= 256. {
+        // Streamed terrain need not have triangles in the resident bins.
+        let mut prev = 0.;
+        for i in 1..=48 {
+            let mut t = i as f32 * (REACH / 48.);
+            let p = eye + dir * t;
+            if super::walking_height(p) >= p.y {
+                for _ in 0..7 {
+                    let mid = (prev + t) * 0.5;
+                    let q = eye + dir * mid;
+                    if super::walking_height(q) >= q.y {
+                        t = mid;
+                    } else {
+                        prev = mid;
+                    }
+                }
+                return Some(eye + dir * t);
+            }
+            prev = t;
+        }
+        return None;
     }
     let s = field();
+    closest_face(&s, eye, dir).map(|(t, _)| eye + dir * t)
+}
+fn closest_face(s: &Field, eye: Vec3, dir: Vec3) -> Option<(f32, u32)> {
     let end = eye + dir * REACH;
     let lo = eye.min(end);
     let hi = eye.max(end);
@@ -351,7 +373,20 @@ fn trace(eye: Vec3, dir: Vec3, pick: bool) -> Result<Vec3, &'static str> {
             }
         }
     }
-    let face = picked.ok_or(miss)?;
+    picked.map(|face| (nearest, face))
+}
+fn trace(eye: Vec3, dir: Vec3, pick: bool) -> Result<Vec3, &'static str> {
+    let miss = if pick {
+        "Aim at weathered rock or exposed bedrock"
+    } else {
+        "Aim down at exposed soil within 8 m"
+    };
+    let dir = dir.try_normalize().ok_or(miss)?;
+    if !eye.is_finite() || !dir.is_finite() {
+        return Err(miss);
+    }
+    let s = field();
+    let (nearest, face) = closest_face(&s, eye, dir).ok_or(miss)?;
     let p = eye + dir * nearest;
     if p.x.abs().max(p.z.abs()) >= LIMIT || p.y < FLOOR - 0.01 {
         return Err(miss);

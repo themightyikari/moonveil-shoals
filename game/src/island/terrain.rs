@@ -34,7 +34,10 @@ struct Point {
     mat: f32,
     ao: f32,
 }
+mod townsites;
+pub(super) use townsites::{districts,District};
 struct Field {
+    boroughs:Vec<District>,
     v: Vec<Point>,
     t: Vec<[u32; 3]>,
     bins: Vec<Vec<u32>>,
@@ -332,14 +335,14 @@ fn shelf_vertex(mesh: &mut Mesh, geo: &Field, i: usize, v: &Point) -> u32 {
     if geo.geo.generator >= 7 && i < geo.shelf_vertices && v.p.y > -0.1 {
         if let Some(m) = atoll::near(geo.geo.seed, v.p.x, v.p.z) {
             let (u, w) = m.local(v.p);
-            let habitat = upland::sample(m, u, w);
+            let (cover, habitat) = upland::cover(m, u, w);
             let open = 1. - karst::shelter(m, u, w, v.p.y + 1.);
             // The same patch of earth continues under its plants, including
             // the ground seen through canopy gaps. Interpolate colour
             // over the actual mesh to avoid hard habitat boundaries.
             if geo.geo.generator >= 9 && v.p.y > 0.18 && open > 0.05 {
                 use upland::Kind::*;
-                let stain: u32 = match upland::zone(m, u, w).kind {
+                let stain: u32 = match cover {
                     CloudForest => 0x53602e,
                     FernGully => 0x597739,
                     OrchidWood => 0x765332,
@@ -361,6 +364,19 @@ fn shelf_vertex(mesh: &mut Mesh, geo: &Field, i: usize, v: &Point) -> u32 {
                     ((stain >> 8) & 255) as f32,
                     (stain & 255) as f32,
                 ) / 255.;
+                let c = if geo.geo.generator>=11 {
+                    use upland::Province;
+                    let pigment = match upland::province_at(m,u,w,v.p.y) {
+                        Province::DarkForest=>vec3(0.16,0.235,0.093),
+                        Province::Swamp=>vec3(0.21,0.23,0.107),
+                        Province::Grassland=>vec3(0.57,0.66,0.22),
+                        Province::Plains=>vec3(0.8,0.59,0.26),
+                        Province::Meadow=>vec3(0.329,0.609,0.198),
+                        Province::Snow=>vec3(0.68,0.79,0.88),
+                        Province::Coast=>vec3(0.91,0.79,0.58),
+                    };
+                    c.lerp(pigment,0.56)
+                } else { c };
                 mesh.vtx[id as usize].col = v
                     .color
                     .lerp(c, open * ramp(0.18, 1.48, v.p.y) * ramp(0.36, 0.87, v.n.y))
@@ -378,6 +394,13 @@ fn shelf_vertex(mesh: &mut Mesh, geo: &Field, i: usize, v: &Point) -> u32 {
         if let Some(beach) = geo.littoral.sample(v.p, v.n.y) {
             beach.apply(&mut mesh.vtx[id as usize].motion);
         }
+    }
+    // A path can continue across an exposed cave roof. The height test
+    // in trail_wear keeps the colour off the floor underneath it.
+    if geo.geo.generator >= 12 && v.mat < 3.5 && v.p.y > 0. && v.n.y > 0.55 {
+        let wear = super::garrison::sites::trail_wear(v.p);
+        let mask = &mut mesh.vtx[id as usize].motion[2];
+        *mask = mask.max(wear);
     }
     id
 }
@@ -440,14 +463,50 @@ pub(super) fn branch_contact(site: super::temples::Site, p: Vec3) {
     }
 }
 pub(super) fn walking_height(p: Vec3) -> f32 {
-    let s = field();
+    trail_height(&field(),p,false).0
+}
+
+// Structures take their datum from the underlying trail. Boots and IK must
+// instead land on a reachable rock face, even after a player chips it down.
+// The highest point of a column is unsafe inside caves and below overhangs.
+pub(super) fn footing(p:Vec3)->f32{
+    step_surface(p).0
+}
+pub(super) fn step_surface(p:Vec3)->(f32,f32){
+    trail_height(&field(),p,true)
+}
+// Inspection path only. Start with the highest small crown on a quarried
+// boulder. Larger shelves are useful when the dry talus has been mined.
+pub(super) fn ledges()->Vec<Vec3>{
+    let s=field();
+    let mut list=Vec::new();
+    for b in &s.quarry{
+        let mut best=None;
+        for i in b.first_face..b.last_face{
+            let [a,b,c]=s.xyz(i);
+            let q=(a+b+c)/3.;
+            if q.y>0.48 && (b-a).cross(c-a).normalize_or_zero().y>0.75 && best.is_none_or(|old:Vec3|q.y>old.y){
+                best=Some(q)
+            }
+        }
+        if let Some(q)=best {list.push(q);}
+    }
+    for i in (s.rock_start..s.t.len()as u32).step_by(11){
+        let [a,b,c]=s.xyz(i);
+        let q=(a+b+c)/3.;
+        if q.y>0.48 && (b-a).cross(c-a).normalize_or_zero().y>0.85{list.push(q)}
+    }
+    list
+}
+fn trail_height(s:&Field,p:Vec3,rocks:bool)->(f32,f32){
     let (x, z) = (p.x, p.z);
     if s.geo.generator < 7 || x.abs().max(z.abs()) >= ocean::EDGE {
-        return s.sample(x, z, s.rock_start);
+        return (s.sample(x, z, s.rock_start),1.);
     }
     let mut best = s.sample(x, z, s.ground_end);
+    let mut normal=1.;
     for &i in &s.bins[bin(z) * N + bin(x)] {
-        if i >= s.rock_start {
+        if i >= s.rock_start && !rocks {
             break;
         }
         if i < s.ground_end {
@@ -467,12 +526,13 @@ pub(super) fn walking_height(p: Vec3) -> f32 {
         let g = (z * u.x - x * u.z) / det;
         if f >= -0.00002 && g >= -0.00002 && f + g <= 1.00002 {
             let y = a.y + f * u.y + g * v.y;
-            if y <= p.y {
-                best = best.max(y)
+            if y <= p.y && y>best {
+                best=y;
+                normal=if i>=s.rock_start{u.cross(v).normalize_or_zero().y}else{1.};
             }
         }
     }
-    best
+    (best,normal)
 }
 pub fn floor(x: f32, z: f32) -> f32 {
     let s = field();
@@ -568,6 +628,26 @@ pub fn visit_faces(i: i32, j: i32, mut visit: impl FnMut([Vec3; 3], Vec3)) {
                 if bin(p.x) == bx && bin(p.z) == bz {
                     visit([a, b, c], (b - a).cross(c - a).normalize_or_zero());
                 }
+            }
+        }
+    }
+}
+
+// Small, current set of steep faces for the mineral grips. Use the
+// resident contact mesh so digging away a rock removes its seam too.
+pub(super) fn handholds(eye:Vec3, mut visit:impl FnMut([Vec3;3], Vec3)){
+    if eye.x.abs().max(eye.z.abs())>260. || eye.y< -0.5{return}
+    let f=field();
+    for j in bin(eye.z-7.)..=bin(eye.z+7.){
+        for i in bin(eye.x-7.)..=bin(eye.x+7.){
+            for &id in &f.bins[j*N+i]{
+                let [a,b,c]=f.xyz(id);
+                let p=(a+b+c)/3.;
+                if p.y<1.1 || bin(p.z)!=j || bin(p.x)!=i || p.distance_squared(eye)>49.{continue}
+                let raw=(b-a).cross(c-a);
+                if raw.y*raw.y>0.34*raw.length_squared() || raw.dot(eye-p)<=0.{continue}
+                if f.necropolis.iter().any(|s| s.guard(p)){continue}
+                visit([a,b,c],raw.normalize_or_zero())
             }
         }
     }
@@ -892,6 +972,7 @@ pub fn preview(seed: u64, generator: u32, relief: u32, x: f32, z: f32) -> f32 {
     struct Chart {
         geo: Geology,
         sites: Arc<[super::temples::Site]>,
+        districts: Vec<District>,
     }
     thread_local! {
         static LAST:std::cell::RefCell<Option<Chart>>=const {std::cell::RefCell::new(None)};
@@ -905,25 +986,31 @@ pub fn preview(seed: u64, generator: u32, relief: u32, x: f32, z: f32) -> f32 {
             let installed = WORLD.try_read().ok().and_then(|guard| {
                 let f = guard.as_ref()?;
                 ((f.geo.seed, f.geo.generator, f.geo.relief) == (seed, generator, relief))
-                    .then(|| f.necropolis.clone())
+                    .then(||(f.necropolis.clone(),f.boroughs.clone()))
             });
-            let sites = installed.unwrap_or_else(|| {
+            let (sites,districts) = installed.unwrap_or_else(|| {
+                if generator>=12 {
+                    // The unvisited seed needs the same cave exclusions and
+                    // graded platforms as a world loaded for play.
+                    let f=Field::prepared(Geology::new(seed,generator,relief));
+                    return (f.necropolis,f.boroughs)
+                }
                 if generator < 11 {
-                    return Arc::from([]);
+                    return (Arc::from([]),vec![]);
                 }
                 let axis = Field::shelf_axis(generator);
                 let snap = |x: f32| axis[axis.partition_point(|v| *v < x).min(axis.len() - 1)];
-                super::temples::plans(seed, generator, |p| ground(&geo, snap(p.x), snap(p.z)))
-                    .into()
+                (super::temples::plans(seed, generator, |p| ground(&geo, snap(p.x), snap(p.z)))
+                    .into(),vec![])
             });
-            *value = Some(Chart { geo, sites });
+            *value = Some(Chart { geo, sites, districts });
         }
         let chart = value.as_ref().unwrap();
         let mut p = vec3(x, ground(&chart.geo, x, z), z);
         for site in chart.sites.iter() {
             p = super::temples::bed(*site, p)
         }
-        p.y
+        townsites::graded(p,&chart.districts,&chart.sites)
     })
 }
 
@@ -1048,9 +1135,30 @@ impl Field {
 }
 
 impl Field {
-    fn new(geo: Geology) -> Self {
+    // During Field::new the world write lock is held. Test the terraces
+    // already chosen on this field, never the global terrain accessor.
+    fn overlaps_town(&self, p: Vec3, half: Vec3) -> bool {
+        self.boroughs.iter().any(|d| {
+            let delta = (p - d.p).abs();
+            if delta.x <= d.rx + half.x && delta.z <= d.rz + half.z {
+                return true;
+            }
+            // Leave the space immediately outside the castle gate open. The road
+            // survey runs later, after the high stone arches become collidable.
+            if d.kind != 0 { return false; }
+            let f = [Vec3::Z, Vec3::X, -Vec3::Z, -Vec3::X][d.turn as usize];
+            let ahead = f.abs();
+            let outward = ahead.x * d.rx + ahead.z * d.rz;
+            let gate = d.p + f * (outward + 4.);
+            let q = (p - gate).abs();
+            q.x <= half.x + 2.4 + ahead.x * 1.6 && q.z <= half.z + 2.4 + ahead.z * 1.6
+        })
+    }
+
+    fn prepared(geo: Geology) -> Self {
         let mut s = Self {
             geo,
+            boroughs:Vec::new(),
             digest: std::sync::OnceLock::new(),
             open_walls: 0..0,
             drip_roots: Vec::new(),
@@ -1076,6 +1184,14 @@ impl Field {
         }
         if s.geo.generator >= 11 {
             s.temple_complexes();
+            if s.geo.generator>=12 {s.prepare_districts();}
+        }
+        s
+    }
+    fn new(geo: Geology) -> Self {
+        let mut s=Self::prepared(geo);
+        let shelf_count=s.shelf_vertices;
+        if s.geo.generator>=11 {
             // Trace the shore on the excavated shelf. A ceiling or temple
             // interrupts the beach without altering the floor or collision.
             let heights: Vec<_> = s.v[..shelf_count]
@@ -1494,6 +1610,9 @@ impl Field {
     // Rings along the arch's span. A closed volume spans the sides of the
     // cut, leaving a through passage. Both ends are buried in the shelf.
     fn bridge(&mut self, sea: bool) {
+        if sea && self.overlaps_town(vec3(52., 0., 8.), vec3(16.5, 0., 8.)) {
+            return;
+        }
         let base = self.v.len() as u32;
         let rows = 128;
         let cols = 160;
@@ -1855,6 +1974,9 @@ impl Field {
     }
 
     fn stone(&mut self, center: Vec3, radius: Vec3, rng: &mut Rng) {
+        if self.overlaps_town(center, Vec3::splat(radius.max_element() * 1.65 + 0.7)) {
+            return;
+        }
         if !self.geo.legacy() {
             let x = center.x;
             let z = center.z;

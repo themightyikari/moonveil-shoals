@@ -101,7 +101,7 @@ function playFrom(t){
  movie.currentTime=t
  movie.play().catch(()=>{})
 }
-byId('watch').onclick=()=>playFrom(0)
+byId('watch').onclick=()=>byId('tour').play().catch(()=>{})
 chapters.forEach(b=>b.onclick=()=>playFrom(Number(b.dataset.sec)))
 function markChapter(){chapters.forEach((b,n)=>b.setAttribute('aria-pressed',Number(b.dataset.sec)<=movie.currentTime&&(!chapters[n+1]||Number(chapters[n+1].dataset.sec)>movie.currentTime)))}
 movie.ontimeupdate=markChapter
@@ -124,8 +124,7 @@ motion.onchange=()=>{enabled=!motion.matches;update()}
 document.addEventListener('visibilitychange',update)
 new IntersectionObserver(entries=>{visible=entries[0].isIntersecting;update()}).observe(reel)
 reel.ontimeupdate=()=>{
- const t=reel.currentTime-9
- const area=t<5?4:t<9?0:t<13?1:t<17?2:5
- byId('place').textContent=t<0?'Island shore':sites[area][1]
- document.querySelector('.bar div').style.width=(100*reel.currentTime/30)+'%'
+ const labels=['Gullwatch','Spice market','Vent field','Reef shelf','Above the headland']
+ byId('place').textContent=labels[Math.min(4,Math.floor(reel.currentTime/4))]
+ document.querySelector('.bar div').style.width=(100*reel.currentTime/20)+'%'
 }

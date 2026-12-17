@@ -1,0 +1,50 @@
+[
+  {
+    "model": 0,
+    "pack": "Creatures_And_Bosses_Part2",
+    "source": "creature_frontier_brigand_raider.glb",
+    "sha256": "7e7c25bf844fa19c47a731b1c325b687cec8ec57d605f1b33ddbc99b904b5406"
+  },
+  {
+    "model": 1,
+    "pack": "Creatures_And_Bosses_Part2",
+    "source": "creature_desert_dune_scorpion.glb",
+    "sha256": "1b23740010b961be223afceddb14fac91af44a5fdbd131044dca9fc33f17c979"
+  },
+  {
+    "model": 2,
+    "pack": "Creatures_And_Bosses_Part2",
+    "source": "creature_jungle_sabertooth.glb",
+    "sha256": "0fd22a6b04df1e6d36aa9eb54e94077cfaf3611292c8211af12c91908136123b"
+  },
+  {
+    "model": 3,
+    "pack": "Creatures_And_Bosses_Part2",
+    "source": "creature_mossback_stone_golem.glb",
+    "sha256": "aa37c44f98386b5fc84b35df132ca4ca2fa24c97d3dbfaaa590e86b413806d70"
+  },
+  {
+    "model": 4,
+    "pack": "Creatures_And_Bosses_Part1",
+    "source": "creature_crypt_bone_reaver.glb",
+    "sha256": "a91d6ab355e81339b9cf3a148453c0df584f35a47feadc324c7193711038b27c"
+  },
+  {
+    "model": 5,
+    "pack": "Creatures_And_Bosses_Part1",
+    "source": "creature_gravebolt_lich_necromancer.glb",
+    "sha256": "f5fea77240d3db4eb5fc2b6aac9353aa87d56c89d5567d113f6fa7e63d55d073"
+  },
+  {
+    "model": 6,
+    "pack": "Creatures_And_Bosses_Part1",
+    "source": "creature_magma_cinder_golem.glb",
+    "sha256": "af923108409d1b7f1ae9b490d6c2dab514e5ffb7c907334de8bcf46cfd7a384a"
+  },
+  {
+    "model": 7,
+    "pack": "Creatures_And_Bosses_Part2",
+    "source": "creature_timberwolf_stalker.glb",
+    "sha256": "9693898bfe26ec4abd1f09d9b2b71e8106f706bdac4a8d78bc60a3bdaad25a6d"
+  }
+]

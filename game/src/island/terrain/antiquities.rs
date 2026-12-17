@@ -254,6 +254,9 @@ impl Field {
     fn summit(&mut self, m: Island, g: &mut Rng) {
         let v = if m.id == 0 { 28. } else { -28. };
         let center = m.point(-29., v, 0.);
+        if self.overlaps_town(center, Vec3::splat(8.5)) {
+            return;
+        }
         let f = Court::new(
             center.with_y(self.sample(center.x, center.z, self.ground_end)),
             m.a,
@@ -621,6 +624,12 @@ impl Field {
         let v = 26.4 * sign;
         let u = karst::axis(m, v);
         let f = Court::new(m.point(u, v, 2.), -m.b * sign);
+        // Keep buried galleries. Only a gate tall enough to breach a town
+        // terrace and its approach need to be excluded together.
+        if self.boroughs.iter().any(|d| d.p.y <= f.base.y + 7.5
+            && d.distance(f.at(0., 0., 4.5)) <= 10.) {
+            return;
+        }
         // The sides of the hall open on the bypass gallery. Place all
         // heavy structures behind it, leaving both axes unobstructed.
         for side in [-1., 1.] {
@@ -785,6 +794,9 @@ impl Field {
         // stays above the wave crest, framing a full-width swim passage.
         let u = 40.5;
         let f = Court::new(m.point(u, m.stream(u), 0.), m.a);
+        if self.overlaps_town(f.base, Vec3::splat(6.5)) {
+            return;
+        }
         for side in [-1., 1.] {
             let p = f.shift(4.21 * side, 0., 0.);
             let ground = self.sample(p.base.x, p.base.z, self.ground_end);
@@ -828,6 +840,9 @@ impl Field {
             // echoes the gate on the lagoon side of the intersection.
             let u = 25.69;
             let q = m.point(u, m.stream(u) + side * 3.92, 0.);
+            if self.overlaps_town(q, Vec3::splat(1.9)) {
+                continue;
+            }
             let bed = self.sample(q.x, q.z, self.ground_end);
             let base = Court::new(q.with_y(bed), m.a);
             self.footing(base, 2.19, 2.22, 0.4);
@@ -873,6 +888,7 @@ mod tests {
     // same world-space ground function used to build the terrain mesh.
     fn masonry(seed: u64, generator: u32) -> Field {
         let mut f = Field {
+            boroughs:Vec::new(),
             geo: Geology::new(seed, generator, 1),
             digest: std::sync::OnceLock::new(),
             edits: std::sync::OnceLock::new(),

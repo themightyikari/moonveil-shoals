@@ -1,6 +1,9 @@
 //! Timber construction in metres. Feed the existing oak and rope shaders
 //! stock coordinates along each beam, including diagonal struts and stairs.
 use super::*;
+mod braces;
+mod joinery;
+mod pier;
 const PLANK: Vec3 = Vec3::new(0.46, 0.244, 0.109);
 const FRAME: Vec3 = Vec3::new(0.28, 0.123, 0.05);
 const END: Vec3 = Vec3::new(0.59, 0.344, 0.154);
@@ -164,9 +167,14 @@ impl Yard<'_> {
         };
         let side = self.b.side();
         let right = self.b.right();
+        let masonry=!pier && super::super::furnish::heavy_bay(top);
         for (i, &off) in POSTS.iter().enumerate() {
             let p = top + off;
             let low = p - Vec3::Y * (self.b.legs[i] + 0.14);
+            if masonry && self.b.legs[i]>0.29{
+                super::super::joinery::pier_base(self.m,p-Vec3::Y*0.10,(self.b.legs[i]+0.06).min(3.2));
+                continue
+            }
             self.beam(low, p - Vec3::Y * 0.11, 0.195, 0.195, FRAME);
             if self.b.legs[i] > 0.73 {
                 // Knee braces transfer the deck load to its corner piles.
@@ -567,10 +575,13 @@ impl Yard<'_> {
     }
     fn steps(&mut self) {
         let ramp = self.b.kind == 25;
+        let count=self.b.entry_steps();
+        let rise=count as f32*0.17;
+        let run=count as f32*0.24;
         for s in [-0.68, 0.68] {
             self.beam(
                 self.at(s, -0.10, HALF - 0.05),
-                self.at(s, -1.51, HALF + 1.97),
+                self.at(s, -rise-0.15, HALF + run+0.05),
                 0.125,
                 0.155,
                 FRAME,
@@ -588,7 +599,14 @@ impl Yard<'_> {
                 );
             }
         } else {
-            for i in 0..8 {
+            for s in [-0.68,0.68] {
+                let p=self.at(s,-rise-0.09,HALF+run-0.13);
+                let floor=terrain::floor(p.x,p.z);
+                if p.y-floor>0.04 {
+                    self.beam(p.with_y((floor-0.10).max(p.y-3.2)),p,0.146,0.146,FRAME)
+                }
+            }
+            for i in 0..count {
                 self.run(
                     -0.84,
                     0.84,
@@ -788,6 +806,26 @@ pub(super) fn piece(m: &mut Mesh, b: Piece, site: &[Piece]) {
     );
     let mut y = Yard { m, b, state };
     match b.kind {
+        31..=40 | 82..=88 => y.bankwork(),
+        41 | 42 => {
+            for i in 0..if b.kind == 41 { 1 } else { 5 } {
+                y.run(
+                    -HALF,
+                    HALF,
+                    if b.kind == 41 {
+                        0.045
+                    } else {
+                        -0.065 - i as f32 * 0.12
+                    },
+                    HALF - 0.04,
+                    0.089,
+                    if b.kind == 41 { 0.086 } else { 0.116 },
+                    if i % 2 == 0 { END } else { PLANK },
+                )
+            }
+        }
+        43..=54 | 89..=93 => y.braces(),
+        55..=81 | 94..=101 => y.joinery(),
         PIER | FLOOR => y.deck(site),
         WALL | DOOR => y.wall(),
         ROOF => y.roof(),
@@ -882,6 +920,29 @@ pub(super) fn outline(m: &mut Mesh, b: Piece, color: Vec3) {
         }
         for x in [-1.76, 1.76, 0.] {
             line(pos(x, y(x), -HALF), pos(x, y(x), HALF))
+        }
+    }
+}
+
+pub(super) fn pin(m: &mut Mesh, mut p: Vec3, primary: bool) {
+    let color = if primary {
+        vec3(3.1, 1.76, 0.22)
+    } else {
+        vec3(0.26, 0.68, 1.24)
+    };
+    let size = if primary { 0.126 } else { 0.077 };
+    p.y += 0.205;
+    for y in [-1., 1.] {
+        for j in 0..4 {
+            let a = p + SIDES[j] * size;
+            let b = p + SIDES[(j + 1) % 4] * size;
+            let t = p + Vec3::Y * y * size * 1.4;
+            let n = (a - p + b - p + t - p).normalize();
+            let id = m.vtx.len() as u32;
+            for v in [a, b, t] {
+                m.v(v, n, color, 2., 0.);
+            }
+            m.idx.extend([id, id + 1, id + 2, id, id + 2, id + 1])
         }
     }
 }

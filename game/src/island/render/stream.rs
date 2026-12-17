@@ -2,6 +2,9 @@
 //! Each replacement is published only after its last aligned queue write.
 //! Queued commands retain the old wgpu buffers until the GPU is finished.
 use super::*;
+mod route;
+mod travel;
+use route::Route;
 use std::{
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -13,6 +16,10 @@ const SIDE: i32 = 32;
 const N: usize = 1024;
 const MIB: usize = 1 << 20;
 const TRANSFER: usize = 4 * MIB;
+// One queue write is still at most 4 MiB. At low frame rates allow extra
+// writes while there is CPU time left, independently of the worker pool.
+const BURST: usize = 4 * TRANSFER;
+const WRITE_TIME: std::time::Duration = std::time::Duration::from_millis(3);
 const WORK: usize = 5;
 const GUARD: f32 = 26.;
 // A stationary viewer can need several full-detail tiles just outside
@@ -122,6 +129,10 @@ impl Horizon {
 }
 fn append(m: &mut Mesh, mut extra: Mesh) {
     let base = m.vtx.len() as u32;
+    for mut site in extra.harvest.drain(..) {
+        site.shift(base as usize);
+        m.harvest.push(site);
+    }
     m.idx.extend(extra.idx.into_iter().map(|n| base + n));
     m.vtx.append(&mut extra.vtx);
 }
@@ -227,7 +238,10 @@ impl Transfer {
         let ib = m.idx.len() * 4;
         let draw = (!m.idx.is_empty()).then(|| Draw {
             batches: std::mem::take(&mut data.batches),
-            vb: alloc(vb, wgpu::BufferUsages::VERTEX),
+            vb: alloc(
+                vb,
+                wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_SRC,
+            ),
             ib: alloc(ib, wgpu::BufferUsages::INDEX),
             count: data.original,
         });
@@ -279,6 +293,8 @@ pub(super) struct Stream {
     used: usize,
     limit: usize,
     partial: Option<Transfer>,
+    pending: Vec<Product>,
+    sizes: Vec<[usize; 2]>,
     send: Option<mpsc::SyncSender<Job>>,
     done: mpsc::Receiver<(Job, Result<Option<Product>, ()>)>,
     pool: Vec<JoinHandle<()>>,
@@ -336,6 +352,8 @@ impl Stream {
             used: 0,
             limit: 580 * MIB,
             partial: None,
+            pending: Vec::with_capacity(WORK),
+            sizes: vec![[0; 2]; N],
             send: Some(send),
             done,
             pool,
@@ -343,7 +361,7 @@ impl Stream {
             queued: 0,
             goal: p,
             safe: p,
-            quota: TRANSFER,
+            quota: BURST,
             peak: 0,
             published: 0,
             retired: 0,
@@ -360,6 +378,7 @@ impl Stream {
     }
     fn discard(&mut self, a: Address) {
         if let Some(v) = self.live[a.0].take() {
+            crate::island::salvage::retire(a.0);
             self.used -= v.bytes;
             if v.fine {
                 let (i, j) = a.ij();
@@ -376,6 +395,15 @@ impl Stream {
     fn ready(&self, eye: Vec3, r: f32) -> bool {
         (0..N).all(|k| Address(k).dist(eye) > r || self.live[k].as_ref().is_some_and(|t| t.fine))
     }
+    fn cancel(&mut self, data: Product) {
+        self.waiting[data.job.a.0] = false;
+        self.aborted += 1;
+        let _ = self
+            .recycle
+            .as_ref()
+            .unwrap()
+            .try_send((data.mesh, data.shape));
+    }
     fn advance(
         &mut self,
         d: &wgpu::Device,
@@ -386,73 +414,92 @@ impl Stream {
         if eye.distance_squared(self.goal) > 96. * 96. {
             self.epoch.fetch_add(1, Ordering::AcqRel);
             if let Some(x) = self.partial.take() {
-                self.waiting[x.data.job.a.0] = false;
-                self.aborted += 1;
+                self.cancel(x.data);
+            }
+            while let Some(p) = self.pending.pop() {
+                self.cancel(p);
             }
         }
         self.goal = eye;
         let version = self.epoch.load(Ordering::Acquire);
-        // A reversal can invalidate an in-flight demotion. Keep the
-        // detailed terrain and collider until both locations are distant.
         let low = self.limit < 220 * MIB;
-        let ahead = eye + vel.clamp_length_max(14.) * 3.6;
+        let route = Route::new(eye, vel, low);
         let near = if low {
             32.
         } else {
             66. + (vel.y.abs() * 2.).min(22.)
         };
-        let returning = |a: Address| a.dist(eye).min(a.dist(ahead) + 7.) <= near + 12.;
-        // The last 26 m are protected even when the player doubles back.
-        // Use the final MiB of headroom when that ring needs replenishing.
-        let limit = if eye.distance(self.safe) > 32. || !self.ready(eye, GUARD + 14.) {
-            self.quota
-        } else {
-            self.quota.min(3 * MIB)
-        };
-        let mut left = limit;
-        for _ in 0..WORK {
-            if self.partial.is_none() {
-                let Ok((job, res)) = self.done.try_recv() else {
-                    break;
-                };
-                self.queued -= 1;
-                if job.epoch != version {
-                    if let Ok(Some(product)) = res {
-                        let _ = self
-                            .recycle
-                            .as_ref()
-                            .unwrap()
-                            .try_send((product.mesh, product.shape));
-                    }
+        // Worker completion order says nothing about which tile the player
+        // will reach first. Keep finished jobs inside the existing WORK cap.
+        while let Ok((job, res)) = self.done.try_recv() {
+            self.queued -= 1;
+            if job.epoch != version {
+                if let Ok(Some(data)) = res {
+                    self.cancel(data);
+                } else {
                     self.waiting[job.a.0] = false;
                     self.aborted += 1;
-                    continue;
                 }
-                let Some(data) = res.map_err(|_| format!("Reef tile {:?} stopped", job.a.ij()))?
-                else {
-                    self.waiting[job.a.0] = false;
-                    continue;
+            } else if let Some(data) =
+                res.map_err(|_| format!("Reef tile {:?} stopped", job.a.ij()))?
+            {
+                self.pending.push(data);
+            } else {
+                self.waiting[job.a.0] = false;
+            }
+        }
+        let limit = self.quota;
+        let mut left = limit;
+        let start = Instant::now();
+        for _ in 0..WORK {
+            if self.partial.is_none() {
+                let Some((index, _)) = self.pending.iter().enumerate().min_by(|(_, a), (_, b)| {
+                    route
+                        .priority(a.job.a, a.job.fine)
+                        .total_cmp(&route.priority(b.job.a, b.job.fine))
+                }) else {
+                    break;
                 };
+                let data = self.pending.swap_remove(index);
                 self.partial = Some(Transfer::new(d, data));
             }
-            if !self.partial.as_mut().unwrap().write(q, &mut left) {
-                break;
-            }
-            let t = self.partial.take().unwrap();
+            let t = self.partial.as_mut().unwrap();
             let job = t.data.job;
             let a = job.a;
-            let (i, j) = a.ij();
-            self.waiting[a.0] = false;
+            // A reversal can invalidate an in-flight demotion. Never replace
+            // the detailed terrain or its collider while either end needs it.
             if !job.fine
-                && self.live[a.0].as_ref().is_some_and(|t| t.fine)
-                && (returning(a) || a.dist(self.safe) <= GUARD + 3.)
+                && (route.protected(a)
+                    || self.live[a.0].as_ref().is_some_and(|t| t.fine)
+                        && (route.score(a) <= near + 12. || a.dist(self.safe) <= GUARD + 3.))
             {
-                self.aborted += 1;
-                let _ = self.recycle.as_ref().unwrap().try_send((t.data.mesh, None));
+                let t = self.partial.take().unwrap();
+                self.cancel(t.data);
                 continue;
             }
+            loop {
+                let chunk = left.min(TRANSFER);
+                let mut unused = chunk;
+                let complete = t.write(q, &mut unused);
+                left -= chunk - unused;
+                if complete || left == 0 || start.elapsed() >= WRITE_TIME {
+                    break;
+                }
+            }
+            if t.sent < t.total {
+                break;
+            }
+            let mut t = self.partial.take().unwrap();
+            let (i, j) = a.ij();
+            self.waiting[a.0] = false;
             self.discard(a);
             let mut bytes = t.total + std::mem::size_of_val(t.data.swimmers.as_slice());
+            bytes += std::mem::size_of_val(t.data.mesh.harvest.as_slice());
+            crate::island::salvage::publish(
+                a.0,
+                job.fine,
+                std::mem::take(&mut t.data.mesh.harvest),
+            );
             if let Some(shape) = t.data.shape {
                 bytes += shape.bytes();
                 clearance::publish(i, j, shape);
@@ -463,20 +510,23 @@ impl Stream {
                 fine: job.fine,
                 bytes,
             });
+            self.sizes[a.0][usize::from(job.fine)] = bytes;
             self.used += bytes;
             self.published += 1;
             let _ = self.recycle.as_ref().unwrap().try_send((t.data.mesh, None));
-            if left == 0 {
+            if left == 0 || start.elapsed() >= WRITE_TIME {
                 break;
             }
         }
+        crate::island::salvage::flush(d, q, |k| {
+            self.live[k].as_ref()?.draw.as_ref().map(|g| &g.vb)
+        });
         self.peak = self.peak.max(limit - left);
         let arrival = eye.distance(self.safe) > 28. && self.limit >= 220 * MIB;
         let can_move = self.ready(eye, if arrival { arrival_ring(low) } else { GUARD });
         if can_move {
             self.safe = eye;
         }
-        let forecast = ahead;
         let far = if low { 74. } else { 152. };
         // While the protected neighborhood is incomplete, distant scenery
         // must not block one of the few outstanding uploads.
@@ -486,10 +536,10 @@ impl Stream {
         for k in 0..N {
             let a = Address(k);
             let dist = a.dist(eye);
-            let score = dist.min(a.dist(forecast) + 7.);
-            let pin =
-                a.dist(self.safe) <= GUARD + 3. || dist <= (GUARD + 3.).max(arrival_ring(low));
-            let fine = score <= near;
+            let score = route.score(a);
+            let needed = route.protected(a);
+            let pin = needed || a.dist(self.safe) <= GUARD + 3.;
+            let fine = needed || score <= near;
             if let Some(v) = &self.live[k] {
                 let detail = v.fine;
                 if !pin && score > far + 34. {
@@ -499,8 +549,6 @@ impl Stream {
                 // Keep an already-resident fine neighbor through a turn.
                 // A directional prediction alone drops the rear diagonal
                 // whenever the swimmer slows or reverses at a corner.
-                // This extends eviction only, never the loading radius.
-                // Return to the small working set as soon as we stop.
                 let coasting = !low && detail && vel.length_squared() > 0.01 && dist < 64.;
                 if !pin && !coasting && self.used > self.limit {
                     evict.push((score, a));
@@ -509,12 +557,16 @@ impl Stream {
                     continue;
                 }
             }
-            if (!urgent || pin)
+            // A single detailed column can exceed half the cache. Remember its
+            // actual size so evicting it does not immediately queue it again.
+            let extra = self.sizes[k][usize::from(fine)]
+                .saturating_sub(self.live[k].as_ref().map_or(0, |v| v.bytes));
+            if (!urgent || needed)
                 && score <= far
                 && !self.waiting[k]
-                && (self.used < self.limit || pin || self.live[k].is_some())
+                && (needed || self.used + extra < self.limit)
             {
-                candidates.push((if dist <= GUARD { dist - 100. } else { score }, a, fine));
+                candidates.push((route.priority(a, fine), a, fine));
             }
         }
         evict.sort_unstable_by(|x, y| y.0.total_cmp(&x.0));
@@ -526,7 +578,10 @@ impl Stream {
         }
         candidates.sort_unstable_by(|x, y| x.0.total_cmp(&y.0));
         for (_, a, fine) in candidates {
-            if self.queued + usize::from(self.partial.is_some()) >= WORK {
+            let outstanding =
+                self.queued + self.pending.len() + usize::from(self.partial.is_some());
+            // Leave capacity for a turn even when background scenery is busy.
+            if outstanding >= WORK || (outstanding >= WORK - 2 && !route.protected(a)) {
                 break;
             }
             let job = Job {
@@ -592,6 +647,22 @@ impl Stream {
                     a.origin() + vec3(82., 80., 82.),
                 )
         };
+        if !distant {
+            let mut nearby: Vec<_> = self
+                .live
+                .iter()
+                .enumerate()
+                .filter_map(|(k, t)| {
+                    let g = t.as_ref()?.draw.as_ref()?;
+                    let a = Address(k);
+                    visible(a).then(|| (a.dist(cam.eye), a, g))
+                })
+                .collect();
+            nearby.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+            for (_, a, g) in nearby {
+                g.visible(p, view, a.id());
+            }
+        }
         let h = &self.horizon;
         p.set_vertex_buffer(0, h.all.vb.slice(..));
         p.set_index_buffer(h.all.ib.slice(..), wgpu::IndexFormat::Uint32);
@@ -605,18 +676,6 @@ impl Stream {
             {
                 horizon_count += u64::from((s.range.end - s.range.start) / 3);
                 p.draw_indexed(s.range.clone(), 0, a.id()..a.id() + 1);
-            }
-        }
-        if distant {
-            return horizon_count;
-        }
-        for (k, t) in self.live.iter().enumerate() {
-            let Some(g) = t.as_ref().and_then(|v| v.draw.as_ref()) else {
-                continue;
-            };
-            let a = Address(k);
-            if visible(a) {
-                g.visible(p, view, a.id());
             }
         }
         horizon_count
@@ -635,6 +694,7 @@ impl Render {
     }
     pub(super) fn start_stream(&mut self, cam: Camera, sky: Option<Skyline>) -> Result<(), String> {
         self.stream = None;
+        crate::island::salvage::clear_stream();
         self.waiting = false;
         self.previous = cam;
         if let Some(h) = sky {
@@ -652,6 +712,12 @@ impl Render {
         Ok(())
     }
     pub fn advance(&mut self, cam: Camera, v: Vec3) -> Result<bool, String> {
+        if crate::island::salvage::changed() {
+            self.shadow_day = -1.;
+        }
+        if let Some(flora) = self.objects.get(1) {
+            crate::island::salvage::resident_flush(&self.gpu.device, &self.gpu.queue, &flora.vb);
+        }
         let Some(stream) = self.stream.as_mut() else {
             return Ok(true);
         };
@@ -690,9 +756,13 @@ impl Render {
         if self.stream.is_none() {
             return Err("Choose an ocean world".into());
         }
+        if std::env::args().any(|s| s == "--reef-travel") {
+            return self.travel_crossings(out);
+        }
         let bookmark = self.previous;
         let far = world::offshore()[0];
         self.stream.as_mut().unwrap().quota = 4096;
+        self.stream.as_mut().unwrap().peak = 0;
         let until = Instant::now();
         loop {
             if self.advance(far, Vec3::ZERO)? || self.previous.eye != bookmark.eye {
@@ -818,6 +888,53 @@ impl Render {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "CPU mesh profile, run separately with --ignored --nocapture --test-threads=1"]
+    fn profile_travel_tiles() {
+        world::activate(world::Spec {
+            seed: 693417,
+            ..world::DEFAULT
+        });
+        let cam = travel::coast().unwrap();
+        eprintln!("Spawn {:?}", cam.eye);
+        let epoch = AtomicU64::new(1);
+        // Prime the world-wide discoveries and wrecks before timing any leg.
+        drop(
+            produce(
+                Job {
+                    a: Address(13 * 32 + 20),
+                    fine: true,
+                    epoch: 1,
+                },
+                &epoch,
+            )
+            .unwrap(),
+        );
+        for column in 5..=7 {
+            for row in [-4, -3] {
+                let a = Address(((row + 16) * 32 + column + 16) as usize);
+                let time = Instant::now();
+                let data = produce(
+                    Job {
+                        a,
+                        fine: true,
+                        epoch: 1,
+                    },
+                    &epoch,
+                )
+                .unwrap();
+                eprintln!(
+                    "{:?} {:?} {:.2} MiB geometry + {:.2} MiB collision",
+                    a.ij(),
+                    time.elapsed(),
+                    (data.mesh.vtx.len() * std::mem::size_of::<Vertex>() + data.mesh.idx.len() * 4)
+                        as f32
+                        / MIB as f32,
+                    data.shape.as_ref().map_or(0, |s| s.bytes()) as f32 / MIB as f32,
+                );
+            }
+        }
+    }
     #[test]
     fn horizon_tracks_overhanging_stone_and_declines_mobile_content() {
         let mut mesh = Mesh::default();

@@ -1,0 +1,20 @@
+name: Game feedback
+description: Suggest a change or describe a part of the game you liked.
+title: "[Feedback] "
+body:
+  - type: textarea
+    id: observation
+    attributes:
+      label: What did you notice?
+      description: Tell us what you were doing when it stood out. Screenshots are optional.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would make it feel better?
+  - type: input
+    id: build
+    attributes:
+      label: Build, seed and area
+      placeholder: "45.2, 693417, Gullwatch"

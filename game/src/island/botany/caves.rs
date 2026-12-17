@@ -455,6 +455,7 @@ fn bed(m: &mut Mesh, isle: atoll::Island, k: usize, g: &mut Rng) -> usize {
             .min((cap - p.y) * 0.51);
             let pos = p - Y * 0.052;
             let l = if wet { l } else { l * 0.69 };
+            let first = m.vtx.len();
             match k {
                 0 | 3 | 9 if j % 3 == 0 => fronds(m, pos, l * 0.81, rgb(shade), true, g),
                 1 | 4 | 7 | 10 if j % 4 != 0 => cup(m, pos, l * 0.79 + 0.1, pigment, wet, g),
@@ -489,6 +490,7 @@ fn bed(m: &mut Mesh, isle: atoll::Island, k: usize, g: &mut Rng) -> usize {
                     }
                 }
             }
+            m.plant_range(p, first);
             placed += 1;
         }
     }
@@ -581,6 +583,7 @@ fn verge(m: &mut Mesh, isle: atoll::Island, k: usize, g: &mut Rng) {
                 } else {
                     p.with_y(cap + 0.08)
                 };
+                let first = m.vtx.len();
                 fan(
                     m,
                     axis,
@@ -588,6 +591,9 @@ fn verge(m: &mut Mesh, isle: atoll::Island, k: usize, g: &mut Rng) {
                     isle.phase + g.sym() * 1.42,
                     wet_color,
                 );
+                if up {
+                    m.plant_range(p, first);
+                }
             }
             continue;
         }
@@ -642,6 +648,7 @@ fn verge(m: &mut Mesh, isle: atoll::Island, k: usize, g: &mut Rng) {
             }
             let h = scale * g.range(0.17, 0.64);
             let dx = ray(g.f32() * TAU);
+            let first = m.vtx.len();
             blade(
                 m,
                 q - Y * 0.032,
@@ -651,6 +658,7 @@ fn verge(m: &mut Mesh, isle: atoll::Island, k: usize, g: &mut Rng) {
                 -Y * h * 0.57,
                 g.chance(0.62),
             );
+            m.plant_range(q, first);
         }
     }
 }

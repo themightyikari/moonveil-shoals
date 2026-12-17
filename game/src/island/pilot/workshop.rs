@@ -2,12 +2,38 @@ use super::super::terrain::digging as dig;
 use super::*;
 use serde_json::{json, Value};
 
+pub(in crate::island) mod skills;
+pub(in crate::island) mod gems;
+pub(in crate::island) mod brewing;
+mod angling;
+mod recovery;
+mod masonry;
+
+fn station_near(k:usize,eye:Vec3)->bool {
+    borough::near(k,eye,4.6) || furnish::all().iter().any(|i|i.s.k==k && i.s.p.distance_squared(eye)<4.6*4.6)
+}
+fn craft_name(k:usize)->Option<String> {
+    (furnish::BREW..=furnish::LAPIDARY).contains(&k).then(||format!("Use {}",furnish::spec(k).name))
+}
+impl Pilot {
+    fn craft_at(&mut self,k:usize){
+        self.workshop.brew.page=if k==furnish::ENCHANT {2} else {0};
+        self.open_bag(if k==furnish::LAPIDARY {9} else {8},0);
+    }
+}
+mod deeds;
+#[path = "../blueprints.rs"]
+pub(in crate::island) mod blueprints;
+mod drafting;
+pub(super) use drafting::{BOOK, CAPTURE, ACTIONS, DESCRIPTIONS};
+pub(in crate::island) mod armory;
+pub(in crate::island) mod progress;
 mod tests;
 pub(in crate::island) use tests::review_site;
 const START: u32 = 8;
 const HAND: &[&str] = &["Wood axe", "Shovel", "Raise", "Level"];
 const HELP: [&str; 10] = [
-    "Aim at a trunk and strike again to fell it. Salvage the log for extra timber.",
+    "Fell the tree, cut the trunk into logs, split both and collect the wood.",
     "Aim down at the bank. Each scoop lowers the soil inside the ring.",
     "Add a layer of soil inside the ring. The edge blends into the bank.",
     "Select Level again to sample your footing. This height stays fixed while you move.",
@@ -18,8 +44,29 @@ const HELP: [&str; 10] = [
     "Aim at the floor to cover it. Rotate to turn the ridge.",
     "Aim directly at a piece. Take off its roof and walls before removing the floor.",
 ];
+fn blueprint(k: usize) -> usize {
+    if k >= 80 {
+        k - 49
+    } else {
+        k - 4
+    }
+}
 pub(super) fn name(k: usize) -> &'static str {
-    if k >= 42 {
+    if k>=BOOK{return ACTIONS[k-BOOK]}
+    if k>=furnish::FIRST{return furnish::spec(k).name}
+    if k==36 && garrison::sites::relic_active(){return "Tideglass edge";}
+    if k >= 254 {
+        return seafaring::name(k);
+    }
+    if k >= 205 {
+        return stone::name(k);
+    }
+    if k >= 151 {
+        return garden::name(k);
+    }
+    if k >= 80 {
+        construction::NAMES[blueprint(k)]
+    } else if k >= 42 {
         campart::NAMES[k - 42]
     } else if k >= 34 {
         homestead::EXT[k - 34]
@@ -31,6 +78,20 @@ pub(super) fn name(k: usize) -> &'static str {
 }
 
 pub(super) fn help(k: usize) -> &'static str {
+    if k>=BOOK{return DESCRIPTIONS[k-BOOK]}
+    if k>=furnish::FIRST{return furnish::spec(k).help}
+    if k >= 80 {
+        if k >= 254 {
+            return seafaring::help(k);
+        }
+        if k >= 205 {
+            return stone::help(k);
+        }
+        if k >= 151 {
+            return garden::help(k);
+        }
+        return construction::advice(blueprint(k));
+    }
     if k >= 42 {
         return camp::help(k - 42);
     }
@@ -77,33 +138,58 @@ pub(super) enum Command {
     Camp,
 }
 pub(super) struct Workshop {
+    pub(super) recovery:recovery::Recovery,
+    pub(in crate::island) skills: skills::Skills,
+    pub(in crate::island) brew: brewing::Brewing,
+    pub(in crate::island) gems: gems::Gems,
+    pub(in crate::island) bones:u32,
+    pub(in crate::island) harpoon:angling::Harpoon,
+    pub(super) blueprints: blueprints::Library,
+    pub(super) plan_index: usize,
+    pub(super) survey_size: u8,
     pub(super) open: bool,
     pub(super) tool: usize,
     pub(super) turn: u8,
     pub(super) snap: u8,
     pub(super) timber: u32,
+    pub(in crate::island) arms:armory::Arms,
+    pub(in crate::island) progress: progress::Progress,
+    pub(super) tides: [u32; 2],
     pub(super) bag: homestead::Home,
+    pub(super) sea: seafaring::Sea,
+    pub(super) stone: stone::Stone,
+    pub(super) garden: garden::Garden,
     pub(super) herd: foragers::Herd,
     datum: Option<f32>,
     pub(super) hint: String,
-    rebuild: bool,
+    pub(super) rebuild: bool,
     pub(super) save_at: Option<f32>,
     pub(super) camp: camp::Camp,
     pub(super) actor: castaway::Actor,
     pub(super) controls: survival::Controls,
     pub(super) ghost: Mesh,
+    sample:Option<((usize,u8),Mesh)>,
     guide: Mesh,
     pub(super) sound: u32,
 }
 impl Default for Workshop {
     fn default() -> Self {
         Self {
+            recovery:Default::default(),skills:Default::default(), brew:Default::default(), gems:Default::default(), bones:0,harpoon:Default::default(),
+            blueprints: Default::default(),
+            plan_index: 0, survey_size: 1,
             open: false,
             tool: 0,
             turn: 0,
             snap: 0,
             timber: START,
+            arms:armory::Arms::new(),
+            progress: Default::default(),
+            tides: [0; 2],
             bag: Default::default(),
+            sea: Default::default(),
+            stone: Default::default(),
+            garden: Default::default(),
             herd: Default::default(),
             datum: None,
             hint: String::new(),
@@ -113,35 +199,74 @@ impl Default for Workshop {
             actor: Default::default(),
             controls: Default::default(),
             ghost: Default::default(),
+            sample:None,
             guide: Mesh::default(),
             sound: 0,
         }
     }
 }
 impl Workshop {
+    pub(super) fn plan_lock(&self)->Option<&'static str>{
+        match self.tool{
+            93..=99|105..=112 if self.progress.level<1=>Some("Needs bench II   /   Fit a tool rack"),
+            113..=127 if self.progress.level<2=>Some("Needs bench III   /   Install bellows"),
+            _=>None
+        }
+    }
     pub(super) fn load(&mut self, v: &Value) {
         *self = Self::default();
         self.timber = v["wood"]
             .as_u64()
             .and_then(|u| u.try_into().ok())
             .unwrap_or(START);
+        survival::duel::reset_events();
+        self.recovery=recovery::Recovery::load(&v["recovery45"]);
+        self.skills=skills::Skills::load(&v["skills44"]);
+        self.brew=brewing::Brewing::load(&v["brew"]);
+        self.gems=gems::Gems::load(&v["gems"]);
+        self.bones=v["fish_bones"].as_u64().unwrap_or(0).min(1_000_000) as u32;
+        self.harpoon=angling::Harpoon::load(&v["harpoon"]);
+        self.arms=armory::Arms::load(&v["equipment41"]);
+        self.progress=progress::Progress::load(&v["frontier"]);
         logging::load(&v["trees"]);
+        salvage::load(&v["reef"]);
+        spider::load(&v["spiders"]);
+        garrison::load(&v["forts"]);
+        garrison::sites::load(&v["caches"]);
+        quarry::load(&v["quarry"]);
+        settlement::load(&v["settlement"]);
+        self.tides = serde_json::from_value(v["tides"].clone()).unwrap_or_default();
         dig::load(&v["earth"]);
         construction::load(&v["structures"]);
+        self.sea = seafaring::Sea::load(&v["seafaring"]);
+        self.stone = stone::Stone::load(&v["stonework"]);
         self.camp = camp::Camp::load(&v["village"]);
         self.bag = homestead::Home::decode(&v["camp"]);
         self.herd = foragers::Herd::load(&v["foragers"]);
         husbandry::load(&v["gardens"]);
+        self.garden = garden::Garden::load(&v["cultivation"]);
+        furnish::load(&v["furniture42"]);
+        borough::load(&v["borough"]);
+        self.blueprints=blueprints::Library::load(&v["blueprints"]);
+        self.plan_index=self.bp_active().unwrap_or_else(||v["plan_index"].as_u64().unwrap_or(0) as usize).min(self.bp_list().len().saturating_sub(1));
+        self.rebuild=true;
         self.choose(
-            v["selected"].as_u64().unwrap_or(0).min(79) as usize,
+            {
+                let k=v["selected"].as_u64().unwrap_or(0).min(CAPTURE as u64) as usize;
+                let version=v["v"].as_u64().unwrap_or(0);
+                let k=if version<15 && k>=furnish::BREW {k+3}else{k};
+                if version<16 && k>=548 {k+1}else{k}
+            },
             Camera::new(),
         );
     }
     pub(super) fn save(&self) -> Value {
-        json!({"v":3,"village":self.camp.save(),"selected":self.tool,"gardens":husbandry::save(),"camp":self.bag.encode(),"foragers":self.herd.save(),"wood":self.timber,"trees":logging::save(),"earth":dig::save(),"structures":construction::save()})
+        json!({"v":16,"recovery45":self.recovery.save(),"fish_bones":self.bones,"harpoon":self.harpoon.save(),"skills44":self.skills.save(),"brew":self.brew.save(),"gems":self.gems.save(),"borough":borough::save(),"furniture42":furnish::save(),"blueprints":self.blueprints.save(),"plan_index":self.plan_index,"equipment41":self.arms.save(),"frontier":self.progress.save(),"forts":garrison::save(),"caches":garrison::sites::save(),"settlement":settlement::save(),"quarry":quarry::save(),"spiders":spider::save(),"seafaring":self.sea.save(),"stonework":self.stone.save(),"cultivation":self.garden.save(),"tides":self.tides,"reef":salvage::save(),"village":self.camp.save(),"selected":self.tool,"gardens":husbandry::save(),"camp":self.bag.encode(),"foragers":self.herd.save(),"wood":self.timber,"trees":logging::save(),"earth":dig::save(),"structures":construction::save()})
     }
     pub(super) fn choose(&mut self, k: usize, c: Camera) {
-        self.tool = k.min(79);
+        self.controls.cancel();
+        if k != 36 { self.controls.release(); }
+        self.tool = k.min(CAPTURE);
         self.snap = 0;
         self.turn = 0;
         self.datum = if self.tool == 3 && c.motion.foot {
@@ -156,8 +281,12 @@ impl Workshop {
         } else {
             dig::aim(c.eye, c.dir())?
         };
+        if borough::reserved(p){return Err("Remove the building before changing its foundations")}
         if self.bag.protects(p, dig::RADIUS) || self.camp.protected(p, dig::RADIUS) {
             return Err("Move away from the fire ring");
+        }
+        if garden::protects(p, dig::RADIUS) {
+            return Err("Move garden pieces before digging");
         }
         if construction::protects(p, dig::RADIUS) {
             return Err("Move away from the support posts");
@@ -177,20 +306,93 @@ impl Workshop {
         }
         let harvested = husbandry::clear(p)?;
         self.sound = 1;
-        self.camp.meals[2] += 2;
+        let fibre=2+if self.tool==35{self.arms.levels[9].saturating_sub(1) as u32}else{0};
+        self.camp.meals[2] += fibre;
         if harvested && seed {
             self.bag.grass += 1;
-            Ok("Grass seed  +1".into())
+            self.garden.seeds += 1;
+            Ok("Grass seed  +1   Planting seed  +1".into())
         } else {
-            Ok("Cleared ground   +2 palm fibre".into())
+            Ok(format!("Cleared ground   +{fibre} palm fibre"))
         }
     }
-    fn use_at(&mut self, c: Camera) -> Result<String, String> {
+    pub(super) fn use_at(&mut self, c: Camera) -> Result<String, String> {
         if self.bag.sitting.is_some() {
             return Err("Stand up first".into());
         }
-        if self.tool == 9 {
+        if self.sea.holder(self.tool).is_some() {
+            return Err("Retrieve the tool from the boat first".into());
+        }
+        if self.tool==34{
+            if let Some(i)=self.progress.focus(c){
+                self.sound=2;
+                let mut msg=self.progress.mine(i)?;
+                for _ in 3..self.arms.levels[7]{
+                    if self.progress.veins[i].left==0{break}
+                    msg.push_str(&format!("   {}",self.progress.mine(i)?));
+                }
+                return Ok(msg)
+            }
+        }
+        if let Some(msg)=self.plan_lock(){return Err(msg.into())}
+        if self.tool>=BOOK{return self.use_draft(c)}
+        if self.tool>=furnish::FIRST{return self.use_furnishing(c)}
+        if self.tool==9{
+            if let Some(item)=furnish::hit(c,5.8){
+                let cost=furnish::spec(item.s.k).cost;
+                furnish::remove(item.s)?;
+                if item.s.k==357{borough::vacate(item.s.p)}
+                self.pay_marine(cost,true);
+                self.rebuild=true;
+                self.sound=8;
+                self.bag.invalidate();
+                return Ok(format!("Recovered {}",seafaring::bill(cost)));
+            }
+            if let Some(t)=borough::hit(c,5.8){return self.recover_town_piece(t)}
+        }
+        if self.tool >= 254 {
+            let note = self.marine_build(c)?;
+            self.rebuild = true;
+            return Ok(note);
+        }
+        if self.tool >= 205 {
+            return self.start_masonry(c);
+        }
+        if self.tool >= 151 {
             let mut stock = self.stock();
+            let (b, check) = self.garden.preview(
+                c,
+                self.tool,
+                self.turn,
+                self.bag.day,
+                stock,
+                &self.bag,
+                &self.camp,
+            );
+            check?;
+            let note = self.garden.place(b, &mut stock);
+            self.apply_stock(stock);
+            self.sound = 7;
+            self.bag.invalidate();
+            return Ok(note);
+        }
+        if self.tool == 9 {
+            if let Some(site) = harbor::hit(c, 5.8) {
+                let note = self.marine_remove(site)?;
+                self.rebuild = true;
+                return Ok(note);
+            }
+            if let Some(s) = routes::hit(c, 5.8) {
+                return self.dismantle_masonry(s);
+            }
+            let mut stock = self.stock();
+            if let Some(i) = self.garden.focus(c, true) {
+                let note = self.garden.remove(i, &mut stock);
+                self.apply_stock(stock);
+                self.sound = 8;
+                self.bag.invalidate();
+                return Ok(note);
+            }
             if let Some(res) = self.camp.remove(c, &mut stock) {
                 self.apply_stock(stock);
                 return res;
@@ -203,10 +405,70 @@ impl Workshop {
             }
         }
         if self.tool == 36 {
-            if let Some(note) = self.herd.strike(c, self.controls.lock) {
-                return Ok(note);
+            let bonus=self.gem_damage()+self.brew.attack(self.arms.active)+if self.controls.heavy{[2,1,2,3,3,3][self.arms.active]}else{0};
+            if self.arms.active>=4{return self.arms.fire_buffed(c,self.controls.lock,bonus,self.gem_mana())}
+            if self.harpoon.ready() && self.arms.active==1 && !c.motion.foot && c.eye.y<0.30 {
+                let tip=self.arms.levels[1] as u32;
+                return self.harpoon.cast(c,self.controls.lock,bonus+tip.saturating_sub(1));
             }
-            if self.controls.lock.is_some() {
+            let ctrl = &self.controls;
+            use tactics::Kind::*;
+            if ctrl.lock.is_none() || ctrl.kind == Guard {
+                if let Some(note)=garrison::strike_with(c,ctrl.lock,ctrl.combo,
+                    bonus+self.arms.levels[self.arms.active].saturating_sub(1)as u32 +[0,0,1,2][self.arms.active]+if self.progress.silver{2}else{0},
+                    if self.arms.active==1{1.49}else{0.},false){
+                    self.controls.connect();
+                    self.sound = 11;
+                    return Ok(note);
+                }
+            }
+            if ctrl.lock.is_none() || ctrl.kind == Spider {
+                if let Some(msg) = spider::strike(c, ctrl.lock, ctrl.combo) {
+                    self.controls.connect();
+                    self.sound = 11;
+                    return Ok(msg);
+                }
+            }
+            if ctrl.lock.is_none() || ctrl.kind == Sentry {
+                if let Some(ray) = wildlife::colonies::roost::strike(c, ctrl.lock, ctrl.combo) {
+                    self.controls.connect();
+                    self.sound = 11;
+                    return Ok(if ray {
+                        self.tides[1] = self.tides[1].saturating_add(2);
+                        "Veil ray defeated. Found 2 shells in its wake."
+                    } else {
+                        self.bag.coal = self.bag.coal.saturating_add(1);
+                        "Cave bat defeated. Dislodged 1 coal."
+                    }
+                    .into());
+                }
+                if ctrl.lock.is_some() {
+                    return Err("Move closer to the cave defender".into());
+                }
+            }
+            if ctrl.lock.is_none() || ctrl.kind == Crab {
+                if let Some(note) = salvage::strike(c, ctrl.lock, ctrl.combo) {
+                    self.controls.connect();
+                    self.sound = 2;
+                    return Ok(note);
+                }
+            }
+            if ctrl.kind == Wild || ctrl.lock.is_none() {
+                if let Some((msg,bones)) = quarry::strike(c,ctrl.lock,ctrl.combo,bonus) {
+                    self.bones=self.bones.saturating_add(bones);
+                    self.controls.connect();
+                    self.sound = 2;
+                    return Ok(msg);
+                }
+            }
+            if ctrl.kind == Boar || ctrl.lock.is_none() {
+                if let Some(note) = self.herd.strike_with(c, self.controls.lock, ctrl.combo) {
+                    self.controls.connect();
+                    self.sound = 2;
+                    return Ok(note);
+                }
+            }
+            if self.controls.lock.is_some() || !c.motion.foot {
                 return Err("Out of reach".into());
             }
         }
@@ -216,12 +478,16 @@ impl Workshop {
                 if logging::aim(c).is_none() && husbandry::aim(c).is_none() {
                     return self.trim(c, true);
                 }
-                let (mut wood, mut note) = husbandry::fell(c).unwrap_or_else(|| logging::hit(c));
-                if wood > 0 && note.contains("felled") {
-                    if self.bag.edge {
-                        wood += 3;
-                        note.push_str("    +3 bonus logs")
-                    }
+                let grade=if husbandry::aim(c).is_some(){0}else{logging::hardwood(c)};
+                if grade>self.progress.axe{return Err(if grade==1{"Ironwood needs a bronze axe"}else{"Old ironwood needs an iron axe"}.into())}
+                let (wood, mut note) = husbandry::fell(c, self.bag.edge)
+                    .unwrap_or_else(|| logging::hit(c, self.bag.edge));
+                if note.ends_with(" cuts") || note.contains("felled") || note.contains(" split ") {
+                    self.skills.chop(self.progress.rested > 0.);
+                }
+                if note.contains("felled") {
+                    if grade>0{self.progress.wood+=grade+1;note.push_str(&format!("   +{} hardwood",grade+1));}
+                    if self.progress.axe==2 { let n=self.arms.levels[8].saturating_sub(2).max(1)as u32; self.timber+=n;note.push_str(&format!("   +{n} timber")); }
                     self.camp.meals[2] += 4;
                     self.camp.meals[3] += 3;
                     note.push_str("   +4 fibre   +3 resin");
@@ -234,8 +500,8 @@ impl Workshop {
                     }
                 }
                 note = note.replace("timber", "logs");
-                if logging::aim(c).is_some() || wood > 0 {
-                    self.sound = if wood > 0 && note.contains("felled") {
+                {
+                    self.sound = if note.contains("felled") {
                         4
                     } else if wood > 0 {
                         9
@@ -261,6 +527,7 @@ impl Workshop {
                 let p = dig::aim(c.eye, c.dir())?;
                 if self.bag.protects(p, 0.85)
                     || self.camp.protected(p, 0.85)
+                    || garden::protects(p, 0.45)
                     || construction::plot(p, 0.4)
                 {
                     return Err("Leave space beside your camp".into());
@@ -291,7 +558,7 @@ impl Workshop {
             }
             39 | 40 => {
                 let p = dig::aim(c.eye, c.dir())?;
-                if self.camp.protected(p, 1.) {
+                if self.camp.protected(p, 1.) || garden::protects(p, 1.) {
                     return Err("Clear space around the fire".into());
                 }
                 self.bag.build(c, self.tool, &mut self.timber)
@@ -317,27 +584,46 @@ impl Workshop {
                     return Ok(format!("Stone  +{n}    /    {} carried", self.bag.stone));
                 }
                 self.sound = if self.tool == 1 { 5 } else { 6 };
+                if self.tool==1 && self.arms.levels[10]>1 {let n=self.arms.levels[10]as u32-1;self.bag.stone=self.bag.stone.saturating_add(n);return Ok(format!("{msg}   /   Recovered {n} stone"))}
                 Ok(msg.into())
             }
             k => {
-                if matches!(k, 4 | 5) && self.bag.sites.len() > 0 {
+                if matches!(k, 4 | 5 | 80..=89 | 134) && self.bag.sites.len() > 0 {
                     if let Some(pos) =
-                        construction::focus_snap(c.eye, c.dir(), k - 4, self.turn, self.snap)
+                        construction::focus_snap(c.eye, c.dir(), blueprint(k), self.turn, self.snap)
                     {
                         if self.bag.protects(pos, 2.1) {
                             return Err("Leave space around the fire".into());
                         }
                     }
                 }
-                if let Some(msg) =
-                    construction::protected(&self.camp, c.eye, c.dir(), k - 4, self.turn, self.snap)
-                {
+                if let Some(msg) = construction::protected(
+                    &self.camp,
+                    c.eye,
+                    c.dir(),
+                    blueprint(k),
+                    self.turn,
+                    self.snap,
+                ) {
                     return Err(msg.into());
+                }
+                if k == 9
+                    && construction::aimed_support(c.eye, c.dir()).is_some_and(|p| {
+                        self.sea.fleet.boats.iter().any(|b| {
+                            b.moor.is_some_and(|q| {
+                                (q.x - p.x).abs() <= 1.60
+                                    && (q.z - p.z).abs() <= 1.60
+                                    && (q.y - p.y).abs() < 0.35
+                            })
+                        })
+                    })
+                {
+                    return Err("Cast off before dismantling this deck".into());
                 }
                 let note = construction::act(
                     c.eye,
                     c.dir(),
-                    k - 4,
+                    blueprint(k),
                     self.turn,
                     &mut self.timber,
                     self.snap,
@@ -364,6 +650,62 @@ impl Workshop {
             return;
         }
         self.hint = match self.tool {
+            BOOK.. => self.draft_preview(c),
+            furnish::FIRST..BOOK => self.furnishing_preview(c),
+            9 if furnish::hit(c,5.8).is_some() => {
+                let item=furnish::hit(c,5.8).unwrap();
+                furnish::draw(&mut self.ghost,&item);
+                camp::color(&mut self.ghost,false);
+                format!("Remove {}",name(item.s.k))
+            }
+            254..=343 => self.marine_preview(c),
+            205..=253 => self.stone_ghost(c),
+            9 if borough::hit(c,5.8).is_some() => {
+                let t=borough::hit(c,5.8).unwrap();
+                if t.k()>=344{furnish::draw(&mut self.ghost,&t.item);camp::color(&mut self.ghost,t.owned)}
+                if t.owned{format!("Dismantle {}   /   {}",name(t.k()),t.name())}else{format!("Claim {} first",t.name())}
+            }
+            9 if harbor::hit(c, 5.8).is_some() => {
+                let site = harbor::hit(c, 5.8).unwrap();
+                site.draw(&mut self.ghost, c);
+                camp::color(&mut self.ghost, false);
+                format!(
+                    "Dismantle {}    /    {}",
+                    name(site.k),
+                    homestead::charge(site.k)
+                )
+            }
+            9 if routes::hit(c, 5.8).is_some() => {
+                let s = routes::hit(c, 5.8).unwrap();
+                s.draw(&mut self.ghost);
+                camp::color(&mut self.ghost, false);
+                format!(
+                    "{}    /    Recover {}",
+                    stone::name(s.k),
+                    stone::charge(s.k)
+                )
+            }
+            k @ 151..=204 => {
+                let (mut b, result) = self.garden.preview(
+                    c,
+                    k,
+                    self.turn,
+                    self.bag.day,
+                    self.stock(),
+                    &self.bag,
+                    &self.camp,
+                );
+                b.growth = 0.54;
+                b.render(&mut self.ghost);
+                camp::color(&mut self.ghost, result.is_ok());
+                result.unwrap_or_else(|s| s).into()
+            }
+            9 if self.garden.focus(c, true).is_some() => {
+                let b = self.garden.beds[self.garden.focus(c, true).unwrap()];
+                b.render(&mut self.ghost);
+                camp::color(&mut self.ghost, false);
+                format!("Remove {}", name(b.k))
+            }
             0 => husbandry::aim(c)
                 .or_else(|| logging::aim(c))
                 .map(|(_, desc)| desc)
@@ -393,7 +735,9 @@ impl Workshop {
             36 if self.controls.lock.is_some() => {
                 "Locked on    /    Move sideways to circle".into()
             }
-            35..=38 => match dig::aim(c.eye, c.dir()) {
+            36 if !c.motion.foot => "Dive    /    Aim at a kelp stem or lock onto a crab".into(),
+            36 => "Time your next strike during recovery".into(),
+            35 | 37 | 38 => match dig::aim(c.eye, c.dir()) {
                 Ok(p) => {
                     hearth::guide(&mut self.guide, p, p.y > 0.3, false);
                     help(self.tool).into()
@@ -459,21 +803,22 @@ impl Workshop {
                     &self.camp,
                     c.eye,
                     c.dir(),
-                    k - 4,
+                    blueprint(k),
                     self.turn,
                     self.snap,
                 );
-                if matches!(k, 4 | 5)
-                    && construction::focus_snap(c.eye, c.dir(), k - 4, self.turn, self.snap)
+                if matches!(k, 4 | 5 | 80..=89 | 134)
+                    && construction::focus_snap(c.eye, c.dir(), blueprint(k), self.turn, self.snap)
                         .is_some_and(|p| self.bag.protects(p, 2.1))
                 {
                     blocked = Some("Leave space around the fire")
                 }
+                let blocked=self.plan_lock().or(blocked);
                 construction::preview(
                     &mut self.ghost,
                     c.eye,
                     c.dir(),
-                    k - 4,
+                    blueprint(k),
                     self.turn,
                     self.timber,
                     self.snap,
@@ -591,6 +936,21 @@ pub(super) fn shore(c: Camera) -> Option<Camera> {
 }
 impl Pilot {
     pub(super) fn build_action(&mut self, a: Command) {
+        if self.workshop.recovery.left>0.{return}
+        if self.workshop.sea.sailing() {
+            self.tell("Leave the helm before using tools".into());
+            return;
+        }
+        let equipped = match a {
+            Command::Tool(i) => Some(i),
+            Command::Toggle if !self.workshop.open => Some(self.workshop.tool),
+            Command::Use => Some(self.workshop.tool),
+            _ => None,
+        };
+        if let Some(b) = equipped.and_then(|k| self.workshop.sea.holder(k)) {
+            self.tell(format!("Retrieve the tool from {} #{}", name(b.k), b.id));
+            return;
+        }
         if self.book.busy() || self.menu == Menu::World {
             return;
         }
@@ -608,6 +968,7 @@ impl Pilot {
         self.expiry = 0.;
         match a {
             Command::Toggle => {
+                self.workshop.controls.cancel();
                 self.workshop.open = !self.workshop.open;
                 if !self.workshop.open {
                     self.workshop.controls.lock = None;
@@ -621,23 +982,29 @@ impl Pilot {
                 self.workshop.open = true;
                 self.workshop.choose(i, self.cam)
             }
+            Command::Turn | Command::Reverse | Command::Snap(_) if self.workshop.tool==CAPTURE => {
+                self.workshop.survey_size=(self.workshop.survey_size+if matches!(a,Command::Turn|Command::Snap(true)){1}else{4})%5;
+            }
             Command::Turn => self.workshop.turn = (self.workshop.turn + 1) % 4,
             Command::Reverse => self.workshop.turn = (self.workshop.turn + 3) % 4,
             Command::Snap(next) => {
-                if matches!(self.workshop.tool,4|5|6|7|10..=18|28..=33) {
-                    let n = if matches!(self.workshop.tool, 4 | 5) {
+                if matches!(self.workshop.tool,4|5|6|7|10..=18|28..=33|80..=115|131..=142|205..=260|266..=544)
+                {
+                    let n = if matches!(self.workshop.tool, 4 | 5 | 80..=89 | 134 | 205..=544) {
                         6
                     } else {
                         5
                     };
                     self.workshop.snap = (self.workshop.snap + if next { 1 } else { n - 1 }) % n;
-                    self.workshop.turn = 0;
+                    if self.workshop.tool < 205 {
+                        self.workshop.turn = 0;
+                    }
                 } else {
                     self.workshop.turn = (self.workshop.turn + if next { 1 } else { 3 }) % 4
                 }
             }
             Command::Clear => {
-                if !self.workshop.open {
+                if !self.workshop.open || self.workshop.controls.lock.is_some() {
                     return;
                 }
                 let old = self.workshop.tool;
@@ -691,10 +1058,14 @@ impl Pilot {
                 if !self.workshop.open {
                     return;
                 }
-                if self.workshop.controls.rolling > 0. {
+                if self.workshop.controls.rolling > 0. && self.workshop.tool != 36 {
                     return;
                 }
-                if matches!(self.workshop.tool,0..=3|34..=38) {
+                if matches!(self.workshop.tool, 0 | 36) {
+                    self.queue_strike();
+                    return;
+                }
+                if matches!(self.workshop.tool,1..=3|34..=38) {
                     self.workshop.actor.swing()
                 }
                 let msg = match self.workshop.use_at(self.cam) {
@@ -715,32 +1086,70 @@ impl Pilot {
         }
         let dirty = std::mem::take(&mut self.workshop.rebuild);
         r.sync_site(dirty);
+        borough::life::set_clock(self.cam);
+        borough::dawn(self.workshop.bag.day);
+        r.refresh_towns(self.cam.eye);
         let choosing = self.desk.sheet == Some(dashboard::Sheet::Plans);
+        if self.desk.variant.is_none() && self.workshop.bp_staged()>0 {self.workshop.bp_discard()}
         let physical = self.cam;
+        self.workshop.controls.lens = Some(c);
+        r.combat_focus = self.workshop.controls.focus();
         let selected = self.workshop.tool;
         if choosing {
-            self.workshop.tool = self.desk.plan()
+            let plan=self.desk.plan();
+            self.workshop.tool = if self.desk.variant.is_some() {BOOK+2} else if plan>CAPTURE {BOOK} else {plan}
         }
-        self.workshop.preview(
-            physical,
-            ready
+        let show_preview = ready
                 && !self.paused
                 && (choosing || self.workshop.open)
                 && self.hud
                 && self.menu == Menu::None
-                && self.workshop.bag.sitting.is_none(),
-        );
+                && self.workshop.bag.sitting.is_none();
+        self.workshop.preview(physical, show_preview);
+        if choosing && show_preview && (furnish::FIRST..BOOK).contains(&self.workshop.tool){
+            self.workshop.catalog_preview()
+        }
+        if let (true,Some((slot,k)))=(choosing && show_preview,self.desk.variant){
+            let w=&mut self.workshop;
+            w.hint=w.bp_variant_preview(physical,w.plan_index,slot,k,w.turn);
+        }
+        if self.workshop.bp_active().is_some() && (self.workshop.tool!=BOOK || !(choosing||self.workshop.open)) && !self.paused && ready {
+            let mut preview=std::mem::take(&mut self.workshop.ghost);
+            self.workshop.bp_draw_active(&mut preview,physical);
+            self.workshop.ghost=preview;
+        }
         self.workshop.tool = selected;
         if self.book.current.spec.generator >= 10 {
             let work = &mut self.workshop;
             husbandry::draw(&mut work.guide, c);
+            work.garden.draw(&mut work.guide, c);
+            harbor::draw(&mut work.guide, c);
+            work.sea.fleet.draw(&mut work.guide, c);
+            fishery::draw(&mut work.guide, c);
+            work.progress.seed();
+            work.progress.draw(&mut work.guide,c);
+            work.skills.draw(&mut work.guide,c);
+            work.recovery.draw(&mut work.guide,c);
+            work.harpoon.draw(&mut work.guide,c);
+            work.arms.draw(&mut work.guide,c);
+            work.actor.gear=work.arms.equipment(work.tool);
+            work.actor.set_combat(work.controls.guarding,work.controls.heavy,work.controls.attack);
             work.bag.draw(&mut work.guide, c);
             work.camp.draw(&mut work.guide, c);
+            salvage::draw(&mut work.guide, c);
+            quarry::draw(&mut work.guide, c);
+            spider::draw(&mut work.guide, c);
+            climbing::draw(&mut work.guide,c);
+            garrison::sites::draw(&mut work.guide,c);
+            garrison::draw(&mut work.guide,c);
+            work.actor.climbing=work.controls.grip.active() ||
+                (self.book.diagnostics && physical.motion.foot && (physical.motion.fall+0.001).abs()<1.0e-6);
+            wildlife::colonies::roost::draw(&mut work.guide, c);
             work.herd.draw(&mut work.guide, c);
             work.actor.set_hide(work.camp.mantle);
             work.actor.set_targeted(work.controls.lock.is_some());
-            if ready {
-                let held = (work.open && !choosing).then_some(work.tool);
+            if ready && !work.sea.sailing() {
+                let held = (work.open && !choosing && !work.controls.grip.active()).then_some(work.tool);
                 if let Some(tip) = work.actor.draw(
                     &mut work.guide,
                     physical,
@@ -765,9 +1174,47 @@ impl Pilot {
 
 impl Pilot {
     pub(super) fn prompt(&self) -> Option<String> {
+        if self.workshop.recovery.distance(self.cam).is_some_and(|d|d<2.85){return self.workshop.recovery.hint(self.cam)}
         let w = &self.workshop;
         if w.bag.sitting.is_some() {
             return Some("Stand up".into());
+        }
+        if let Some(i)=furnish::hit(self.cam,4.3){
+            if let Some(note)=craft_name(i.s.k){return Some(note)}
+            if i.s.k==357{return Some(borough::bed_hint(i.s.p))}
+            match furnish::spec(i.s.k).mode{
+                furnish::Mode::Sign=>return Some(format!("Edit sign   /   {}",i.text)),
+                furnish::Mode::Door=>return Some(if i.open{"Close door"}else{"Open door"}.into()),
+                _=>{}
+            }
+        }
+        if let Some((_,note))=self.local_action(){return Some(note)}
+        if let Some(t)=borough::life::nearby(self.cam.eye){return Some(format!("Talk to {}",borough::owner(t.id,t.role)))}
+        if let Some(note)=w.skills.gather_hint(self.cam){return Some(note)}
+        if let Some(note)=w.arms.gather_hint(self.cam){return Some(note)}
+        if w.tool==34&&w.open{
+            if let Some(i)=w.progress.focus(self.cam){let v=w.progress.veins[i];return Some(format!("{}    /    {} pick    /    {} left",progress::ORES[v.kind],["Stone","Copper","Iron"][v.kind],v.left))}
+        }
+        if let Some(note)=garrison::sites::hint(self.cam).or_else(||garrison::prompt(self.cam)){return Some(note)}
+        if let Some(msg) = fishery::hint() {
+            return Some(msg);
+        }
+        if let Some(msg) = harbor::hit(self.cam, 4.3).and_then(harbor::action) {
+            return Some(msg.into());
+        }
+        if let Some(b) = w
+            .sea
+            .fleet
+            .nearest(self.cam.eye)
+            .and_then(|id| w.sea.fleet.get(id))
+        {
+            return Some(format!("Board {} #{}", name(b.k), b.id));
+        }
+        if let Some(msg) = routes::hit(self.cam, 4.3).and_then(stone::action) {
+            return Some(msg.into());
+        }
+        if let Some(msg) = w.garden.prompt(self.cam) {
+            return Some(msg);
         }
         if let Some(prompt) = w.camp.prompt(self.cam, &w.bag) {
             return Some(prompt);
@@ -782,27 +1229,121 @@ impl Pilot {
                 .into(),
             );
         }
+        if let Some(msg) = spider::prompt(self.cam).or_else(|| quarry::prompt(self.cam)) {
+            return Some(msg);
+        }
         if let Some(msg) = w.herd.prompt(self.cam) {
             if w.controls.lock.is_none() || !msg.starts_with("Shore boar") {
                 return Some(msg);
             }
         }
         if construction::gate_in_reach(self.cam.eye, self.cam.dir()) {
-            return Some("Use gate".into());
+            return Some("Open or close fitting".into());
         }
         if w.bag.stone_near(self.cam).is_some() {
             return Some("Pick up stone".into());
         }
-        if construction::bench(self.cam.eye) {
+        if let Some(prompt) = logging::pickup_hint(self.cam) {
+            return Some(prompt);
+        }
+        if construction::bench(self.cam.eye) && self.cam.motion.foot {
             return Some("Use workbench".into());
         }
-        None
+        salvage::prompt(self.cam)
     }
     pub(super) fn interact(&mut self) {
+        if let Some(n)=self.workshop.recover_pack(self.cam){
+            self.workshop.sound=9;
+            self.workshop.save_at=Some(self.clock+0.05);
+            self.tell(format!("Recovered {n} items"));
+            return
+        }
         let c = self.cam;
         let w = &mut self.workshop;
         if w.bag.sitting.take().is_some() {
             self.tell("Stood up".into());
+            return;
+        }
+        if let Some(i)=furnish::hit(c,4.3){
+            if craft_name(i.s.k).is_some(){return self.craft_at(i.s.k)}
+            if i.s.k==357{self.station(camp::Focus::Sleep(i.s.p));return}
+            match furnish::spec(i.s.k).mode{
+                furnish::Mode::Sign=>{self.start_lettering(Some(i.s),i.text);return}
+                furnish::Mode::Door=>{
+                    let msg=furnish::act(i.s,None,c.eye).unwrap_or_else(|e|e);
+                    w.rebuild=true;
+                    w.save_at=Some(self.clock+0.35);
+                    self.tell(msg);return;
+                }
+                _=>{}
+            }
+        }
+        if let Some((target,_))=self.local_action(){self.use_property(target);return}
+        let w=&mut self.workshop;
+        if garrison::sites::vendor(c.eye).is_some(){self.open_bag(6,0);return}
+        if let Some((msg,n))=garrison::sites::open(c) {
+            if n>0{
+                if n==u32::MAX{w.arms.heart=true}else{w.progress.coins=w.progress.coins.saturating_add(n);}
+                w.sound=9;
+                w.save_at=Some(self.clock+0.18);
+            }
+            self.tell(msg);return;
+        }
+        if let Some(note)=w.skills.gather(c){w.sound=9;w.save_at=Some(self.clock+0.25);self.tell(note);return}
+        if let Some(note)=w.arms.gather(c){w.sound=9;w.save_at=Some(self.clock+0.25);self.tell(note);return}
+        if fishery::active() {
+            let msg = w.fish(c, 0, c.eye);
+            w.save_at = Some(self.clock + 0.35);
+            self.tell(msg);
+            return;
+        }
+        if let Some(site) = harbor::hit(c, 4.3).filter(|s| harbor::action(*s).is_some()) {
+            let msg = if site.k>=300 {settlement::use_site(site,c)} else if site.k >= 290 {
+                w.fish(c, site.k, site.p)
+            } else {
+                harbor::interact(site, c)
+            };
+            w.save_at = Some(self.clock + 0.35);
+            self.tell(msg);
+            return;
+        }
+        if let Some(id) = w.sea.fleet.nearest(c.eye) {
+            if let Err(msg) = self.take_helm(id, false) {
+                self.tell(msg.into())
+            }
+            return;
+        }
+        if let Some(s) = routes::hit(c, 4.3).filter(|&s| stone::action(s).is_some()) {
+            let text = match w.stone_use(s, c) {
+                Ok(s) => {
+                    w.save_at = Some(self.clock + 0.28);
+                    w.sound = 9;
+                    s
+                }
+                Err(e) => e.into(),
+            };
+            self.tell(text);
+            return;
+        }
+        if let Some(i) = w.garden.focus(c, false) {
+            let mut s = w.stock();
+            let note = match w.garden.tend(
+                i,
+                c,
+                w.bag.day,
+                &mut s,
+                &mut w.tides[0],
+                &mut w.controls.stamina,
+            ) {
+                Ok(note) => {
+                    w.apply_stock(s);
+                    w.save_at = Some(self.clock + 0.28);
+                    w.sound = 9;
+                    note
+                }
+                Err(msg) => msg.into(),
+            };
+            self.tell(note);
             return;
         }
         if let Some(action) = w.camp.focus(c) {
@@ -812,7 +1353,7 @@ impl Pilot {
         if let Some(i) = w.bag.near(c, false) {
             let (p, forge) = w.bag.sites[i];
             if forge {
-                self.open_bag(1, 2);
+                self.open_bag(5, 0);
                 return;
             }
             if !c.motion.foot || p.distance(c.eye) > 3.8 || (c.eye - p).with_y(0.).length() < 0.92 {
@@ -854,11 +1395,17 @@ impl Pilot {
             self.tell(note);
             return;
         }
-        if construction::bench(c.eye) {
-            self.open_bag(1, 1);
+        if logging::pickup_hint(c).is_none() && construction::bench(c.eye) && c.motion.foot {
+            self.open_bag(5, 1);
             return;
         }
-        self.tell("Move near a stone, gate, workbench or fire".into())
+        if let Some(note) = w.gather(c, false) {
+            w.sound = 9;
+            w.save_at = Some(self.clock + 0.32);
+            self.tell(note);
+            return;
+        }
+        self.tell("Move closer to a pickup or face a station".into())
     }
 }
 
@@ -876,16 +1423,19 @@ impl Workshop {
         prompt: Option<&str>,
         cam: Camera,
     ) {
+        use dashboard::inventory::{draw_item, fit, item_name, panel, portions, slot};
         let ink = 0x2a170c;
         let light = 0xffefd0;
         let gold = 0xffcf78;
         let s = ui.s;
-        let x = (w - 578.) * 0.5;
+        let x = (w - 714.) * 0.5;
         let y = h - 122.;
         let b = dashboard::bindings(layout);
         let center = |ui: &mut Controls, y: f32, msg: &str, col: u32, size: f32| {
+            let limit = if y < 80. { w - 578. } else { w - 72. };
+            let size = size * (limit / (ui.p.measure(size * s, true, msg) / s).max(1.)).min(1.);
             let tw = ui.p.measure(size * s, true, msg) / s;
-            ui.panel((w - tw) * 0.5 - 15., y - 6., tw + 30., size + 16.);
+            panel(ui, (w - tw) * 0.5 - 15., y - 6., tw + 30., size + 16.);
             ui.label((w - tw) * 0.5, y, size, true, col, msg)
         };
         let info = format!(
@@ -894,8 +1444,8 @@ impl Workshop {
             cam.sky.time(),
             self.herd.hp
         );
-        ui.panel(14., 14., 253., 72.);
-        ui.label(29., 24., 16., true, light, &info);
+        panel(ui, 14., 14., 253., 72.);
+        fit(ui, 29., 22., 221., 16., true, light, &info);
         ui.p.rect(29. * s, 49. * s, 221. * s, 4. * s, s, rgba(0x1a0b07, 1.));
         ui.p.rect(
             29. * s,
@@ -903,37 +1453,23 @@ impl Workshop {
             (2.21 * self.herd.hp as f32) * s,
             4. * s,
             s,
-            rgba(0xe39353, 1.),
+            rgba(0xda7059, 1.),
         );
-        ui.label(
-            29.,
-            60.,
-            14.,
-            true,
-            gold,
-            &format!(
-                "{} logs    {} stone    {} iron",
-                self.timber, self.bag.stone, self.bag.ingots
-            ),
-        );
+        if self.controls.hurt>0.{
+            let remaining=(self.controls.hurt*2.).min(1.)*self.controls.harm as f32;
+            ui.p.rect((29.+2.21*self.herd.hp as f32)*s,49.*s,remaining*2.21*s,4.*s,s,rgba(0xffe0ad,1.));
+        }
+        let stock = format!("{} logs    {} stone    {} iron", self.timber, self.bag.stone, self.bag.ingots);
+        fit(ui, 29., 57., 221., 14., true, gold, &stock);
         if trial {
-            ui.label(26., 94., 15., true, light, "Preview    /    Save to keep")
+            center(ui, 89., "Preview    /    Save to keep", light, 14.);
         }
         if self.bag.sitting.is_some() {
             if let Some(note) = notice {
                 center(ui, 35., note, gold, 16.)
             }
-            center(
-                ui,
-                h - 58.,
-                if pad {
-                    "X    Stand up       Y    Inventory"
-                } else {
-                    "E    Stand up       I    Inventory"
-                },
-                light,
-                16.,
-            );
+            let keys = if pad { "X    Stand up       Y    Inventory" } else { "E    Stand up       I    Inventory" };
+            center(ui, h - 58., &format!("{keys}       Food   {}", portions(self)), light, 16.);
             return;
         }
         if self.open || prompt.is_some() {
@@ -956,11 +1492,26 @@ impl Workshop {
                 rgba(0xfff0cf, 1.),
             );
         }
-        if let Some(msg) = prompt {
+        if let Some(msg) =
+            prompt.filter(|m| !(self.controls.lock.is_some() && m.ends_with(" health")))
+        {
             center(
                 ui,
                 if self.open { y - 66. } else { y - 31. },
-                &if msg.starts_with("Shore boar") || msg.starts_with("Boar ·") {
+                &if msg.starts_with("Claws raised") {
+                    msg.to_owned()
+                } else if msg.starts_with("Cut kelp") {
+                    if self.open && self.tool == 36 {
+                        format!("{}    Cut kelp", if pad { b.primary } else { "Click" })
+                    } else if pad {
+                        "Y    Equip the machete to cut kelp".into()
+                    } else {
+                        "5    Equip the machete to cut kelp".into()
+                    }
+                } else if msg.starts_with("Shore boar")
+                    || msg.starts_with("Boar ·")
+                    || msg.ends_with(" health")
+                {
                     if self.controls.lock.is_some() {
                         msg.to_owned()
                     } else {
@@ -983,10 +1534,36 @@ impl Workshop {
         if self.open {
             let t = self.tool;
             let snap =
-                ["Auto", "Edge 1", "Edge 2", "Edge 3", "Edge 4", "Free"][self.snap.min(5) as usize];
-            let title = if homestead::hand(t) || t == 9 {
-                format!("{}     /     {}", name(t), self.hint)
-            } else if t >= 39 {
+                ["Auto", "South", "East", "North", "West", "Free"][self.snap.min(5) as usize];
+            let title = if homestead::hand(t) || t == 9 || t>=BOOK {
+                format!("{}     /     {}", item_name(self, t), self.hint)
+            } else if t >= 254 {
+                format!(
+                    "{}   /   {}   /   {}°    {}   /   {}",
+                    name(t),
+                    seafaring::bill(seafaring::price_here(t, cam.eye)),
+                    self.turn as u32 * 90,
+                    snap,
+                    self.hint
+                )
+            } else if t >= 205 {
+                format!(
+                    "{}   /   {}   /   {}°   {}   /   {}",
+                    name(t),
+                    stone::charge(t),
+                    self.turn as u32 * 90,
+                    snap,
+                    self.hint
+                )
+            } else if t >= 151 {
+                format!(
+                    "{}    /    {}    /    {}°    /    {}",
+                    name(t),
+                    homestead::charge(t),
+                    self.turn as u32 * 90,
+                    self.hint
+                )
+            } else if (39..80).contains(&t) {
                 format!(
                     "{}    /    {}    /    {}",
                     name(t),
@@ -1002,79 +1579,58 @@ impl Workshop {
                     self.hint
                 )
             };
-            center(ui, y - 30., &title, light, 15.);
+            let width=ui.p.measure(15.*s,true,&title)/s;
+            center(ui,y-30.,&title,light,15.*((w-48.)/width.max(1.)).min(1.));
         }
-        ui.panel(x - 7., y - 4., 592., 64.);
+        panel(ui, x - 8., y - 7., 730., 69.);
         for (i, &k) in homestead::HOT.iter().enumerate() {
             let a = x + 58. * i as f32;
             let on = self.open && self.tool == k;
-            ui.button(a, y, 55., 55., "", Action::Build(Build::Tool(k)), on);
-            dashboard::glyph(
-                ui,
-                a + 28.,
-                if k == 37 || k == 38 { y + 20. } else { y + 29. },
-                k,
-                if on {
-                    ink
-                } else if k == 39 {
-                    0xff9a48
-                } else if k == 37 || k == 38 {
-                    0xccdb83
-                } else {
-                    light
-                },
-            );
-            ui.label(
-                a + 4.,
-                y + 1.,
-                11.,
-                true,
-                if on { ink } else { gold },
-                &((i + 1) % 10).to_string(),
-            );
-            if k == 37 || k == 38 {
-                ui.label(
-                    a + 23.,
-                    y + 38.,
-                    12.,
-                    true,
-                    if on { ink } else { gold },
-                    &if k == 37 {
-                        self.bag.grass
-                    } else {
-                        self.bag.seeds
-                    }
-                    .to_string(),
-                )
+            slot(ui, a, y, 55., 55., Action::Build(Build::Tool(k)), on);
+            let seed = matches!(k, 37 | 38);
+            draw_item(ui, a + 28., if seed { y + 20. } else { y + 29. }, self, k);
+            if !pad {
+                ui.label(a + 6., y + 1., 11., true, gold, &((i + 1) % 10).to_string());
+            }
+            if seed {
+                let n = if k == 37 { self.bag.grass } else { self.bag.seeds };
+                fit(ui, a + 19., y + 37., 33., 12., true, light, &n.to_string());
             }
         }
-        let hint = if self.open && self.tool == 36 {
+        let a = x + 584.;
+        slot(ui, a, y, 130., 55., Action::Desk(dashboard::Cmd::Inventory), false);
+        ui.label(a + 12., y + 5., 16., true, gold, if pad {"Y   Inventory"} else {"I   Inventory"});
+        fit(ui, a + 12., y + 30., 110., 14., true, 0x9cdec5, &format!("Food    {}", portions(self)));
+        let locked = self.controls.lock.is_some();
+        let hand = !self.open || homestead::hand(self.tool);
+        let weapon = self.open && self.tool == 36;
+        let hint = if !cam.motion.foot && hand {
             if pad {
-                match layout {
-                    2 => "RS   Lock on     RT   Attack     A   Roll     View + A   Plans     X   Loot     Up   Camera",
-                    1 => "RS   Lock on     RT   Attack     B   Roll     View + B   Plans     X   Loot     Up   Camera",
-                    _ => "RS   Lock on     RB   Attack     B   Roll     View + B   Plans     X   Loot     Up   Camera"
-                }
+                format!("LT   Dive     {}   Rise     RS   Lock     {}   Use     X   Collect     Up   Camera",b.jump,b.primary)
             } else {
-                "L   Lock on      Click   Strike      Left Alt   Dodge       E   Loot      F1   Camera"
+                "C   Dive     Space   Rise     L   Lock     Enter   Use     E   Collect     F1   Camera".into()
             }
+        } else if weapon {
+            if pad {
+                let lock = if locked { "RS   Release     Left / Right   Switch" } else { "RS   Lock" };
+                format!("{}   Light     {}   Heavy     LT   Parry / hold guard     {}   Roll     {lock}", b.primary, b.heavy, b.plans)
+            } else {
+                let lock = if locked { "L   Release     Left / Right   Switch" } else { "L   Lock" };
+                format!("Enter   Light     R   Heavy     Q   Parry / hold guard     Alt   Roll     {lock}")
+            }
+        } else if !hand {
+            if pad { b.hint.into() } else {
+                "Tab   Plans     Enter   Place     E   Interact     R   Turn     Q   Snap     B   Stow".into()
+            }
+        } else if pad && self.open {
+            format!("{}   Use     Left / Right   Tools     X   Interact     LB   Climb     {}   Plans     View + X   Stow",b.primary,b.plans)
         } else if pad {
-            if self.open && homestead::hand(self.tool) {
-                match layout {
-                    2 => "Y   Inventory   A   Plans   X   Interact   RT   Use   Up   Camera   RS   Lock   View + X   Stow",
-                    1 => "Y   Inventory   B   Plans   X   Interact   RT   Use   Up   Camera   RS   Lock   LB   Roll   View + X   Stow",
-                    _ => "Y   Inventory   B   Plans   X   Interact   RB   Use   Up   Camera   RS   Lock   LB   Roll   View + X   Stow"
-                }
-            } else if self.open {
-                b.hint
-            } else {
-                "Y   Inventory    B / Classic A   Plans    X   Interact    Up   Camera    RS   Lock    Menu   Pause"
-            }
+            format!("{}   Plans     X   Interact     LB   Climb     Up   Camera     RS   Lock     Menu   Pause",b.plans)
         } else if self.open {
-            "I   Inventory      Tab   Plans      Click   Use      E   Interact      Wheel   Turn      Q   Snap      B   Stow      P   Pause"
+            "Enter   Use     E   Interact     Ctrl   Climb     Tab   Plans     B   Stow     P   Pause".into()
         } else {
-            "I   Inventory    Tab   Plans    E   Interact    F1   Camera    L   Lock    Alt   Roll    P   Pause"
+            "Tab   Plans     E   Interact     Ctrl   Climb     F1   Camera     L   Lock     P   Pause".into()
         };
-        center(ui, h - 43., hint, gold, 14.);
+        center(ui, h - 43., &hint, gold, 14.);
     }
 }

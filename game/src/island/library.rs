@@ -55,7 +55,7 @@ pub(super) fn directory() -> Result<PathBuf> {
             PathBuf::from(d)
                 .join("Moonveil Island")
                 .join("Worlds")
-                .join("Shoals 32")
+                .join("Shoals 45")
         })
         .ok_or_else(|| "Local application data is unavailable".into())
 }
@@ -338,11 +338,13 @@ fn previous_root(root: &Path) -> Option<&Path> {
 }
 // Prefer the newest existing copy. Missing files fall through, but never
 // restore an old slot over a more recent damaged or unsupported save.
+fn older_builds(parent:&Path)->impl Iterator<Item=PathBuf>+'_ {
+    (4..env!("CARGO_PKG_VERSION_MINOR").parse::<u32>().unwrap()).rev()
+        .map(move |n| parent.join(format!("Shoals {n}")))
+}
 fn roots(root: &Path) -> impl Iterator<Item = PathBuf> + '_ {
     std::iter::once(root.to_owned()).chain(previous_root(root).into_iter().flat_map(|p| {
-        (4..=31)
-            .rev()
-            .map(move |n| p.join(format!("Shoals {n}")))
+        older_builds(p)
             .chain(std::iter::once(p.to_owned()))
     }))
 }
@@ -382,7 +384,7 @@ pub(super) fn roundtrip(save: &Save) -> Result<Save> {
 
 // One short cross-process lock serializes commits during window handoff.
 // File locks are released even if a process exits unexpectedly.
-fn lock(root: &Path) -> io::Result<File> {
+pub(super) fn lock(root: &Path) -> io::Result<File> {
     fs::create_dir_all(root)?;
     let f = OpenOptions::new()
         .read(true)
@@ -393,7 +395,7 @@ fn lock(root: &Path) -> io::Result<File> {
     f.lock()?;
     Ok(f)
 }
-fn replace(path: &Path, bytes: &[u8], id: Option<&str>) -> io::Result<()> {
+pub(super) fn replace(path: &Path, bytes: &[u8], id: Option<&str>) -> io::Result<()> {
     let tmp = path.with_extension("pending");
     let mut stream = OpenOptions::new()
         .write(true)
@@ -519,6 +521,15 @@ pub fn legacy() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn library_looks_in_previous_build_before_older_saves(){
+        let previous=older_builds(Path::new("Worlds")).take(2).collect::<Vec<_>>();
+        let build=env!("CARGO_PKG_VERSION_MINOR").parse::<usize>().unwrap();
+        for (i,dir) in previous.iter().enumerate(){
+            assert!(dir.ends_with(format!("Shoals {}",build-1-i)));
+        }
+        assert_eq!(previous.len(),2);
+    }
     struct Folder(PathBuf);
     impl Folder {
         fn new() -> Self {
@@ -568,6 +579,18 @@ mod tests {
         s.light = 1;
         s.drift = true;
         s
+    }
+    #[test]
+    fn garden_decimals_survive_the_world_checksum(){
+        let mut s=sample();
+        let samples:Vec<_>=(1..=256).map(|i|json!([i,(i as f32*0.02713).sin(),0.93_f32-i as f32/301.,-78.200005_f32,2.4999874_f32])).collect();
+        s.settlement=json!({"cultivation":{"beds":samples}});
+        let bytes=encode(&s);
+        let read=decode(&bytes,&s.id).expect("nested soil values must stay intact");
+        assert_eq!(read.settlement,s.settlement);
+        let mut modified:Value=serde_json::from_slice(&bytes).unwrap();
+        modified["settlement"]["cultivation"]["beds"][0][1]=json!(0.7);
+        assert!(decode(&serde_json::to_vec(&modified).unwrap(),&s.id).is_err());
     }
     #[test]
     fn weather_restart_recovers_the_complete_transition() {

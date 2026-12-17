@@ -124,12 +124,19 @@ impl Navigator {
         w: f32,
         h: f32,
         transient: bool,
+        sea: Option<&seafaring::Sea>,
     ) {
         if spec.generator < 11 {
             return;
         }
         self.refresh(spec);
-        let y = if transient && w < 1110. { 225. } else { 125. };
+        let y = if sea.is_some() {
+            102.
+        } else if transient && w < 1110. {
+            225.
+        } else {
+            125.
+        };
         let width = 184.;
         let x = w - 21. - width;
         let cell = [2., 6., 0.][self.zoom];
@@ -146,13 +153,16 @@ impl Navigator {
             );
             return;
         }
-        ui.panel(x, y, width, 288.);
+        ui.panel(x, y, width, if sea.is_some() { 213. } else { 288. });
         let step = 4.;
         let left = x + 10.;
         let top = y + 38.;
-        let loc = c.eye;
+        let loc = sea.and_then(|s| s.helm()).map_or(c.eye, |b| b.p);
         let mut center = loc;
-        let active = self.shrines.iter().position(|s| s.guard(loc));
+        let active = self
+            .shrines
+            .iter()
+            .position(|s| s.guard(loc) && sea.is_none());
         if let Some(idx) = active.filter(|_| self.zoom == 0) {
             let pin = self.shrines[idx].at(0., 0., -13.);
             center = loc + (pin - loc).clamp(Vec3::splat(-31.), Vec3::splat(31.));
@@ -235,7 +245,61 @@ impl Navigator {
         let dot = |ui: &mut Controls, pos: Vec2, r: f32, ink: u32| {
             color(ui, pos.x - r, pos.y - r, r * 2., r * 2., r, ink)
         };
-        for path in &self.tunnels {
+        if let Some(sea) = sea {
+            for s in harbor::all() {
+                if !matches!(s.k,270|271|278..=280|285..=287|312|313|323|327|328|339|343) {
+                    continue;
+                }
+                let p = convert(s.p);
+                if (p - map_c).abs().max_element() < 78. {
+                    dot(ui, p, 3.8, 0x062137);
+                    dot(ui, p, 2.5, 0xffbb61);
+                }
+            }
+            for b in sea
+                .fleet
+                .boats
+                .iter()
+                .filter(|b| Some(b.id) != sea.fleet.helm)
+            {
+                let p = convert(b.p);
+                if (p - map_c).abs().max_element() < 78. {
+                    dot(ui, p, 3.1, 0xfff3bf)
+                }
+            }
+            if let Some(goal) = sea.destination {
+                let d = convert(goal) - map_c;
+                let end = map_c + d * (76. / d.abs().max_element().max(76.));
+                let n = ((end - map_c).length() / 7.) as usize;
+                for j in 1..n {
+                    dot(ui, map_c.lerp(end, j as f32 / n as f32), 1.3, 0x89eeeb);
+                }
+                dot(ui, end, 5.3, 0x042233);
+                dot(ui, end, 3.9, 0x78faff);
+            }
+        }
+        for (_,p,_) in garrison::sites::merchants(){
+            let pt=convert(p);
+            if (pt-map_c).abs().max_element()<76.{dot(ui,pt,5.,0x142a1c);dot(ui,pt,3.25,0x91ffb1);}
+        }
+        garrison::sites::markers(|p,open|{
+            let pt=convert(p);
+            if (pt-map_c).abs().max_element()<76.{
+                dot(ui,pt,5.,0x27140e);
+                dot(ui,pt,3.5,if open {0xb8a26d}else{0xff6036});
+                dot(ui,pt,1.55,0x261312);
+            }
+        });
+        settlement::charted(|_,p,k|{
+            let pt=convert(p);
+            if (pt-map_c).abs().max_element()<76.{
+                let ink=if k==7{0xffc763}else{atlas::INK[k]};
+                dot(ui,pt,4.3,0x231a13);
+                dot(ui,pt,2.9,ink);
+                dot(ui,pt,1.1,0x301e13);
+            }
+        });
+        for path in self.tunnels.iter().filter(|_| sea.is_none()) {
             if path.is_empty() {
                 continue;
             }
@@ -283,7 +347,8 @@ impl Navigator {
             }
         }
         let pointer = convert(loc);
-        let h = vec2(c.yaw.sin(), -c.yaw.cos());
+        let yaw = sea.and_then(|s| s.helm()).map_or(c.yaw, |b| b.yaw);
+        let h = vec2(yaw.sin(), -yaw.cos());
         for i in 1..=9 {
             dot(
                 ui,
@@ -301,7 +366,13 @@ impl Navigator {
             y + 4.,
             width - 12.,
             29.,
-            if active.is_some() && self.zoom == 0 {
+            if sea.is_some() {
+                if self.zoom == 0 {
+                    "Coast    82 m   +"
+                } else {
+                    "Coast    246 m   –"
+                }
+            } else if active.is_some() && self.zoom == 0 {
                 "Temple     82 m    +"
             } else if self.zoom == 0 {
                 "Local    82 m       +"
@@ -311,6 +382,9 @@ impl Navigator {
             Action::ScaleMap,
             false,
         );
+        if sea.is_some() {
+            return;
+        }
         ui.button(
             x + 6.,
             y + 208.,

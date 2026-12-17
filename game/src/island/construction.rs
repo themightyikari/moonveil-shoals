@@ -1,13 +1,18 @@
 //! Short-range shore construction. State owns only authored pieces. Meshes,
 //! collision contacts and exposed steps are all derived from this same list.
-use super::{terrain, vec3, world, Mesh, Vec3};
+use super::{borough, terrain, vec3, world, Mesh, Vec3};
 use serde_json::{json, Value};
 use std::sync::RwLock;
+pub(super) mod cultivation;
+mod sockets;
 #[cfg(test)]
 mod tests;
 mod timber;
+#[path = "blueprints/timber.rs"]
+pub(super) mod replica;
+use sockets::socket;
 // Settlement ids 0..5 are stable. An open gate cannot be bought directly.
-pub(super) const NAMES: [&str; 31] = [
+pub(super) const NAMES: [&str; 102] = [
     "Pier",
     "Floor",
     "Window",
@@ -39,9 +44,83 @@ pub(super) const NAMES: [&str; 31] = [
     "Post",
     "Crossbeam",
     "Open gate",
+    "Half deck",
+    "Quarter deck",
+    "Diagonal deck",
+    "Clipped corner",
+    "Octagon floor",
+    "Square hatch floor",
+    "Round well opening",
+    "Open slats",
+    "Sunken entry",
+    "Raised dais",
+    "Border trim",
+    "Deck skirt",
+    "Short pile",
+    "Long pile",
+    "Paired pile",
+    "Flared foot",
+    "Cap block",
+    "Corner knee",
+    "Curved brace",
+    "Inverted brace",
+    "Half header",
+    "Twin header",
+    "Diagonal strut",
+    "Tied truss",
+    "Pocket door",
+    "Sliding shutter",
+    "Double shutter",
+    "Round porthole",
+    "Corner window",
+    "Serving hatch",
+    "Half door",
+    "High vent",
+    "Reed panel",
+    "Weave divider",
+    "Offset entrance",
+    "Corner louver",
+    "Short hip",
+    "Long hip",
+    "Inner valley",
+    "Outer hip",
+    "Clipped ridge",
+    "Ridge end",
+    "Open ridge",
+    "Rafter tail",
+    "Roof hatch",
+    "Dormer window",
+    "Porch eave",
+    "Half slope",
+    "Curved corner",
+    "Rain gutter",
+    "Downspout",
+    "Narrow stair",
+    "Returning stair",
+    "Quarter turn",
+    "Half landing",
+    "Cliff ladder",
+    "Deck ladder",
+    "Rope ladder",
+    "Sloped handrail",
+    "End baluster",
+    "Corner rail",
+    "Rope guard",
+    "Hinged hatch",
+    "Saw cradle",
+    "Timber buck",
+    "Board press",
+    "Steam box",
+    "Joiner’s vise",
+    "Tool grinder",
+    "Peg board",
+    "Assembly table",
 ];
-pub(super) const COST: [u32; 31] = [
-    3, 3, 2, 2, 4, 0, 2, 1, 1, 3, 2, 2, 3, 2, 1, 5, 3, 3, 3, 2, 4, 2, 4, 1, 2, 2, 3, 2, 1, 1, 3,
+pub(super) const COST: [u32; 102] = [
+    3, 3, 2, 2, 4, 0, 2, 1, 1, 3, 2, 2, 3, 2, 1, 5, 3, 3, 3, 2, 4, 2, 4, 1, 2, 2, 3, 2, 1, 1, 3, 2,
+    1, 2, 3, 3, 3, 3, 2, 3, 4, 1, 2, 1, 2, 2, 1, 1, 1, 2, 2, 1, 2, 2, 3, 3, 2, 3, 2, 3, 2, 2, 1, 2,
+    2, 3, 2, 3, 5, 4, 4, 4, 3, 3, 3, 4, 5, 3, 3, 4, 4, 4, 2, 4, 3, 2, 3, 2, 2, 1, 1, 2, 1, 2, 3, 3,
+    5, 4, 3, 4, 2, 4,
 ];
 const PIER: usize = 0;
 const FLOOR: usize = 1;
@@ -151,6 +230,7 @@ fn pieces() -> std::sync::RwLockReadGuard<'static, Vec<Piece>> {
 #[derive(Clone, Copy, Debug)]
 struct Piece {
     kind: usize,
+    toggled: bool,
     // Always the centre of the supporting tile. A wall's side is its rotation.
     p: Vec3,
     r: u8,
@@ -161,19 +241,24 @@ struct Piece {
 }
 impl Piece {
     fn tile(self) -> bool {
-        self.kind <= FLOOR
+        self.kind <= FLOOR || matches!(self.kind, 31..=40 | 85)
     }
     fn wall(self) -> bool {
-        matches!(self.kind, WALL | DOOR | 6..=14 |24..=30)
+        matches!(self.kind, WALL | DOOR | 6..=14 |24..=30|41..=66|82..=84|86..=93)
     }
     fn roof(self) -> bool {
-        matches!(self.kind, ROOF | 15..=17)
+        matches!(self.kind, ROOF | 15..=17|67..=81)
     }
     fn stair(self) -> bool {
-        matches!(self.kind, 24 | 25)
+        matches!(self.kind, 24 | 25 |82..=84|86..=88)
     }
     fn fit(self) -> Option<Vec3> {
         Some(match self.kind {
+            94..=101 => vec3(
+                0.90,
+                [1.22, 1.34, 1.67, 1.54, 1.25, 1.50, 1.98, 1.12][self.kind - 94],
+                0.47,
+            ),
             18 => vec3(0.91, 0.8, 0.46),
             19 => vec3(0.92, 0.51, 0.24),
             20 => vec3(1.06, 0.66, 0.53),
@@ -185,6 +270,15 @@ impl Piece {
     }
     fn edge_limits(self) -> (f32, f32, f32) {
         match self.kind {
+            41 => (HALF, 0., 0.09),
+            42 => (HALF, -0.61, 0.),
+            43..=47 => (
+                if self.kind == 45 { 0.98 } else { 0.18 },
+                -0.1,
+                if self.kind == 44 { 2.5 } else { 1.1 },
+            ),
+            48..=54 => (HALF, 1.89, 2.53),
+            89..=93 => (if self.kind == 90 { 0.10 } else { HALF }, 0., 1.06),
             7 => (HALF, 0., 1.24),
             8 => (HALF, 0., 0.99),
             9 => (HALF, 0., 2.),
@@ -196,7 +290,9 @@ impl Piece {
     }
     fn opening(self) -> f32 {
         match self.kind {
-            DOOR => 0.72,
+            55 | 61 if self.toggled => 0.,
+            93 if self.toggled => 1.34,
+            DOOR | 55 | 61 | 65 => 0.72,
             10 => 1.08,
             13 => 1.36,
             30 => 1.12,
@@ -211,6 +307,18 @@ impl Piece {
     }
     fn edge(self) -> Vec3 {
         self.p + self.side() * HALF
+    }
+    // Extra treads carry a deck down a sloping beach. A pier over
+    // deep water keeps its original eight-rung run.
+    fn entry_steps(self) -> usize {
+        if self.kind!=24 {return 8}
+        for n in 8..=16{
+            let p=self.edge()+self.side()*(n as f32*0.24);
+            let surface=terrain::floor(p.x,p.z);
+            if surface < -0.6 {return if n==8 {8} else {n-1}}
+            if self.p.y-0.17*n as f32 <= surface+0.12 {return n}
+        }
+        16
     }
     fn shares(self, q: Vec3) -> bool {
         (self.p - q).abs().max_element() < 0.015
@@ -252,7 +360,8 @@ impl Piece {
     }
     fn conflicts(self, b: Self) -> bool {
         if self.tile() && b.tile() {
-            return self.xy(b.p) < SPAN - 0.012;
+            let gap = (self.p - b.p).abs() - self.half() - b.half();
+            return gap.x < -0.012 && gap.z < -0.012;
         }
         if self.wall() && b.wall() {
             return self.edge().distance_squared(b.edge()) < 0.01;
@@ -276,18 +385,18 @@ impl Piece {
         let top = eye.y + 0.13 - self.p.y;
         let feet = eye.y - body - self.p.y;
         if self.tile() {
-            if feet >= -0.025 {
+            if feet >= if self.kind == 39 { -0.18 } else { -0.025 } {
                 return false;
             }
-            if top > -0.15 && feet < -0.08 && self.xy(eye) < HALF + 0.02 {
+            if top > -0.15 && feet < -0.08 && self.contains(eye, 0.02) {
                 return true;
             }
             return POSTS.iter().enumerate().any(|(i, post)| {
                 top > -self.legs[i]
-                    && ((eye - self.p).with_y(0.) - *post).length_squared() < 0.29 * 0.29
+                    && ((eye - self.p).with_y(0.) - self.pile(*post)).length_squared() < 0.29 * 0.29
             });
         }
-        if top < 0. {
+        if top < 0. || matches!(self.kind, 41 | 42) {
             return false;
         }
         let d = self.local(eye);
@@ -303,7 +412,10 @@ impl Piece {
                 && top > bottom
                 && (d.z - (HALF - 0.08)).abs() < 0.30
                 && d.x.abs() < w + 0.15
-                && (self.opening() == 0. || d.x.abs() > self.opening() - 0.25 || top > 2.13);
+                && (self.opening() == 0.
+                    || (d.x - if self.kind == 65 { 0.62 } else { 0. }).abs()
+                        > self.opening() - 0.25
+                    || top > 2.13);
         }
         let ceiling = HIGH - 0.1
             + match self.kind {
@@ -328,7 +440,8 @@ fn encode(list: &[Piece]) -> Value {
                     b.p.to_array().map(f32::to_bits),
                     b.r,
                     b.legs.map(f32::to_bits),
-                    b.offset.to_array().map(f32::to_bits)
+                    b.offset.to_array().map(f32::to_bits),
+                    b.toggled
                 ])
             })
             .collect(),
@@ -355,6 +468,8 @@ fn parse(v: &Value) -> Option<Piece> {
         Vec3::ZERO
     };
     let b = Piece {
+        toggled: matches!(kind, 55..=57 | 61 | 93)
+            && v.get(5).and_then(Value::as_bool).unwrap_or(false),
         kind,
         p,
         r,
@@ -398,26 +513,33 @@ pub(super) fn len() -> usize {
     pieces().len()
 }
 pub(super) fn protects(p: Vec3, radius: f32) -> bool {
+    borough::plot(p, radius) || super::garden::protects(p, radius) || super::routes::protects(p, radius + 0.8) || super::harbor::protects(p, radius) || supports_at(p, radius)
+}
+// Dig protection covers all garden beds, including open gates. An animal
+// follows the actual barrier instead, while still avoiding the pier piles.
+pub(super) fn supports_at(p: Vec3, radius: f32) -> bool {
     pieces().iter().any(|b| {
         b.tile()
             && b.xy(p) < HALF + radius + 0.15
             && POSTS.iter().enumerate().any(|(i, post)| {
-                let soil = b.p + *post - Vec3::Y * b.legs[i];
+                let soil = b.p + b.pile(*post) - Vec3::Y * b.legs[i];
                 (p.y - soil.y).abs() < radius + 2. && (soil - p).with_y(0.).length() < radius + 0.22
             })
     })
 }
 pub(super) fn room(eye: Vec3) -> bool {
-    !pieces().iter().any(|b| b.obstructs(eye, 1.62))
+    borough::room(eye, 1.62) && super::furnish::room(eye,1.62) && super::garden::room(eye, 1.62) && super::routes::room(eye, 1.62) && super::harbor::room(eye, 1.62) && !pieces().iter().any(|b| b.obstructs(eye, 1.62))
 }
 pub(super) fn swimmable(eye: Vec3) -> bool {
-    !pieces().iter().any(|b| b.obstructs(eye, 0.22))
+    borough::room(eye, 0.22) && super::furnish::room(eye,0.22) && super::garden::room(eye, 0.22) && super::routes::room(eye, 0.22) && super::harbor::room(eye, 0.22) && !pieces().iter().any(|b| b.obstructs(eye, 0.22))
 }
 pub(super) fn board(eye: Vec3, jump: bool) -> Option<f32> {
+    if let Some(y) = super::harbor::board(eye, jump) { return Some(y); }
+    if let Some(y) = super::routes::board(eye, jump) { return Some(y); }
     pieces()
         .iter()
         .find(|b| {
-            b.tile() && b.xy(eye) < HALF + 0.30 && (b.p.y - eye.y) <= if jump { 1.37 } else { 0.5 }
+            b.tile() && b.contains(eye, 0.30) && (b.p.y - eye.y) <= if jump { 1.37 } else { 0.5 }
         })
         .map(|b| b.p.y)
 }
@@ -435,9 +557,9 @@ fn stair_count(tile: Piece, dir: Vec3) -> usize {
     }
 }
 fn exposed(site: &[Piece], tile: Piece, dir: Vec3) -> bool {
-    !site.iter().any(|b| {
+    !super::furnish::solid_edge(tile.p, dir) && !site.iter().any(|b| {
         b.tile() && b.shares(tile.p + dir * SPAN)
-            || b.wall() && b.opening() == 0. && b.shares(tile.p) && b.side() == dir
+            || (b.stair() || b.wall() && b.opening() == 0.) && b.shares(tile.p) && b.side() == dir
     })
 }
 fn standing(site: &[Piece], eye: Vec3, mut bed: f32) -> f32 {
@@ -446,7 +568,16 @@ fn standing(site: &[Piece], eye: Vec3, mut bed: f32) -> f32 {
         if b.stair() {
             let q = b.local(eye);
             let z = q.z - HALF;
-            if (0.0..=1.92).contains(&z) && q.x.abs() < 0.84 && foot > b.p.y - 2. {
+            if b.kind >= 82 {
+                if let Some(drop) = b.tread(q.x, z) {
+                    let y = b.p.y - drop;
+                    if y - foot < 0.52 {
+                        bed = bed.max(y)
+                    }
+                }
+                continue;
+            }
+            if (0.0..=3.84).contains(&z) && q.x.abs() < 0.84 && foot > b.p.y - 3.22 && (z<=1.92 || z<=b.entry_steps() as f32*0.24) {
                 let u = z / 0.24;
                 let y = b.p.y - 0.17 * if b.kind == 24 { u.ceil() } else { u };
                 if y - foot < 0.52 {
@@ -457,9 +588,14 @@ fn standing(site: &[Piece], eye: Vec3, mut bed: f32) -> f32 {
         if !b.tile() || b.p.y <= bed || b.xy(eye) > HALF + 1.4 || eye.y < b.p.y - 0.02 {
             continue;
         }
-        if b.xy(eye) <= HALF + 0.02 {
+        if b.contains(eye, 0.02) {
             if b.p.y - foot < 1.4 {
-                bed = bed.max(b.p.y);
+                let y = match b.kind {
+                    39 => -0.15,
+                    40 => 0.16,
+                    _ => 0.,
+                } * (1. - b.local(eye).z.abs() / HALF).max(0.);
+                bed = bed.max(b.p.y + y);
             }
         } else if b.kind == FLOOR {
             let d = eye - b.p;
@@ -478,10 +614,27 @@ fn standing(site: &[Piece], eye: Vec3, mut bed: f32) -> f32 {
     bed
 }
 pub(super) fn support(eye: Vec3, bed: f32) -> f32 {
-    standing(&pieces(), eye, bed)
+    let deck = borough::support(eye, standing(&pieces(), eye, bed));
+    super::furnish::support(eye,super::harbor::support(eye, super::routes::support(eye, deck)))
 }
 
-fn ray_box(eye: Vec3, dir: Vec3, centre: Vec3, half: Vec3) -> Option<f32> {
+// A boat can tie to an exposed full bay from an existing save. Keep
+// contact calculations in timber coordinates, including the pier edges.
+pub(super) fn harbor_decks(mut f: impl FnMut(Vec3)) {
+    for b in pieces().iter().filter(|b| matches!(b.kind, PIER | FLOOR)) {
+        f(b.p);
+    }
+}
+pub(super) fn dock_solid(q: Vec3, radius: f32) -> bool {
+    pieces().iter().any(|b| b.tile() && b.p.y > -0.75 &&
+        b.p.y < 12.0 && b.contains(q, radius))
+}
+pub(super) fn aimed_support(eye: Vec3, dir: Vec3) -> Option<Vec3> {
+    let b = layout(&pieces(), eye, dir, REMOVE, 0, 0, 0).ok()?.b;
+    matches!(b.kind, PIER | FLOOR).then_some(b.p)
+}
+
+pub(super) fn ray_box(eye: Vec3, dir: Vec3, centre: Vec3, half: Vec3) -> Option<f32> {
     let mut low = 0f32;
     let mut high = RANGE;
     let off = centre - eye;
@@ -501,15 +654,23 @@ fn ray_box(eye: Vec3, dir: Vec3, centre: Vec3, half: Vec3) -> Option<f32> {
 }
 fn ray_hit(b: Piece, eye: Vec3, dir: Vec3) -> Option<f32> {
     if b.tile() {
-        return ray_box(eye, dir, b.p - Vec3::Y * 0.09, vec3(HALF, 0.095, HALF));
+        return ray_box(eye, dir, b.p - Vec3::Y * 0.09, b.half().with_y(0.095))
+            .filter(|t| b.contains(eye + dir * *t, 0.02));
     }
     let q = b.local(eye);
     let ray = vec3(b.right().dot(dir), dir.y, b.side().dot(dir));
     if let Some(e) = b.fit() {
         return ray_box(q, ray, Vec3::Y * e.y * 0.5, e.with_y(e.y * 0.5));
     }
+    if b.kind == 93 && b.toggled {
+        return ray_box(q, ray, vec3(0., -0.39, HALF + 0.15), vec3(1.53, 0.49, 0.26));
+    }
+    if b.stair() && b.kind >= 82 {
+        return b.stair_pick(q, ray);
+    }
     if b.stair() {
-        return (0..8)
+        if q.abs().max_element()>15.{return None}
+        return (0..b.entry_steps())
             .filter_map(|i| {
                 ray_box(
                     q,
@@ -531,18 +692,23 @@ fn ray_hit(b: Piece, eye: Vec3, dir: Vec3) -> Option<f32> {
                 vec3(w, (h - lo) * 0.5, 0.12),
             );
         }
+        let shift = if b.kind == 65 { 0.62 } else { 0. };
         let x = (HALF + gap) * 0.5;
-        [(-x, HALF - x, 0.), (x, HALF - x, 0.), (0., gap, 2.13)]
-            .into_iter()
-            .filter_map(|(x, w, y)| {
-                ray_box(
-                    q,
-                    ray,
-                    vec3(x, (HIGH + y) * 0.5, HALF - 0.08),
-                    vec3(w, (HIGH - y) * 0.5, 0.1),
-                )
-            })
-            .min_by(f32::total_cmp)
+        [
+            (-x + shift * 0.5, HALF - x + shift * 0.5, 0.),
+            (x + shift * 0.5, HALF - x - shift * 0.5, 0.),
+            (shift, gap, 2.13),
+        ]
+        .into_iter()
+        .filter_map(|(x, w, y)| {
+            ray_box(
+                q,
+                ray,
+                vec3(x, (HIGH + y) * 0.5, HALF - 0.08),
+                vec3(w, (HIGH - y) * 0.5, 0.1),
+            )
+        })
+        .min_by(f32::total_cmp)
     } else {
         if b.kind == 17 {
             return ray_box(q, ray, vec3(0., HIGH, 0.), vec3(1.73, 0.17, 1.73));
@@ -625,31 +791,6 @@ fn edge_towards(q: Vec3) -> u8 {
         2
     }
 }
-fn adjacent(site: &[Piece], eye: Vec3, dir: Vec3, target: Vec3) -> Option<Vec3> {
-    let mut best = None;
-    let mut nearest = f32::INFINITY;
-    for &tile in site {
-        if !tile.tile() || tile.xy(eye) > RANGE + HALF {
-            continue;
-        }
-        let q = aim_deck(eye, dir, tile);
-        if tile.xy(q) > SPAN + HALF && tile.xy(target) > SPAN + HALF {
-            continue;
-        }
-        let handle = if tile.xy(q) <= SPAN + HALF { q } else { target };
-        for side in SIDES {
-            let pos = tile.p + side * SPAN;
-            let score = (pos - handle).with_y(0.).length_squared();
-            if score < nearest && (pos - eye).length() <= RANGE + 0.25 && (pos - eye).dot(dir) > 0.2
-            {
-                nearest = score;
-                best = Some(pos);
-            }
-        }
-    }
-    best
-}
-
 struct Plan {
     b: Piece,
     remove: Option<usize>,
@@ -696,7 +837,12 @@ fn layout(
     timber: u32,
     snap_mode: u8,
 ) -> Result<Plan, &'static str> {
-    if !eye.is_finite() || !dir.is_finite() || dir.length_squared() < 0.01 || item >= 30 {
+    if !eye.is_finite()
+        || !dir.is_finite()
+        || dir.length_squared() < 0.01
+        || item == 30
+        || item >= NAMES.len()
+    {
         return Err("Choose a piece");
     }
     let dir = dir.normalize();
@@ -718,6 +864,7 @@ fn layout(
         });
     }
     let mut b = Piece {
+        toggled: false,
         p: Vec3::ZERO,
         r: rotation % 4,
         kind: item,
@@ -726,15 +873,7 @@ fn layout(
     };
     if b.tile() {
         let target = ground_target(eye, dir);
-        let snap = match snap_mode {
-            1..=4 => site
-                .iter()
-                .filter(|v| v.tile() && v.xy(target) < SPAN + HALF)
-                .min_by(|a, b| a.xy(target).total_cmp(&b.xy(target)))
-                .map(|v| v.p + SIDES[snap_mode as usize - 1] * SPAN),
-            5 => None,
-            _ => adjacent(site, eye, dir, target),
-        };
+        let snap = socket(site, eye, dir, target, b, snap_mode).map(|p| p.0);
         b.p = snap.unwrap_or_else(|| (target * 8.).round() / 8.);
         if b.p.x.abs().max(b.p.z.abs()) + HALF > world::bound() {
             return Err("Outside the island boundary");
@@ -747,15 +886,18 @@ fn layout(
         // Probe both the centre and outer faces so a plank cannot cut the bank.
         for i in -2..=2 {
             for j in -2..=2 {
-                let x = b.p.x + i as f32 * 0.79;
-                let z = b.p.z + j as f32 * 0.79;
+                let x = b.p.x + i as f32 * b.half().x * 0.494;
+                let z = b.p.z + j as f32 * b.half().z * 0.494;
+                if !b.contains(vec3(x, b.p.y, z), 0.05) {
+                    continue;
+                }
                 let y = terrain::height(x, z);
                 hi = hi.max(y);
                 low = low.min(y);
             }
         }
         for (i, offset) in POSTS.iter().enumerate() {
-            let q = b.p + *offset;
+            let q = b.p + b.pile(*offset);
             let y = terrain::height(q.x, q.z);
             b.legs[i] = y;
             hi = hi.max(y);
@@ -776,18 +918,32 @@ fn layout(
         if hi > b.p.y + 0.015 {
             return Ok(Plan::rejected(b, "Lower the bank or level the ground"));
         }
-        if b.p.y - low > if b.kind == PIER { 16. } else { 4.5 } {
+        if b.p.y - low
+            > if b.kind == PIER || b.kind >= 31 {
+                16.
+            } else {
+                4.5
+            }
+        {
             return Ok(Plan::rejected(b, "Too deep for these posts"));
         }
         if low < 0. && b.kind == FLOOR && snap.is_none() && hi < -0.7 {
             return Ok(Plan::rejected(b, "Start with a pier over deeper water"));
         }
-        if b.xy(eye) < HALF + 0.20 && eye.y - b.p.y < 1.54 {
+        if b.contains(eye, 0.20) && eye.y - b.p.y < 1.54 {
             return Ok(Plan::rejected(b, "Step clear of the deck"));
         }
         for i in -1..=1 {
             for j in -1..=1 {
-                let q = b.p + vec3(i as f32 * 1.21, 0.54, j as f32 * 1.21);
+                let q = b.p
+                    + vec3(
+                        i as f32 * b.half().x * 0.76,
+                        0.54,
+                        j as f32 * b.half().z * 0.76,
+                    );
+                if !b.contains(q, 0.05) {
+                    continue;
+                }
                 if !terrain::safe(q) || !super::clearance::swimmable(q, 0.16) {
                     return Ok(Plan::rejected(b, "Clear the site before building"));
                 }
@@ -815,6 +971,9 @@ fn layout(
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .ok_or("Aim at a floor or pier")?;
         b.p = hit.1.p;
+        if hit.1.partial() {
+            return Ok(Plan::rejected(b, "Choose a complete deck for fittings"));
+        }
         b.offset = b.position(hit.2 - b.p);
         if b.wall() {
             b.r = (if (1..=4).contains(&snap_mode) {
@@ -834,6 +993,12 @@ fn layout(
                 },
             ));
         }
+    }
+    if super::routes::protects(b.p, if b.tile() { HALF } else { 0.5 }) {
+        return Ok(Plan::rejected(b, "Leave room beside the stonework"));
+    }
+    if b.tile() && borough::plot(b.p, HALF) {
+        return Ok(Plan::rejected(b, "A town building occupies this spot"));
     }
     if site.iter().any(|v| v.conflicts(b)) {
         return Ok(Plan::rejected(b, "Space already occupied"));
@@ -868,24 +1033,38 @@ pub(super) fn preview(
     rotation: u8,
     timber: u32,
     snap: u8,
-    blocked:Option<&'static str>,
-) -> &'static str {
+    blocked: Option<&'static str>,
+) -> String {
     match layout(&pieces(), eye, dir, item, rotation, timber, snap) {
         Err(reason) => {
-    if item!=REMOVE{
-    let d=dir.with_y(0.).normalize_or(Vec3::NEG_Z);
-    let pos=eye+d*3.5;
-    let p=pos.with_y(terrain::rock_top(pos.x,pos.z).max(-0.1));
-    let b=Piece{p,r:rotation%4,kind:item,legs:[p.y-0.3;4],offset:Vec3::ZERO};
-    timber::piece(m,b,&[]);super::camp::color(m,false);
-    }
-    reason
-    },
+            if item != REMOVE {
+                let d = dir.with_y(0.).normalize_or(Vec3::NEG_Z);
+                let pos = eye + d * 3.5;
+                let p = pos.with_y(terrain::rock_top(pos.x, pos.z).max(-0.1));
+                let b = Piece {
+                    toggled: false,
+                    p,
+                    r: rotation % 4,
+                    kind: item,
+                    legs: [p.y - 0.3; 4],
+                    offset: Vec3::ZERO,
+                };
+                timber::piece(m, b, &[]);
+                super::camp::color(m, false);
+            }
+            reason.into()
+        }
         Ok(p) => {
-            if p.remove.is_some(){timber::outline(m,p.b,vec3(1.,0.54,0.04))}
-            else{timber::piece(m,p.b,&pieces())}
-            super::camp::color(m,p.issue.is_none()&&blocked.is_none()&&p.remove.is_none());
-            blocked.unwrap_or(p.message())
+            if p.remove.is_some() {
+                timber::outline(m, p.b, vec3(1., 0.54, 0.04))
+            } else {
+                timber::piece(m, p.b, &pieces())
+            }
+            super::camp::color(
+                m,
+                p.issue.is_none() && blocked.is_none() && p.remove.is_none(),
+            );
+            sockets::readout(m, &p, blocked, eye, dir, snap)
         }
     }
 }
@@ -895,7 +1074,10 @@ fn commit(site: &mut Vec<Piece>, p: Plan, timber: &mut u32) -> Result<&'static s
     }
     let cost = COST[p.b.kind];
     if let Some(ix) = p.remove {
-        site.remove(ix);
+        let removed = site.remove(ix);
+        if removed.kind == 20 {
+            borough::vacate(removed.p + removed.offset);
+        }
         *timber = timber.saturating_add(cost);
         return Ok("Timber recovered");
     }
@@ -924,12 +1106,19 @@ pub(super) fn act(
     // Validate the current aim on confirmation. Geometry queries may touch the
     // terrain system, so never hold a write lock while evaluating a site.
     let p = layout(&pieces(), eye, dir, item, rotation, *timber, snap)?;
+    if p.remove.is_some() && p.b.tile() && super::furnish::on_tile(p.b.p){
+        return Err("Remove the pieces on this floor first");
+    }
     let mut list = SITE.write().unwrap_or_else(|e| e.into_inner());
     commit(&mut list, p, timber)
 }
 
 pub(super) fn footprints() -> Vec<Vec3> {
-    pieces().iter().filter(|p| p.tile()).map(|p| p.p).collect()
+    let mut tiles: Vec<_> = pieces().iter().filter(|p| p.tile()).map(|p| p.p).collect();
+    super::routes::extend_tiles(&mut tiles);
+    super::harbor::extend_tiles(&mut tiles);
+    super::furnish::extend_tiles(&mut tiles);
+    tiles
 }
 
 pub(super) fn covered(tiles: &[Vec3], p: Vec3) -> bool {
@@ -939,7 +1128,7 @@ pub(super) fn covered(tiles: &[Vec3], p: Vec3) -> bool {
 }
 pub(super) fn gate_in_reach(eye: Vec3, dir: Vec3) -> bool {
     pieces().iter().any(|b| {
-        matches!(b.kind, 26 | 30)
+        matches!(b.kind, 26 | 30 | 55..=57 | 61 | 93)
             && ray_hit(Piece { kind: 26, ..*b }, eye, dir).is_some_and(|v| v < 4.)
     })
 }
@@ -950,13 +1139,43 @@ pub(super) fn gate(eye: Vec3, dir: Vec3) -> Option<&'static str> {
         .enumerate()
         .filter_map(|(i, b)| {
             let mut b = *b;
-            if b.kind == 30 {
-                b.kind = 26
+            if matches!(b.kind, 30 | 55..=57 | 61 | 93) {
+                b.kind = 26;
             }
             ray_hit(b, eye, dir).filter(|d| *d < 4.).map(|d| (i, d))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))?;
     let b = &mut list[i];
+    if matches!(b.kind, 55..=57 | 61 | 93) {
+        b.toggled = !b.toggled;
+        if b.obstructs(eye, 1.62) && !matches!(b.kind, 56 | 57) {
+            b.toggled = !b.toggled;
+            return Some("Step clear first");
+        }
+        return Some(match b.kind {
+            93 => {
+                if b.toggled {
+                    "Hatch lowered"
+                } else {
+                    "Hatch raised"
+                }
+            }
+            55 | 61 => {
+                if b.toggled {
+                    "Door closed"
+                } else {
+                    "Door opened"
+                }
+            }
+            _ => {
+                if b.toggled {
+                    "Shutters closed"
+                } else {
+                    "Shutters opened"
+                }
+            }
+        });
+    }
     b.kind = match b.kind {
         26 => 30,
         30 => 26,
@@ -973,41 +1192,152 @@ pub(super) fn gate(eye: Vec3, dir: Vec3) -> Option<&'static str> {
     })
 }
 
-pub(super) fn bench(p:Vec3)->bool {
-    pieces().iter().any(|b|b.kind==22&&(b.p+b.offset+Vec3::Y*0.76).distance(p)<4.3)
+pub(super) fn comfort(p:Vec3)->u32 {
+    pieces().iter().filter(|b|(b.p+b.offset-p).length()<7.).fold(0,|flags,b|flags|match b.kind{18=>16,19|23=>4,21=>1,22|94..=101=>32,11|67..=68=>64,_=>0})
 }
-pub(super) fn plot(p:Vec3,r:f32)->bool{
-    pieces().iter().any(|b|b.tile()&&b.xy(p)<HALF+r&&(b.p.y-p.y).abs()<2.7)
+pub(super) fn bench(p: Vec3) -> bool {
+    borough::near(26, p, 4.3) || pieces().iter().any(|b| {
+        matches!(b.kind, 22 | 94..=101) && (b.p + b.offset + Vec3::Y * 0.76).distance(p) < 4.3
+    })
+}
+pub(super) fn plot(p: Vec3, r: f32) -> bool {
+    super::routes::protects(p, r) || super::harbor::protects(p,r) || timber_plot(p, r)
+}
+pub(super) fn timber_plot(p: Vec3, r: f32) -> bool {
+    borough::plot(p, r) || pieces()
+        .iter()
+        .any(|b| b.tile() && b.xy(p) < HALF + r && (b.p.y - p.y).abs() < 2.7)
 }
 
-pub(super) fn focus_snap(eye:Vec3,dir:Vec3,item:usize,rotation:u8,snap:u8)->Option<Vec3>{
-    layout(&pieces(),eye,dir,item,rotation,u32::MAX,snap).ok().map(|p|p.b.p)
+pub(super) fn focus_snap(
+    eye: Vec3,
+    dir: Vec3,
+    item: usize,
+    rotation: u8,
+    snap: u8,
+) -> Option<Vec3> {
+    layout(&pieces(), eye, dir, item, rotation, u32::MAX, snap)
+        .ok()
+        .map(|p| p.b.p)
 }
 
-pub(super) fn deck(eye:Vec3,dir:Vec3)->Option<Vec3>{
- pieces().iter().filter(|v|v.tile()&&dir.y< -0.06).filter_map(|v|{
- let t=(v.p.y-eye.y)/dir.y;let q=eye+dir*t;
- ((0.1..6.5).contains(&t)&&v.xy(q)<HALF).then_some((t,q.with_y(v.p.y)))
- }).min_by(|a,b|a.0.total_cmp(&b.0)).map(|a|a.1)
+pub(super) fn deck(eye: Vec3, dir: Vec3) -> Option<Vec3> {
+    if dir.y >= -0.06 {
+        return None;
+    }
+    let mut hit = pieces()
+        .iter()
+        .filter(|v| v.tile())
+        .filter_map(|v| {
+            let t = (v.p.y - eye.y) / dir.y;
+            let q = eye + dir * t;
+            ((0.1..6.5).contains(&t) && v.contains(q, 0.) && !v.partial())
+                .then_some((t, q.with_y(v.p.y)))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0));
+    borough::each_surface(eye, |p, half, table| {
+        if table { return; }
+        let t = (p.y - eye.y) / dir.y;
+        let q = eye + dir * t;
+        let d = (q - p).abs();
+        if (0.1..6.5).contains(&t) && d.x <= half.x && d.z <= half.z
+            && hit.is_none_or(|(distance, _)| t < distance)
+        {
+            hit = Some((t, q.with_y(p.y)));
+        }
+    });
+    hit.map(|a| a.1)
 }
-pub(super) fn roof_at(p:Vec3)->bool{pieces().iter().any(|v|v.roof()&&v.kind!=17&&v.xy(p)<HALF&&(p.y-v.p.y).abs()<1.8)}
-pub(super) fn occupied(p:Vec3,r:f32)->bool{
- pieces().iter().filter(|v|!v.tile()&&(v.p.y-p.y).abs()<1.6).any(|v|{
- if let Some(e)=v.extents(){let d=(v.p+v.offset-p).abs();return d.x<e.x+r&&d.z<e.z+r}
- if v.wall(){let d=v.edge()-p;return d.dot(v.side()).abs()<0.11+r&&d.dot(v.right()).abs()<HALF+r}
- false
- })
+pub(super) fn frame_near(p: Vec3)->bool {
+    borough::frame_near(p) || pieces().iter().any(|b| (b.wall()||matches!(b.kind,13|28)) && b.xy(p)<1.65 && (b.p.y-p.y).abs()<0.1)
 }
-pub(super) fn utility(eye:Vec3,dir:Vec3)->Option<(usize,Vec3)>{
- pieces().iter().filter(|p|matches!(p.kind,20|21)).filter_map(|v|{
- let p=v.p+v.offset;let ray=p+Vec3::Y*0.42-eye;
- (ray.length()<4.3&&ray.dot(dir)>0.&&ray.cross(dir).length()<0.83).then_some((v.kind,p,ray.cross(dir).length()))
- }).min_by(|a,b|a.2.total_cmp(&b.2)).map(|a|(a.0,a.1))
+pub(super) fn roof_at(p: Vec3) -> bool {
+    if borough::roof_at(p) || super::furnish::roof_at(p){return true}
+    pieces()
+        .iter()
+        .any(|v| v.roof() && v.kind != 17 && v.xy(p) < HALF && (p.y - v.p.y).abs() < 1.8)
 }
-pub(super) fn protected(site:&super::camp::Camp,eye:Vec3,dir:Vec3,item:usize,rotation:u8,snap:u8)->Option<&'static str>{
- let v=layout(&pieces(),eye,dir,item,rotation,u32::MAX,snap).ok()?.b;
- if item==REMOVE && v.kind==21 && site.full(super::camp::key(v.p+v.offset,38)){return Some("Empty the sea chest first")}
- if v.tile() && site.protected(v.p,1.58){return Some("Move the camp fittings first")}
- if let Some(e)=v.fit(){if site.protected(v.p+v.offset,e.x*0.72){return Some("Move the camp fittings first")}}
- None
+pub(super) fn occupied(p: Vec3, r: f32) -> bool {
+    borough::occupied(p, r) || timber_occupied(p, r)
+}
+pub(super) fn timber_occupied(p: Vec3, r: f32) -> bool {
+    pieces()
+        .iter()
+        .filter(|v| !v.tile() && (v.p.y - p.y).abs() < 1.6)
+        .any(|v| {
+            if let Some(e) = v.extents() {
+                let d = (v.p + v.offset - p).abs();
+                return d.x < e.x + r && d.z < e.z + r;
+            }
+            if v.wall() {
+                let d = v.edge() - p;
+                return d.dot(v.side()).abs() < 0.11 + r && d.dot(v.right()).abs() < HALF + r;
+            }
+            false
+        })
+}
+pub(super) fn utility(eye: Vec3, dir: Vec3) -> Option<(usize, Vec3)> {
+    pieces()
+        .iter()
+        .filter(|p| matches!(p.kind, 20 | 21))
+        .filter_map(|v| {
+            let p = v.p + v.offset;
+            let ray = p + Vec3::Y * 0.42 - eye;
+            (ray.length() < 4.3 && ray.dot(dir) > 0. && ray.cross(dir).length() < 0.83).then_some((
+                v.kind,
+                p,
+                ray.cross(dir).length(),
+            ))
+        })
+        .min_by(|a, b| a.2.total_cmp(&b.2))
+        .map(|a| (a.0, a.1))
+}
+pub(super) fn protected(
+    site: &super::camp::Camp,
+    eye: Vec3,
+    dir: Vec3,
+    item: usize,
+    rotation: u8,
+    snap: u8,
+) -> Option<&'static str> {
+    let v = layout(&pieces(), eye, dir, item, rotation, u32::MAX, snap)
+        .ok()?
+        .b;
+    if item == REMOVE && v.kind == 21 && site.full(super::camp::key(v.p + v.offset, 38)) {
+        return Some("Empty the sea chest first");
+    }
+    if v.tile() && super::harbor::occupies_tile(v.p, item == REMOVE) {
+        return Some("Move the dock fittings first");
+    }
+    if item != REMOVE && !v.tile() && super::harbor::protects(
+        if v.wall() { v.edge() } else { v.p + v.offset }, 0.30
+    ) {
+        return Some("Leave space around the dock fittings");
+    }
+    if item != REMOVE && v.tile() && super::garden::protects(v.p, 1.58) {
+        return Some("Move the garden first");
+    }
+    if v.tile() && site.protected(v.p, 1.58) {
+        return Some("Move the camp fittings first");
+    }
+    if let Some(e) = v.fit() {
+        if site.protected(v.p + v.offset, e.x * 0.72) {
+            return Some("Move the camp fittings first");
+        }
+    }
+    None
+}
+
+pub(super) fn advice(k: usize) -> &'static str {
+    match k{
+        31|32|85=>"Aim left or right of a bay centre to dock a short landing. Rotate to change the long edge.",
+        36|37=>"Leave a clear opening to the water. Aim at the boards to remove this bay.",
+        33..=40=>"Set this bay over the bank. Full, uncut bays support walls and furniture.",
+        41..=54=>"Pick a clear outer deck edge. Rotate the piece or pin another socket.",
+        55..=66=>"Aim at a complete floor and turn to pick a wall. Leave room for the entrance.",
+        67..=81=>"Aim at a full bay. Turn to line up the ridge with neighbouring thatch.",
+        82..=88=>"Fit steps at a free edge. Walk down the treads or swim up to the top rung.",
+        89..=93=>"Fit to an exposed edge. Keep the approach to a stair clear.",
+        _=>"Place on a complete floor. Interact nearby to use this as a workbench.",
+    }
 }

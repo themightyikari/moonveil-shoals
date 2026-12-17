@@ -1,0 +1,92 @@
+[
+  {
+    "model": 0,
+    "pack": "Creatures_And_Bosses_Part3",
+    "source": "boss_glacier_rimescale_wyrm.glb",
+    "sha256": "672df9c6da588a1d760f849d2d921c28bc4b84f69528fb5958f9463bdb62ab70"
+  },
+  {
+    "model": 1,
+    "pack": "Creatures_And_Bosses_Part3",
+    "source": "boss_sylvan_emerald_wyrm.glb",
+    "sha256": "4a55e00e0e664f8fb5c5cc1badc8c6c5a42284ff15461318766418f0ce196e96"
+  },
+  {
+    "model": 2,
+    "pack": "Creatures_And_Bosses_Part3",
+    "source": "boss_sunfire_sunscorched_wyrm.glb",
+    "sha256": "04f9ab2f65b2ed5a1891f8c8cbff7f99180af6cfb1f07f7dce25830107b4545d"
+  },
+  {
+    "model": 3,
+    "pack": "Creatures_And_Bosses_Part1",
+    "source": "creature_wailing_banshee_specter.glb",
+    "sha256": "dc0af88b0db9a08a9ed9f6fff43258d5a045a9150f4b4aaa6120b9c43d3b621e"
+  },
+  {
+    "model": 4,
+    "pack": "Creatures_And_Bosses_Part1",
+    "source": "creature_mire_bog_hag.glb",
+    "sha256": "54dd51d617d8d79968f0ca3ebdada0c826d8df565572ee51a830f4194545edce"
+  },
+  {
+    "model": 5,
+    "pack": "3D Zombies Pack",
+    "source": "zombie_ragged.glb",
+    "sha256": "b26c2a4e98c793606d64c280e6a7b2ec9f159854b27b1e8a86e61a54fa7580ff"
+  },
+  {
+    "model": 6,
+    "pack": "Creatures_And_Bosses_Part1",
+    "source": "creature_frostbound_skeleton.glb",
+    "sha256": "b87f9af9c51ea0e5d2457936c3a451983d1f73c35b7a3122d9160e9abddcf55b"
+  },
+  {
+    "model": 7,
+    "pack": "Creatures_And_Bosses_Part2",
+    "source": "creature_emerald_satyr_stalker.glb",
+    "sha256": "f591301eabbc7980774bfe79b41b0420b561fd7cbfa008508d10c93a3f271111"
+  },
+  {
+    "model": 8,
+    "pack": "Fantasy_Characters",
+    "source": "hero_warrior_crimson_templar.glb",
+    "sha256": "42e9f883f2de75b023dcdb291144b32882e7a59ff9a0fd02e7301990e338d49b"
+  },
+  {
+    "model": 9,
+    "pack": "Creatures_And_Bosses_Part2",
+    "source": "creature_razorback_boar_raider.glb",
+    "sha256": "1de47be3e054f3f4c7ad09badb2ad4b2524cec55659cc90f26b039df6db70159"
+  },
+  {
+    "model": 10,
+    "pack": "Fantasy_Weapons_Part1",
+    "source": "tool_guard_halberd_spear.glb",
+    "sha256": "faebb176fffb68f1cd1c33d02b582371148c16aea9b0046400977790cd6ad22d"
+  },
+  {
+    "model": 11,
+    "pack": "Fantasy_Weapons_Part1",
+    "source": "tool_druid_moss_stave.glb",
+    "sha256": "c9b435fad5a91b26b73ead53a26be1b942178d2748c8d58622c42cc22c51c935"
+  },
+  {
+    "model": 12,
+    "pack": "Fantasy_Weapons_Part1",
+    "source": "tool_ranger_recurve_shortbow.glb",
+    "sha256": "1d673a58a6b23053d5f5552f811b80cb61aaa0b56bd9390f37557c758cc4d645"
+  },
+  {
+    "model": 13,
+    "pack": "Fantasy_Weapons_Part1",
+    "source": "tool_orc_notched_war_axe.glb",
+    "sha256": "24a270cca69382116dce05c84000b8cae9901df5e0ffc44c6717e6b567bf942e"
+  },
+  {
+    "model": 14,
+    "pack": "Fantasy_Weapons_Part1",
+    "source": "tool_blacksmith_forge_hammer.glb",
+    "sha256": "fdc0b2dc78ed59945d107dabc9509a6abf60f46105a4a248754af521e0bc74be"
+  }
+]

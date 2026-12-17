@@ -9,6 +9,7 @@ mod copse;
 mod grotto;
 mod groves;
 mod litter;
+mod province_plants;
 mod stands;
 mod understory;
 mod verges;
@@ -904,6 +905,7 @@ fn ground(q: Vec3, min_y: f32) -> Option<(Vec3, Vec3)> {
         || (p.y < 4.61 && crate::island::littoral::sample(p,n.y).is_some())
         || p.y > terrain::height(q.x, q.z) + 0.12
         || crate::island::temples::reserved(p)
+        || crate::island::garrison::sites::street(p)
     {
         return None;
     }
@@ -1221,6 +1223,7 @@ pub(super) fn generate(m: &mut Mesh, spec: world::Spec) {
         litter::populate(m, isle);
         if spec.generator >= 8 {
             stands::canopy(m, isle);
+            if spec.generator>=11 {province_plants::populate(m,isle);}
             understory::populate(m, isle);
             if spec.generator >= 9 {
                 banks::populate(m, isle);

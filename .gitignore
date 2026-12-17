@@ -6,3 +6,15 @@
 *.pdb
 *.mvisland
 *.local
+Shoals.dat
+*.rgba
+**/town[0-5]_1k.png
+**/residents.bin
+**/shorehand.bin
+**/venom.mesh
+**/garrison/art/*.mesh
+!**/garrison/art/zombie_ragged.mesh
+**/garrison/fort.bin
+**/garrison/frontier.bin
+**/garrison/town.bin
+**/harbor/collection.bin

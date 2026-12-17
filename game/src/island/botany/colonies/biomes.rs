@@ -166,6 +166,7 @@ struct Pillar {
 }
 fn court_kelp(m: &mut Mesh, p: Vec3, h: f32, g: &mut Rng, pillars: &[Pillar]) {
     let start = (m.vtx.len(), m.idx.len(), m.blocks.len());
+    let sites = m.harvest.len();
     kelp(m, p, h, g);
     // The crown drifts farther than its holdfast. Check the bent stipe
     // and each blade against the leaning drum, including the flared capital.
@@ -185,6 +186,7 @@ fn court_kelp(m: &mut Mesh, p: Vec3, h: f32, g: &mut Rng, pillars: &[Pillar]) {
             m.vtx.truncate(start.0);
             m.idx.truncate(start.1);
             m.blocks.truncate(start.2);
+            m.harvest.truncate(sites);
             break;
         }
     }

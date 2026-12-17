@@ -12,7 +12,8 @@ pub struct Spec {
     pub relief: u32,
     pub revision: u32,
 }
-pub const DEFAULT: Spec = Spec {
+pub const DEFAULT: Spec = Spec {generator:12,revision:12,..V11};
+pub const V11: Spec = Spec {
     generator: 11,
     revision: 11,
     ..V10
@@ -211,6 +212,7 @@ pub fn command_spec() -> Option<Spec> {
             V5
         } else if args.iter().any(|s| s == "--v6") {
             V6
+        } else if args.iter().any(|s|s=="--v11"){V11
         } else if args.iter().any(|s| s == "--v10") {
             V10
         } else if args.iter().any(|s| s == "--v9") {

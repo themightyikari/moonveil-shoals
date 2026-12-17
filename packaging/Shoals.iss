@@ -1,19 +1,19 @@
-#define Version "0.32.0"
+#define Version "0.45.2"
 #define Project "https://github.com/themightyikari/moonveil-shoals"
 #define Exe "Moonveil Shoals.exe"
-#define Args "--first-seed 693417 --first-workshop"
+#define Args "--first-seed 693417 --first-workshop --first-town"
 #define Runtime "dlss-2.14.16"
 [Setup]
 AppId={{6089F90A-70DE-49DA-8916-31FC567CCB23}
 AppName=Moonveil Shoals
 AppVersion={#Version}
-AppVerName=Moonveil Shoals 32
+AppVerName=Moonveil Shoals 45.2
 AppPublisher=themightyikari
 AppPublisherURL={#Project}
 AppSupportURL={#Project}/issues
 AppUpdatesURL={#Project}/releases
 VersionInfoVersion={#Version}.0
-VersionInfoDescription=Moonveil Shoals 32 Setup
+VersionInfoDescription=Moonveil Shoals 45.2 Setup
 VersionInfoCompany=themightyikari
 DefaultDirName={localappdata}\Programs\Moonveil Shoals
 DefaultGroupName=Moonveil Shoals
@@ -33,28 +33,34 @@ Compression=lzma2/fast
 SolidCompression=yes
 OutputDir={#OutDir}
 #ifdef Bundle
-OutputBaseFilename=Moonveil-Shoals-32-Setup-x64-with-DLSS
+OutputBaseFilename=Moonveil-Shoals-45-Setup-x64-with-DLSS
 #else
-OutputBaseFilename=Moonveil-Shoals-32-Setup-x64
+OutputBaseFilename=Moonveil-Shoals-45-Setup-x64
 #endif
 RestartApplications=no
 CloseApplications=no
 SetupLogging=yes
 [Messages]
 WelcomeLabel1=Moonveil Shoals
-WelcomeLabel2=This will install Moonveil Shoals 32 for your Windows account.%n%nClose the game before installing. Worlds are kept separately from the game files and survive an uninstall.
-FinishedLabel=Moonveil Shoals is installed. Open it from the Start menu. Your first world starts on the shore of seed 693417.%n%nAllow time for the first island to load. Press Y on Xbox or I on a keyboard to open your inventory.
+WelcomeLabel2=This will install Moonveil Shoals 45.2 for your Windows account.%n%nClose the game before installing. Worlds are kept separately from the game files and survive an uninstall.
+FinishedLabel=Moonveil Shoals is installed. Open it from the Start menu. Your first world starts in Gullwatch Castle on seed 693417.%n%nAllow time for the first island to load. Press Y on Xbox or I on a keyboard to open your inventory.
 [Tasks]
 Name: "desktop"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts"; Flags: unchecked
 [Files]
 #ifdef Bundle
 Source: "{#Terms}"; Flags: dontcopy
 #endif
+Source: "{#Artwork}"; DestDir: "{app}"; DestName: "Shoals.dat"; Flags: ignoreversion
+Source: "{#Root}\ASSETS.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Root}\ART-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Game}"; DestDir: "{app}"; DestName: "{#Exe}"; Flags: ignoreversion
 Source: "{#DXC}\dxcompiler.dll"; DestDir: "{app}\compiler"; Flags: ignoreversion
 Source: "{#DXC}\dxil.dll"; DestDir: "{app}\compiler"; Flags: ignoreversion
 Source: "{#DXC}\LICENSE-MS.txt"; DestDir: "{app}\compiler"; Flags: ignoreversion
 Source: "{#DXC}\LICENSE-LLVM.txt"; DestDir: "{app}\compiler"; Flags: ignoreversion
+Source: "{#Root}\game\Building guide.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Root}\Valheim files.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Root}\Feedback.url"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Root}\game\Read me.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Root}\game\assets\woodland\Reserve.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Root}\packaging\Dependencies.txt"; DestDir: "{app}"; Flags: ignoreversion
@@ -77,6 +83,7 @@ Source: "{#Sdk}\3rd-party-licenses.md"; DestDir: "{app}\{#Runtime}"; Flags: igno
 Name: "{group}\Moonveil Shoals"; Filename: "{app}\{#Exe}"; Parameters: "{#Args}"; WorkingDir: "{app}"
 Name: "{group}\Getting started"; Filename: "{app}\Read me.txt"; WorkingDir: "{app}"
 Name: "{userdesktop}\Moonveil Shoals"; Filename: "{app}\{#Exe}"; Parameters: "{#Args}"; WorkingDir: "{app}"; Tasks: desktop; Check: DesktopAvailable
+Name: "{group}\Issues and feedback"; Filename: "{app}\Feedback.url"
 [Run]
 Filename: "{app}\{#Exe}"; Parameters: "{#Args}"; WorkingDir: "{app}"; Description: "Launch Moonveil Shoals"; Flags: nowait postinstall skipifsilent
 [Code]

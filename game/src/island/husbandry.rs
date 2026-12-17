@@ -325,7 +325,12 @@ fn decode(v: &Value) -> Garden {
         }
         let mut p = Planting::new(at, tree, age, hits as u8, key);
         if tree && hits > 0 {
-            p.wound = Some(logging::Cut::decode(hits as u8, hits == 3, &row[5]));
+            let mut cut = logging::Cut::decode(hits as u8, hits == 3, &row[5]);
+            // Earlier planted trees paid their full yield at felling.
+            if hits == 3 && row[5][6].is_null() {
+                cut.close()
+            }
+            p.wound = Some(cut);
         }
         if tree || !p.blades.is_empty() {
             s.plants.push(p)
@@ -358,17 +363,46 @@ pub(super) fn tick(dt: f32) {
 }
 // Only materialize orchard contacts while a trunk is actually moving.
 // Do not reacquire the woodland lock from inside this scope.
-pub(super) fn in_motion(dt: f32) -> bool {
+pub(super) fn in_motion(dt: f32, forest_active: bool) -> bool {
     let mut g = GARDEN.write().unwrap();
-    if g.plants.iter().any(|p| p.wound.is_some_and(|c| c.moving())) {
-        return true;
-    }
+    let active = forest_active || g.plants.iter().any(|p| p.wound.is_some_and(|c| c.moving()));
     for tree in &mut g.plants {
+        // Only standing mature and falling trees join the physics sweep.
+        // Advance settled bundle animation even as another tree comes down.
+        let swept = active && tree.grown();
         if let Some(c) = &mut tree.wound {
-            c.age = (c.age + dt).min(99.)
+            if !swept || tree.hits == 3 && !c.moving() {
+                c.age = (c.age + dt).min(99.)
+            }
         }
     }
-    false
+    active
+}
+// Settled crops keep their harvest state in the garden save. Use the
+// same target and pickup paths as the native forest.
+pub(super) fn fallen() -> Vec<(logging::Tree, logging::Cut)> {
+    GARDEN
+        .read()
+        .unwrap()
+        .plants
+        .iter()
+        .filter_map(|p| {
+            let cut = p.wound?;
+            (p.tree && p.hits == 3 && !cut.collected() && !cut.moving())
+                .then(|| (logging::Tree::crop(p.at, p.height(), p.key), cut))
+        })
+        .collect()
+}
+pub(super) fn take_wood(t: &logging::Tree, i: usize) -> u32 {
+    let mut g = GARDEN.write().unwrap();
+    let Some(p) = g
+        .plants
+        .iter_mut()
+        .find(|p| p.tree && p.key == t.id && p.hits == 3)
+    else {
+        return 0;
+    };
+    p.wound.as_mut().map_or(0, |c| c.take(t, i))
 }
 pub(super) fn orchard() -> Vec<(logging::Tree, Option<logging::Cut>)> {
     GARDEN
@@ -387,7 +421,7 @@ pub(super) fn apply_impacts(updates: &[(u64, logging::Cut)]) {
     let mut s = GARDEN.write().unwrap();
     for (key, cut) in updates {
         if let Some(tree) = s.plants.iter_mut().find(|p| p.tree && p.key == *key) {
-            if tree.hits != cut.hits {
+            if tree.hits != cut.hits || tree.wound.is_some_and(|c| c.whole() != cut.whole()) {
                 changed(TIMBER);
             }
             tree.hits = cut.hits;
@@ -416,7 +450,7 @@ pub(super) fn trees() -> Vec<TreePose> {
         .unwrap()
         .plants
         .iter()
-        .filter(|p| p.tree && (p.hits < 3 || p.wound.is_some_and(|c| c.moving())))
+        .filter(|p| p.tree && (p.hits < 3 || p.wound.is_some_and(|c| c.moving() || c.whole())))
         .map(Planting::pose)
         .collect()
 }
@@ -557,8 +591,10 @@ pub(super) fn disturb(p: Vec3, radius: f32) {
         r: radius.clamp(0.12, 4.),
     };
     let mut s = GARDEN.write().unwrap();
-    s.plants
-        .retain(|v| v.tree && v.hits < 3 || !cut.covers(v.at));
+    s.plants.retain(|v| {
+        v.tree && (v.hits < 3 || v.wound.is_some_and(|c| !c.collected() || c.moving()))
+            || !cut.covers(v.at)
+    });
     let native = ROOTS.read().unwrap();
     let affected = cells(p, cut.r).any(|k| {
         native.at[k]
@@ -576,7 +612,10 @@ fn target_if(s: &Garden, c: Camera, clear: impl Fn(Vec3) -> bool) -> Option<(usi
     let dir = c.dir();
     let mut best: Option<(usize, Vec3, f32)> = None;
     for (i, plant) in s.plants.iter().enumerate() {
-        if !plant.tree || c.eye.distance_squared(plant.at) > 64. {
+        if !plant.tree
+            || c.eye.distance_squared(plant.at) > 64.
+            || (plant.hits == 3 && plant.wound.is_some_and(|c| !c.collected() || c.moving()))
+        {
             continue;
         }
         let h = if plant.hits == 3 {
@@ -612,9 +651,6 @@ fn target_if(s: &Garden, c: Camera, clear: impl Fn(Vec3) -> bool) -> Option<(usi
     }
     best
 }
-fn yield_wood(plant: &Planting) -> u32 {
-    7 + (plant.key % 4) as u32
-}
 pub(super) fn aim(c: Camera) -> Option<(Vec3, String)> {
     let s = GARDEN.read().unwrap();
     let (i, p, _) = target(&s, c)?;
@@ -627,11 +663,11 @@ pub(super) fn aim(c: Camera) -> Option<(Vec3, String)> {
             (TREE_TIME - v.age).ceil() as usize
         )
     } else {
-        format!("Grown tree   {}/3 cuts   +{} timber", v.hits, yield_wood(v))
+        format!("Grown tree   {}/3 cuts", v.hits)
     };
     Some((p, label))
 }
-pub(super) fn fell(c: Camera) -> Option<(u32, String)> {
+pub(super) fn fell(c: Camera, edge: bool) -> Option<(u32, String)> {
     let mut s = GARDEN.write().unwrap();
     let (i, _, _) = target(&s, c)?;
     let p = &mut s.plants[i];
@@ -656,9 +692,11 @@ pub(super) fn fell(c: Camera) -> Option<(u32, String)> {
         ));
     }
     if p.hits == 3 {
-        let wood = yield_wood(p);
+        if let Some(cut) = p.wound.as_mut() {
+            cut.sharpened(edge)
+        }
         changed(TIMBER);
-        return Some((wood, format!("Tree felled  +{wood} timber")));
+        return Some((0, "Tree felled   Chop the fallen trunk twice".into()));
     }
     Some((0, format!("Grown tree   {}/3 cuts", p.hits)))
 }
@@ -679,7 +717,7 @@ pub(super) fn draw(m: &mut Mesh, c: Camera) {
             let model = logging::Tree::crop(tree.at, tree.height(), tree.key);
             logging::damage(m, &model, cut);
             if tree.hits == 3 {
-                logging::remains(m, &model, cut);
+                logging::remains(m, &model, cut, c);
                 continue;
             }
         }
@@ -824,13 +862,41 @@ pub(super) fn review_cycle() -> Result<(), String> {
         }
         let mut gained = 0;
         for _ in 0..3 {
-            gained += fell(c).ok_or("Missed planted trunk")?.0;
+            gained += fell(c, false).ok_or("Missed planted trunk")?.0;
         }
-        if !(7..=10).contains(&gained) || protects(at, 0.1) || aim(c).is_some() {
+        if gained != 0 || protects(at, 0.1) || aim(c).is_some() {
             return Err("Harvest paid twice or left a collider".into());
         }
+        // Test split progress on the actual garden record. The planted
+        // physics test uses an isolated tree to avoid disturbing neighbouring
+        // native trees in the smoke-test world.
+        let mut model = GARDEN
+            .read()
+            .unwrap()
+            .plants
+            .iter()
+            .find(|p| p.tree && p.at.distance_squared(at) < 0.01)
+            .map(|p| {
+                (
+                    logging::Tree::crop(p.at, p.height(), p.key),
+                    p.wound.unwrap(),
+                )
+            })
+            .ok_or("Missing planted tree")?;
+        logging::review_crop(&mut model)?;
+        apply_impacts(&[(model.0.id, model.1)]);
+        gained += take_wood(&model.0, 0);
+        let partial = save();
+        load(&partial);
+        if take_wood(&model.0, 0) != 0 {
+            return Err("Paid planted log twice".into());
+        }
+        gained += take_wood(&model.0, 1);
+        if !(7..=10).contains(&gained) {
+            return Err("Incorrect crop yield".into());
+        }
         face_on_foot(&mut c, at + Y * 0.27);
-        if fell(c).ok_or("Missed planted stump")?.0 != 0 || aim(c).is_some() {
+        if fell(c, false).ok_or("Missed planted stump")?.0 != 0 || aim(c).is_some() {
             return Err("Stump paid timber or was not removed".into());
         }
         eprintln!("GARDEN PASS  seed {}  grass cut  sapling {start:.2} / {midway:.2} / {end:.2} m  timber {gained}",world::active().seed);

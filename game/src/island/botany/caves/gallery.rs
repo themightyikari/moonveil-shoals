@@ -167,7 +167,9 @@ fn cluster(m: &mut Mesh, p: Vec3, h: f32, leaf: Vec3, cap: Vec3, g: &mut Rng) {
             v.mat = CALCITE;
         }
         if j == 2 || j == 5 || j == 8 {
+            let first = m.vtx.len();
             cup(m, q - Y * 0.042, h * g.range(0.26, 0.68), cap, false, g);
+            m.plant_range(q, first);
         }
     }
     let phase = g.f32() * TAU;
@@ -178,6 +180,7 @@ fn cluster(m: &mut Mesh, p: Vec3, h: f32, leaf: Vec3, cap: Vec3, g: &mut Rng) {
             continue;
         };
         let green = leaf.lerp(rgb(0xb9bd64), g.f32() * 0.37);
+        let first = m.vtx.len();
         blade(
             m,
             q - Y * 0.037,
@@ -187,6 +190,7 @@ fn cluster(m: &mut Mesh, p: Vec3, h: f32, leaf: Vec3, cap: Vec3, g: &mut Rng) {
             -Y * l * g.range(0.29, 0.96),
             i % 2 == 0,
         );
+        m.plant_range(q, first);
     }
 }
 
@@ -226,6 +230,9 @@ pub(super) fn populate(mesh: &mut Mesh, isle: atoll::Island) {
                         let u = p + ray(j as f32 * GOLD) * (1. - f) * 1.32;
                         let Some(q) = foot(u) else { continue };
                         let size = f * g.range(1.46, 2.76);
+                        // Hanging gills belong to this cap. Keep each plant
+                        // reversible without touching its neighbours or substrate.
+                        let first = mesh.vtx.len();
                         cup(
                             mesh,
                             q - Y * 0.074,
@@ -237,6 +244,7 @@ pub(super) fn populate(mesh: &mut Mesh, isle: atoll::Island) {
                         if j == 0 {
                             roots(mesh, q + Y * size * 0.72, size * 0.54, false, &mut g);
                         }
+                        mesh.plant_range(q, first);
                     }
                 }
                 2 | 3 => {

@@ -12,7 +12,7 @@ impl Field {
         let mut order: Vec<_> = self.v[..self.shelf_vertices]
             .iter()
             .enumerate()
-            .filter(|(_, v)| v.p.y > 0.4 && v.n.y < 0.73)
+            .filter(|(_, v)| v.p.y > (if self.geo.generator>=11 {3.65}else{0.4}) && v.n.y < 0.73)
             .map(|(i, _)| (crate::island::world::mix(i as u64 ^ self.geo.seed), i))
             .collect();
         order.sort_unstable();
@@ -44,7 +44,7 @@ impl Field {
                 continue;
             }
             let size = r.range(0.82, 1.86) * (0.87 + sheer * 0.91);
-            if self
+            if self.overlaps_town(p, Vec3::splat(size * 3.)) || self
                 .necropolis
                 .iter()
                 .any(|site| site.guard_radius(p, size * 3.))

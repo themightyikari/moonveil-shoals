@@ -7,6 +7,19 @@ use std::sync::{
     Arc,
 };
 
+// The ship and buoy signals are independent of contact/combat events.
+// Drain the latest helm update per PCM block so suspended games go quiet.
+static BELL: AtomicU32 = AtomicU32::new(0);
+static WAKE: AtomicU32 = AtomicU32::new(0);
+pub(super) fn bell() {
+    BELL.store(1, Ordering::Release);
+}
+pub(super) fn wake(speed: f32, paddle: f32) {
+    let speed = (speed.abs() * 3000.).min(65535.) as u32;
+    let paddle = (paddle.clamp(0., 1.) * 65535.) as u32;
+    WAKE.store(speed | (paddle << 16), Ordering::Release);
+}
+
 #[derive(Default)]
 pub(super) struct Surf {
     output: Ambient,
@@ -47,6 +60,8 @@ impl Surf {
         self.event.store(event, Ordering::Release);
     }
     pub(super) fn stop(&mut self) {
+        BELL.store(0, Ordering::Release);
+        WAKE.store(0, Ordering::Release);
         self.event.store(0, Ordering::Release);
         self.thunder.store(0, Ordering::Release);
         self.output.set(0, true);
@@ -130,6 +145,9 @@ impl Foam {
 }
 
 struct Coast {
+    bell_left: u32,
+    wake: f32,
+    stroke: f32,
     levels: Arc<AtomicU32>,
     mix: Conditions,
     thunder: Arc<AtomicU32>,
@@ -143,6 +161,11 @@ struct Coast {
     surge: f32,
     event: Arc<AtomicU32>,
     cue: &'static [u8],
+    call_left: u32,
+    parry_left: u32,
+    impact:(u32,u32),
+    roost_left: u32,
+    ray: bool,
     foam: [Foam; 3],
     ping_left: u32,
     ping_phase: f32,
@@ -155,6 +178,9 @@ impl Coast {
     fn new(levels: Arc<AtomicU32>, thunder: Arc<AtomicU32>) -> Self {
         let mix = Conditions::read(&levels);
         Self {
+            bell_left: 0,
+            wake: 0.,
+            stroke: 0.,
             levels,
             mix,
             thunder,
@@ -169,6 +195,11 @@ impl Coast {
             foam: Default::default(),
             event: Default::default(),
             cue: &[],
+            call_left: 0,
+            parry_left: 0,
+            impact:(0,0),
+            roost_left: 0,
+            ray: false,
             ping_left: 0,
             ping_phase: 0.,
             ping_rate: 0.,
@@ -234,7 +265,20 @@ impl Stereo for Coast {
         // Only the latest interaction is eligible after a busy frame.
         // No filesystem or audio device work runs on the input thread.
         let action = self.event.swap(0, Ordering::AcqRel);
-        if action != 0 {
+        if BELL.swap(0, Ordering::AcqRel) != 0 {
+            self.bell_left = RATE * 2;
+        }
+        let boat = WAKE.swap(0, Ordering::AcqRel);
+        let speed = (boat & 65535) as f32 / 36500.;
+        let stroke = (boat >> 16) as f32 / 65535.;
+        if (14..=17).contains(&action){self.impact=(action,RATE/2)}else if action == 10 {
+            self.call_left = RATE * 3 / 4;
+        } else if action == 11 {
+            self.parry_left = RATE / 3;
+        } else if action == 12 || action == 13 {
+            self.roost_left = RATE / 2;
+            self.ray = action == 13;
+        } else if action != 0 {
             self.cue = match action {
                 1 => include_bytes!("../../assets/shore-sfx/wood_hit_02.pcm"),
                 2 => include_bytes!("../../assets/shore-sfx/wood_hit_06.pcm"),
@@ -248,6 +292,69 @@ impl Stereo for Coast {
             };
         }
         for stereo in samples.chunks_exact_mut(2) {
+            // Two falling grunts and a separate counter chime keep combat cues
+            // audible even when a contact sample is still playing.
+            let mut cue = 0.;
+            if self.impact.1>0{
+                let (kind,left)=self.impact;
+                let t=0.5-left as f32/RATE as f32;
+                let (fund,decay,gain)=match kind {14=>(128.,23.,0.36),15=>(92.,16.,0.47),16=>(68.,10.,0.56),_=>(166.,36.,0.15)};
+                let wave=t*std::f32::consts::TAU;
+                let body=(wave*fund*(0.71+1.6*(-40.*t).exp())).sin();
+                let snap=(wave*1537.+4.*(wave*461.).sin()).sin()*(-87.*t).exp();
+                cue+=gain*(t*560.).min(1.)*(body*(-decay*t).exp()+0.32*snap);
+                self.impact.1-=1;
+            }
+            if self.bell_left > 0 {
+                let t = 2. - self.bell_left as f32 / RATE as f32;
+                let clapper = TAU * 518. * t;
+                cue += (t * 320.).min(1.)
+                    * (-3.35 * t).exp()
+                    * 0.27
+                    * (clapper.sin()
+                        + (1.005 * clapper).sin() * 0.43
+                        + (2.71 * clapper).sin() * 0.37
+                        + (4.19 * clapper).sin() * 0.17);
+                self.bell_left -= 1;
+            }
+            self.wake += (speed - self.wake) * if speed > self.wake { 0.0019 } else { 0.00012 };
+            self.stroke += (stroke - self.stroke) * 0.00073;
+            if self.call_left > 0 {
+                let t = 0.75 - self.call_left as f32 / RATE as f32;
+                let local = if t < 0.37 { t } else { t - 0.37 };
+                let phase =
+                    TAU * (131. * local - 84. * local * local + 0.026 * (TAU * 24. * local).sin());
+                let env = (local * 38.).min(1.) * (1. - local / 0.32).max(0.).powi(2);
+                cue += env
+                    * (phase.sin() + 0.51 * (phase * 2.).sin() + 0.3 * (phase * 4.).sin())
+                    * 0.47;
+                self.call_left -= 1;
+            }
+            if self.parry_left > 0 {
+                let t = 1. / 3. - self.parry_left as f32 / RATE as f32;
+                cue += 0.22
+                    * (t * 400.).min(1.)
+                    * (-14. * t).exp()
+                    * ((TAU * 1050. * t).sin() + 0.43 * (TAU * 1660. * t).sin());
+                self.parry_left -= 1;
+            }
+            if self.roost_left > 0 {
+                // Dry roosts chirp three times. Flooded chambers get a lower
+                // doubled whistle. Both envelopes end before the lunge.
+                let t = 0.5 - self.roost_left as f32 / RATE as f32;
+                let spacing = if self.ray { 0.25 } else { 1. / 6. };
+                let local = (t % spacing) / spacing;
+                let phase = if self.ray {
+                    TAU * spacing * (243. * local + 101. * local * local)
+                } else {
+                    TAU * spacing * (2170. * local - 865. * local * local)
+                };
+                let envelope = (local * 14.).min(1.) * (1. - local).powi(3);
+                cue += envelope
+                    * (phase.sin() + 0.32 * (2.03 * phase).sin())
+                    * if self.ray { 0.46 } else { 0.26 };
+                self.roost_left -= 1;
+            }
             let contact = if let [lo, hi, rest @ ..] = self.cue {
                 self.cue = rest;
                 i16::from_le_bytes([*lo, *hi]) as f32 / 32768.
@@ -290,7 +397,17 @@ impl Stereo for Coast {
                 self.rumble * (self.low - self.echo) * 3.45 / (1. + 0.034 * self.mix.depth);
             for (i, pcm) in stereo.iter_mut().enumerate() {
                 let near = if i == 0 { self.pan } else { 1. - self.pan };
-                let v = 0.77 * sound[0] + 0.55 * sound[i + 1] + near * ping + thunder + contact;
+                let wash = &self.foam[i + 1];
+                let bow = self.wake
+                    * (0.55 + 0.16 * (surge * 6.).sin() + self.stroke * 0.97)
+                    * (wash.body + 0.32 * wash.wash - 1.32 * wash.swell);
+                let v = 0.77 * sound[0]
+                    + 0.55 * sound[i + 1]
+                    + near * ping
+                    + thunder
+                    + contact
+                    + cue
+                    + bow;
                 let a = v * self.gain * 0.33;
                 *pcm = (a / (1. + a.abs()) * 32767.).round() as i16;
             }
@@ -396,6 +513,24 @@ mod tests {
             power += ((pair[2] as f64) - (pair[0] as f64)).powi(2);
         }
         (power / data.len() as f64).sqrt()
+    }
+    #[test]
+    fn cave_calls_are_distinct_and_end_before_contact() {
+        let render = |event| {
+            let mut audio = synth(0., 0., 0.);
+            let mut samples = vec![0; RATE as usize * 2];
+            audio.event.store(event, Ordering::Release);
+            audio.render(&mut samples, 100);
+            samples
+        };
+        let quiet = render(0);
+        let bat = render(12);
+        let ray = render(13);
+        for call in [&bat, &ray] {
+            assert!(call.iter().zip(&quiet).any(|(&a, &b)| a.abs_diff(b) > 200));
+            assert_eq!(&call[RATE as usize..], &quiet[RATE as usize..]);
+        }
+        assert_ne!(bat, ray);
     }
     #[test]
     fn opt_in_and_no_device_on_mute() {

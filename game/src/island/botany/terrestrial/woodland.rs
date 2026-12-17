@@ -44,6 +44,7 @@ pub(super) fn ridge(m: &mut Mesh, isle: atoll::Island, start: usize, source: usi
         if n.y < 0.71
             || p.y < 1.3
             || crate::island::temples::reserved(p)
+            || crate::island::garrison::sites::street(p)
             || ecology::reserved(p + Y * h * 0.37, h * 0.53)
         {
             continue;

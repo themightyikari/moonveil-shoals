@@ -142,6 +142,7 @@ pub(super) fn populate(
                         || (q.y - p.y).abs() > 0.014
                         || coast.sample(q, up.y).is_some()
                         || crate::island::temples::reserved(q)
+                        || crate::island::garrison::sites::street(q)
                     {
                         continue;
                     }

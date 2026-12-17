@@ -11,8 +11,8 @@ pub(super) struct Batch {
 // Large sectors can contain many unrelated plants, terrain shelves or
 // trees. Keep their existing index order and LOD welds. An endpoint at
 // each tier maps a source span to exactly its surviving triangles.
-const PART: usize = 1536 * 3;
-const HEAVY: usize = 8192 * 3;
+const PART: usize = 768 * 3;
+const HEAVY: usize = 4096 * 3;
 struct Part {
     lo: Vec3,
     hi: Vec3,
@@ -413,7 +413,11 @@ impl Draw {
             }
             run.end = end;
         };
-        for batch in &self.batches {
+        // Record visible sectors once. A few near-to-far bands preserve
+        // contiguous index runs within each band while letting rock and
+        // foreground colonies mask the expensive material work behind them.
+        let mut order = Vec::new();
+        for (index, batch) in self.batches.iter().enumerate() {
             if !view.in_frame(batch.lo, batch.hi) {
                 continue;
             }
@@ -424,7 +428,24 @@ impl Draw {
                 continue;
             }
             let delta = view.cam.eye - view.cam.eye.clamp(batch.lo, batch.hi);
-            let pixels = view.pixels / delta.length().max(1.);
+            let d = delta.length().max(1.);
+            let band = if d < 9. {
+                0
+            } else if d < 24. {
+                1
+            } else if d < 52. {
+                2
+            } else if d < 110. {
+                3
+            } else {
+                4
+            };
+            order.push((band, index, d));
+        }
+        order.sort_unstable_by_key(|&(band, index, _)| (band, index));
+        for (_, index, d) in order {
+            let batch = &self.batches[index];
+            let pixels = view.pixels / d;
             let level = if view.full {
                 0
             } else {

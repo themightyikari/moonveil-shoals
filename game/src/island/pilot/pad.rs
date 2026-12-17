@@ -71,6 +71,8 @@ pub(super) struct Motion {
     pub look: Vec2,
     pub lift: f32,
     pub fast: bool,
+    pub grip: bool,
+    pub guard:bool,
 }
 impl Raw {
     fn motion(self) -> Motion {
@@ -80,6 +82,7 @@ impl Raw {
             look: vec2(look.x, -look.y),
             lift: trigger(self.rt) - trigger(self.lt),
             fast: self.buttons & (A | LS) != 0,
+            grip: false,guard:false,
         }
     }
 }
@@ -89,6 +92,7 @@ pub(super) struct Gamepad {
     slot: Option<u32>,
     next: Option<Instant>,
     previous: u16,
+    view_tap:bool,
     sprint: bool,
     striking: Option<Instant>,
     rotated: bool,
@@ -105,6 +109,7 @@ impl Gamepad {
     pub(super) fn release(&mut self) {
         self.motion = Motion::default();
         self.previous = 0;
+        self.view_tap=false;
         self.striking = None;
         self.sprint = false;
         self.rotated = false;
@@ -210,9 +215,16 @@ impl Pilot {
                 held |= bit
             }
         }
-        let edge = self.pad.edges(held);
+        let mut edge = self.pad.edges(held);
+        // Resolve View as a modifier before invoking its tap binding. Holding
+        // it for a survey must not also save the game or hide the HUD.
+        if self.desk.sheet.is_none() && prev == Menu::None && !self.workshop.sea.sailing() && self.book.current.spec.generator>=10 {
+            if edge & VIEW !=0 { self.pad.view_tap=true;edge&=!VIEW; }
+            if held & (UP|LEFT|RIGHT|DOWN|A|B|X|LB) !=0 {self.pad.view_tap=false;}
+            if held & VIEW==0 && std::mem::take(&mut self.pad.view_tap){edge|=VIEW}
+        }else{self.pad.view_tap=false;}
         self.pad.motion = Motion::default();
-        if self.book.busy() {
+        if self.workshop.recovery.left>0. || self.book.busy() {
             self.pad.striking = None;
             return false;
         }
@@ -236,7 +248,18 @@ impl Pilot {
         if self.desk.sheet.is_some() {
             self.pad.striking = None;
             self.pad.sprint = false;
+            if self.desk.lettering.is_some() {
+                let way=self.pad.nav(held,m.swim,now);
+                let dx=i32::from(way&RIGHT!=0)-i32::from(way&LEFT!=0);
+                let dy=i32::from(way&DOWN!=0)-i32::from(way&UP!=0);
+                self.letter_pad(dx,dy,has(A),has(B),has(X),has(Y),has(MENU));
+                return edge!=0||way!=0
+            }
             let plans = self.desk.sheet == Some(dashboard::Sheet::Plans);
+            if plans && has(X) {
+                self.desk_action(dashboard::Cmd::Tab(dashboard::BOOK_TAB),window);
+                return true
+            }
             if plans {
                 m.lift = 0.;
                 m.fast = false;
@@ -264,6 +287,28 @@ impl Pilot {
             }
             return edge != 0 || way != 0;
         }
+        if prev == Menu::None && self.workshop.sea.sailing() && !has(MENU) {
+            self.pad.striking = None;
+            self.pad.motion = m;
+            if !self.paused {
+                if has(Y) {
+                    self.sea_action(K::KeyI)
+                } else if has(B) {
+                    self.sea_action(K::Tab)
+                } else if has(X) {
+                    self.sea_action(K::KeyE)
+                } else if has(LB) {
+                    self.sea_action(K::Space)
+                } else if has(RB) {
+                    self.sea_action(K::KeyF)
+                } else if has(LEFT | RIGHT) {
+                    self.sea_course(has(RIGHT))
+                } else if has(UP) {
+                    self.nav.resize()
+                }
+            }
+            return true;
+        }
         if !self.workshop.open || prev != Menu::None || has(MENU | Y | plan) {
             self.pad.striking = None
         }
@@ -271,11 +316,39 @@ impl Pilot {
             let equipped = self.workshop.open;
             let hand = !equipped || homestead::hand(self.workshop.tool);
             let combat = equipped && self.workshop.tool == 36;
+            m.guard=combat && self.cam.motion.foot && down(LT);
+            if m.guard && has(LT){self.parry()}
+            if down(VIEW) && has(Y) && self.book.current.spec.generator>=12{self.visit_town();return true}
+            if down(VIEW) && has(DOWN){self.find_trader();return true}
+            if down(VIEW) && has(LEFT){self.find_fort();return true}
+            if down(VIEW) && has(UP){self.survey();return true}
+            if down(VIEW) && has(RIGHT) {
+                self.find_hunter();
+                return true;
+            }
             if has(jump) {
                 self.workshop.controls.jump_queue = 0.15;
             }
+            // LB is a continuous grip input. Keep its construction and menu
+            // actions available, and never interpret a held grip as a roll.
+            if hand && down(LB) && !down(VIEW | plan | Y) {
+                m.grip = true;
+                m.lift = if down(jump) { 1. } else { 0. };
+                m.fast = false;
+                self.pad.striking = None;
+                self.pad.sprint = false;
+                self.pad.motion = m;
+                self.book.current.drift = false;
+                self.climb = 0;
+                self.stop_replay();
+                return edge != 0 || m.swim != Vec2::ZERO || looking;
+            }
             if has(UP) {
                 self.camera_mode();
+                return true;
+            }
+            if hand && self.workshop.controls.lock.is_some() && has(LEFT | RIGHT) && !down(VIEW) {
+                self.switch_target(if has(RIGHT) { 1. } else { -1. });
                 return true;
             }
             if hand && has(RS) {
@@ -283,8 +356,8 @@ impl Pilot {
                 return true;
             }
             if hand
-                && self.cam.motion.foot
-                && (has(LB) && !classic || combat && has(plan) && !down(VIEW))
+                && (self.cam.motion.foot || combat)
+                && (has(LB) && down(VIEW) || combat && has(plan) && !down(VIEW))
             {
                 self.dodge(m.swim);
                 self.pad.motion = m;
@@ -325,7 +398,7 @@ impl Pilot {
         if m.swim.length_squared() < 0.015 && !has(LS) {
             self.pad.sprint = false
         }
-        m.fast = if classic {
+        m.fast = if classic && !builder {
             down(LB) && !self.workshop.open
         } else {
             self.pad.sprint || down(LS) && !self.workshop.open
@@ -336,7 +409,9 @@ impl Pilot {
             }
             m.lift = if down(jump) {
                 1.
-            } else if down(DOWN) {
+            } else if down(DOWN)
+                || (!self.cam.motion.foot && homestead::hand(self.workshop.tool) && down(LT))
+            {
                 -1.
             } else {
                 0.
@@ -352,7 +427,7 @@ impl Pilot {
             if !down(use_key) {
                 self.pad.striking = None
             }
-            if classic && down(LT) {
+            if classic && down(LT) && !homestead::hand(tool) {
                 if !self.pad.rotated && m.look.x.abs() > 0.46 {
                     self.build_action(if m.look.x > 0. {
                         Build::Turn
@@ -385,8 +460,10 @@ impl Pilot {
                 self.build_action(Build::Clear)
             } else if !classic && !homestead::hand(tool) && has(LT | RT) {
                 self.build_action(if has(LT) { Build::Reverse } else { Build::Turn })
+            } else if tool==36 && has(if use_key==RB{RT}else{RB}) {
+                self.pad.striking=None;
+                self.strike_input(true);
             } else if has(use_key)
-                || (tool == 36 && has(RT | RB))
                 || (layout == 1 && homestead::hand(tool) && has(RB))
                 || self.pad.striking.is_some_and(|t| now >= t)
             {
@@ -416,7 +493,7 @@ impl Pilot {
         }
         if down(jump) {
             m.lift = 1.
-        } else if down(DOWN) && !self.cam.motion.foot {
+        } else if (down(DOWN) || down(LT)) && !self.cam.motion.foot {
             m.lift = -1.
         }
         let moving = m.swim != Vec2::ZERO || m.lift != 0.;
@@ -496,7 +573,7 @@ impl Pilot {
             self.action(Action::Pursuit(false), window)
         } else if has(RIGHT) && deep {
             self.action(Action::Pursuit(true), window)
-        } else if has(LB) && deep && !classic {
+        } else if has(LB) && deep && !classic && !builder {
             self.action(Action::Moon(self.moon_stop, false), window)
         } else if has(RB) && deep {
             self.action(Action::Moon(0, true), window)
@@ -589,6 +666,8 @@ impl WindowState {
         step(c, 0, 0, 0, 0);
         let saved = c.desk.layout;
         let restore_tool = c.workshop.tool;
+        let restore_open = c.workshop.open;
+        let restore_view = c.workshop.camp.first;
         for layout in 0..3 {
             tap(c, MENU);
             if !c.paused || c.desk.sheet != Some(dashboard::Sheet::Pause) {
@@ -609,6 +688,17 @@ impl WindowState {
             if c.desk.layout != layout || dashboard::Desk::default().layout != layout {
                 return Err("Preset not retained".into());
             }
+            let previous = c.desk.auto_pickup;
+            for _ in layout..5 {
+                tap(c, DOWN)
+            }
+            for chosen in [!previous, previous] {
+                tap(c, A);
+                if c.desk.auto_pickup != chosen || dashboard::Desk::default().auto_pickup != chosen
+                {
+                    return Err("Auto pickup setting did not persist".into());
+                }
+            }
             tap(c, B);
             if c.paused {
                 return Err("B did not resume".into());
@@ -618,7 +708,39 @@ impl WindowState {
             if c.desk.sheet != Some(dashboard::Sheet::Plans) {
                 return Err("Missing plans".into());
             }
-            for _ in 0..10 {
+            let start_tab = c.desk.tab;
+            for turn in 1..=dashboard::PLAN_PAGES {
+                tap(c, RB);
+                if c.desk.tab != (start_tab + turn) % dashboard::PLAN_PAGES || c.desk.plan()>=workshop::BOOK+10 {
+                    return Err(format!("Plan navigation failed layout {layout} tab {}",c.desk.tab));
+                }
+            }
+            eprintln!("PAD PLANS PASS layout {layout} including blueprints");
+            tap(c,X);
+            if c.desk.plan()!=workshop::BOOK{return Err("X did not open Blueprints".into())}
+            tap(c,RIGHT);
+            tap(c,A);
+            if c.workshop.tool!=workshop::CAPTURE{return Err("Capture not equipped".into())}
+            let old_size=c.workshop.survey_size;
+            tap(c,RS);
+            if c.workshop.survey_size==old_size{return Err("Capture resize failed".into())}
+            tap(c,plan);tap(c,X);
+            tap(c,DOWN);tap(c,DOWN);tap(c,A);
+            if c.desk.lettering.is_none(){return Err("Rename editor did not open".into())}
+            tap(c,RIGHT);tap(c,A);tap(c,B);
+            if c.desk.lettering.is_some()||c.desk.plan()!=workshop::BOOK{return Err("Editor cancel failed".into())}
+            let choice=c.workshop.plan_index;
+            c.workshop.plan_index=1;
+            for button in [DOWN,DOWN,DOWN,RIGHT,A] {tap(c,button)}
+            if c.desk.variant.is_none(){return Err("Edit design did not open".into())}
+            for button in [DOWN,RIGHT,A,DOWN,LEFT,A] {tap(c,button)}
+            if c.workshop.bp_staged()!=1{return Err(format!("Swap failed {}",c.desk.draft_notice))}
+            tap(c,B);
+            if c.workshop.bp_staged()!=0 || c.desk.variant.is_some(){return Err("Failed to discard edits".into())}
+            tap(c,X);
+            c.workshop.plan_index=choice;
+            eprintln!("PAD BLUEPRINT PASS layout {layout}");
+            for _ in 0..dashboard::PLAN_PAGES {
                 if c.desk.tab != 2 {
                     tap(c, RB)
                 }
@@ -716,11 +838,268 @@ impl WindowState {
             }
             tap(c, VIEW | X);
             c.workshop.choose(5, c.cam);
-            eprintln!("NATIVE PAD PASS layout {}", layout);
+            tap(c, Y);
+            tap(c, LB);
+            if c.desk.tab != 11 || c.desk.focus != 0 {
+                return Err("Food tab unreachable".into());
+            }
+            let before = (c.workshop.garden.food, c.workshop.herd.hp, c.workshop.controls.stamina);
+            c.workshop.garden.food = 1;
+            c.workshop.herd.hp = 70;
+            c.workshop.controls.stamina = 40.;
+            c.draw(&mut self.render.painter, 1280., 720.);
+            tap(c, A);
+            tap(c, A);
+            if (c.workshop.garden.food, c.workshop.herd.hp, c.workshop.controls.stamina) != (0,82,58.) {
+                return Err("One portion should restore 12 health and 18 stamina once".into());
+            }
+            (c.workshop.garden.food, c.workshop.herd.hp, c.workshop.controls.stamina) = before;
+            eprintln!("PAD FOOD PASS layout {layout} Y, LB, A, empty stack");
+            for tab in [10,9,8] {
+                tap(c,LB);
+                if c.desk.tab!=tab||c.desk.focus!=0{return Err(format!("Artisan tabs inaccessible {tab}"))}
+                tap(c,DOWN);tap(c,UP);
+                if c.desk.focus!=0{return Err("Artisan tab navigation failed".into())}
+            }
+            eprintln!("PAD ARTISANS PASS layout {layout} Skills, Gems, Brew");
+            tap(c, LB);
+            if c.desk.tab!=7||c.desk.focus!=0 {return Err("Armory tab unreachable".into());}
+            tap(c, LB);
+            if c.desk.tab!=6||c.desk.focus!=0 {return Err("Trade tab unreachable".into());}
+            tap(c,DOWN);
+            if c.desk.focus!=1 {return Err("Cannot select a sale".into());}
+            tap(c, LB);
+            if c.desk.tab!=5||c.desk.focus!=0 {return Err("Workshop tab unreachable".into());}
+            tap(c,DOWN);
+            if c.desk.focus!=1 {return Err("Cannot select the tool rack".into());}
+            tap(c, LB);
+            eprintln!("PAD TRADE PASS layout {layout} sale and tool rack selection, return to Sailing");
+            if c.desk.tab != 4 {
+                return Err("Sailing tab unreachable".into());
+            }
+            for _ in 0..5 {
+                tap(c, DOWN);
+            }
+            tap(c, A);
+            if c.desk.sheet != Some(dashboard::Sheet::Plans) || c.desk.plan() != 261 {
+                return Err("Boat plan shortcut failed".into());
+            }
+            tap(c, A);
+            if c.workshop.tool != 261 {
+                return Err("Canoe selection failed".into());
+            }
+            tap(c, VIEW | X);
+            c.workshop.choose(5, c.cam);
+            tap(c, Y);
+            for _ in 0..3 {tap(c,RB);}
+            if c.desk.tab != 3 || c.desk.focus != 0 {
+                return Err("Stonework tab unreachable".into());
+            }
+            tap(c, A);
+            if c.desk.sheet != Some(dashboard::Sheet::Plans) || c.desk.plan() != 248 {
+                return Err("No cave landing plan".into());
+            }
+            tap(c, A);
+            if c.workshop.tool != 248 {
+                return Err("Cave landing was not equipped".into());
+            }
+            tap(c, VIEW | X);
+            c.workshop.choose(5, c.cam);
+            tap(c, Y);
+            for _ in 0..2 {tap(c,RB);}
+            if c.desk.tab != 2 || c.desk.focus != 0 {
+                return Err("Garden tab unreachable".into());
+            }
+            tap(c, A);
+            if c.desk.sheet != Some(dashboard::Sheet::Plans) || c.desk.plan() != 151 || c.paused {
+                return Err("Garden plan shortcut failed".into());
+            }
+            tap(c, RIGHT);
+            tap(c, A);
+            if c.workshop.tool != 152 {
+                return Err("Taro selection failed".into());
+            }
+            tap(c, VIEW | X);
+            c.workshop.choose(5, c.cam);
+            // Exercise the same input edges as XInput, including resuming after a paused hold.
+            let base = c.cam;
+            let logs = c.workshop.timber;
+            tap(c, Y);
+            // Sailing is four tabs forward from Gear, independent of appended tabs.
+            for _ in 0..4 { tap(c, RB); }
+            if c.desk.tab!=4||c.desk.focus!=0{return Err("Trial boat row unreachable".into())}
+            tap(c, A);
+            if !c.workshop.sea.sailing() {
+                return Err(format!("No trial on pad {}", c.workshop.bag.notice));
+            }
+            tap(c, Y);
+            if c.desk.sheet != Some(dashboard::Sheet::Cargo) {
+                return Err("No cargo on Y".into());
+            }
+            tap(c, A);
+            if c.workshop.timber + 1 != logs {
+                return Err("Failed to load log on pad".into());
+            }
+            tap(c, RB);
+            tap(c, A);
+            tap(c, B);
+            if c.workshop.timber != logs || c.paused {
+                return Err("Failed to unload or resume".into());
+            }
+            let old = c.workshop.sea.helm().unwrap().p;
+            step(c, 0, 0, 255, 0);
+            for _ in 0..25 {
+                c.tick(0.04, &self.render.blocks)
+            }
+            if old.distance(c.workshop.sea.helm().unwrap().p) < 0.5 {
+                return Err("Right trigger did not drive".into());
+            }
+            step(c, 0, 0, 0, 0);
+            for _ in 0..45 {
+                c.tick(0.04, &self.render.blocks)
+            }
+            tap(c, LB);
+            if c.workshop.sea.helm().unwrap().moor.is_none() {
+                return Err("LB did not anchor".into());
+            }
+            tap(c, B);
+            if c.desk.sheet != Some(dashboard::Sheet::Bag) || c.desk.tab != 4 {
+                return Err("B did not reach Sailing".into());
+            }
+            tap(c, B);
+            tap(c, X);
+            if c.workshop.sea.sailing() {
+                return Err("X did not leave boat".into());
+            }
+            c.workshop.sea = Default::default();
+            c.workshop.open = true;
+            c.workshop.choose(36, c.cam);
+            c.cam.motion = Default::default();
+            c.cam.float = true;
+            c.cam.eye.y = c.cam.sea() + 0.42;
+            c.cam.pitch = 0.;
+            c.vel = Vec3::ZERO;
+            step(c, 0, 255, 0, 0);
+            c.tick(1. / 60., &self.render.blocks);
+            step(c, 0, 0, 0, 0);
+            for _ in 0..34 {
+                c.tick(1. / 60., &self.render.blocks);
+            }
+            if c.cam.float || c.cam.eye.y > -0.45 {
+                return Err(format!(
+                    "LT dive failed layout {} y={} float={}",
+                    layout, c.cam.eye.y, c.cam.float
+                ));
+            }
+            eprintln!("PAD DIVE PASS layout {} y={}", layout, c.cam.eye.y);
+            // Use actual debounced controller events. A held Jump cannot
+            // trigger the next stroke until the player lets go and taps again.
+            let jump=if layout==2 {B}else{A};
+            c.workshop.controls.jump_queue=0.;
+            step(c,LB,0,0,0);
+            if !c.pad.motion.grip || c.workshop.controls.jump_queue>0. || c.workshop.controls.rolling>0. {
+                return Err(format!("Grip doubles as jump or roll in layout {layout}"));
+            }
+            step(c,LB|jump,0,0,0);
+            if !c.pad.motion.grip || c.workshop.controls.jump_queue<=0. {
+                return Err(format!("Missed wall jump edge in layout {layout}"));
+            }
+            c.workshop.controls.jump_queue=0.;
+            step(c,LB|jump,0,0,0);
+            if c.workshop.controls.jump_queue>0. {
+                return Err(format!("Held wall jump repeated in layout {layout}"));
+            }
+            step(c,0,0,0,0);
+            step(c,jump,0,0,0);
+            if c.pad.motion.grip || c.workshop.controls.jump_queue<=0. {
+                return Err(format!("Jump unexpectedly grabbed the wall in layout {layout}"));
+            }
+            c.workshop.controls.jump_queue=0.;
+            step(c,0,0,0,0);
+            eprintln!("PAD CLIMB PASS layout {layout} separate LB, Jump, single lunge edge");
+            let swim_cam=c.cam;
+            c.cam.float=false;c.cam.motion.foot=true;
+            c.workshop.controls=Default::default();
+            step(c,0,255,0,0);
+            if !c.pad.motion.guard||c.workshop.controls.stamina>=100. {
+                return Err(format!("Guard / parry edge missing on {layout}"))
+            }
+            step(c,0,0,0,0);
+            for power in [false,true] {
+                c.workshop.controls=Default::default();
+                let shoulder=(layout==0)!=power;
+                step(c,if shoulder{RB}else{0},0,if shoulder{0}else{255},0);
+                if c.workshop.controls.attack<=0.||c.workshop.controls.heavy!=power{
+                    return Err(format!("Attack mismatch heavy={power} on layout {layout}"))
+                }
+                step(c,0,0,0,0);
+            }
+            c.workshop.controls=Default::default();
+            c.cam=swim_cam;
+            eprintln!("PAD DUEL PASS layout {layout} guard, light and heavy");
+            let hud=c.hud;
+            step(c,VIEW,0,0,0);
+            step(c,VIEW|UP,0,0,0);
+            step(c,0,0,0,0);
+            if c.hud!=hud {return Err("Survey toggled HUD".into())}
+            let prior=c.cam.eye;
+            tap(c, VIEW | LEFT);
+            if !c.cam.motion.foot || !walking::valid(c.cam) || c.cam.eye.distance(prior)<0.1 || c.hud!=hud{
+                return Err(format!("Stronghold travel failed layout {layout}"));
+            }
+            eprintln!("PAD FORT PASS layout {} position {:?}",layout,c.cam.eye);
+            tap(c, VIEW | RIGHT);
+            tap(c, RS);
+            let mark = c
+                .workshop
+                .controls
+                .focus()
+                .ok_or("RS did not acquire lock")?;
+            if c.workshop.controls.kind != tactics::Kind::Spider {
+                return Err("Spider approach chose another target".into());
+            }
+            let pos = c.cam.eye;
+            let lateral = c.workshop.controls.facing(c.cam).cross(Vec3::Y);
+            c.controller(
+                Raw {
+                    lx: 26000,
+                    ..Default::default()
+                },
+                &self.w,
+                now,
+            );
+            for _ in 0..7 {
+                c.tick(1. / 60., &self.render.blocks)
+            }
+            step(c, 0, 0, 0, 0);
+            let shift = lateral.dot(c.cam.eye - pos);
+            let radius_error =
+                ((pos - mark).with_y(0.).length() - (c.cam.eye - mark).with_y(0.).length()).abs();
+            if shift < 0.005 || radius_error > 0.15 {
+                return Err(format!(
+                    "Lock strafe layout {layout} shift {shift} radius error {radius_error}"
+                ));
+            }
+            tap(c, RS);
+            if c.workshop.controls.lock.is_some() {
+                return Err("RS failed to release".into());
+            }
+            eprintln!(
+                "PAD LOCK PASS layout {layout} shift {shift:.4} radius error {radius_error:.5}"
+            );
+            c.cam = base;
+            c.workshop.choose(5, base);
+            c.vel = Vec3::ZERO;
+            eprintln!(
+                "NATIVE PAD PASS layout {} sailing, cargo, anchor, disembark, stonework and cultivation",
+                layout
+            );
         }
         c.desk.layout = saved;
         c.desk.persist().map_err(|e| e.to_string())?;
         c.workshop.choose(restore_tool, c.cam);
+        c.workshop.open = restore_open;
+        c.workshop.camp.first = restore_view;
         c.pad.release();
         Ok(())
     }

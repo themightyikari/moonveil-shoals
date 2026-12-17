@@ -97,11 +97,13 @@ fn flier(m: &mut Mesh, k: usize, mat: f32, tint: Vec3, tier: usize) {
         let x = Vec3::X * sign;
         let z = Vec3::Z;
         let head = if rayfish {
-            vec3(0.13 * sign, 0.075, 0.32)
+            vec3(0.13 * sign, 0.091, 0.32)
         } else {
             vec3(0.065 * sign, 0.051, 0.29)
         };
-        let head = if tier == 3 || rayfish {
+        let head = if bat && tier < 2 {
+            vec3(0.067 * sign, 0.054, 0.348)
+        } else if tier == 3 || rayfish {
             head
         } else {
             head + x * 0.027 + z * 0.027 + Y * 0.021
@@ -124,30 +126,86 @@ fn flier(m: &mut Mesh, k: usize, mat: f32, tint: Vec3, tier: usize) {
                 tier,
             );
         }
-        bead(m, head, Vec3::splat(0.043), rgb(0x102032), mat, tier);
+        let eye = if bat { 0.025 } else { 0.043 };
+        if tier == 0 && (bat || rayfish) {
+            let socket = if bat { 0x41202a } else { 0x214059 };
+            bead(
+                m,
+                head - z * (eye * 0.48),
+                vec3(1.39, 1.31, 0.99) * eye,
+                rgb(socket),
+                mat,
+                tier,
+            );
+        }
+        bead(m, head, Vec3::splat(eye), rgb(0x101023), mat, tier);
+        if tier == 0 && (bat || rayfish) {
+            let iris = head + z * (eye * 0.81);
+            bead(
+                m,
+                iris,
+                vec3(0.69, 0.7, 0.27) * eye,
+                rgb(if bat { 0x995119 } else { 0xdca94a }),
+                mat,
+                tier,
+            );
+            bead(
+                m,
+                iris + z * (0.11 * eye),
+                vec3(0.52, if bat { 0.54 } else { 0.22 }, 0.21) * eye,
+                rgb(0x0a0c18),
+                mat,
+                tier,
+            );
+        }
         bead(
             m,
-            head + z * 0.033 + Y * 0.014,
-            Vec3::splat(0.016),
-            rgb(0xffed9b),
+            head + (z * 1.06 + Y * 0.32 - Vec3::X * 0.19) * eye,
+            Vec3::splat(eye * 0.16),
+            rgb(0xf8fffa),
             mat,
             tier,
         );
         if bat {
+            if tier < 2 {
+                bead(
+                    m,
+                    x * 0.041 - Y * 0.006 + z * 0.352,
+                    vec3(0.046, 0.055, 0.051),
+                    rgb(0x895542),
+                    mat,
+                    tier,
+                );
+                bead(
+                    m,
+                    x * 0.018 + Y * 0.016 + z * 0.448,
+                    vec3(0.009, 0.008, 0.008),
+                    rgb(0x140e18),
+                    mat,
+                    tier,
+                );
+                pipe(m, 5, mat, 8, |t| {
+                    let b = (t * PI).sin();
+                    (
+                        head + x * (t * 0.069 - 0.032) + Y * (0.019 + b * 0.016) - z * (t * 0.032),
+                        0.008 + 0.006 * b,
+                        rgb(0xa36741),
+                        1.,
+                    )
+                });
+            }
+            let ear = |t: f32| {
+                head + Y * (0.211 * t - 0.034) + x * (0.025 + 0.075 * t + 0.031 * (t * PI).sin())
+                    - z * (0.087 + 0.067 * t)
+            };
             pipe(m, [9, 6, 4, 7][tier], mat, [8, 4, 2, 5][tier], |t| {
-                (
-                    head - Y * 0.03 + Y * 0.28 * t + x * 0.077 * t - z * 0.07,
-                    0.065 * (1. - 0.98 * t),
-                    rgb(0x9c7462),
-                    0.97,
-                )
+                (ear(t), 0.060 * (1. - 0.93 * t * t), rgb(0x784835), 0.97)
             });
             if tier == 0 {
                 pipe(m, 6, mat, 6, |t| {
                     (
-                        head + Y * (0.015 + 0.18 * t) + x * (0.018 + 0.04 * t)
-                            - z * (0.018 + 0.036 * t),
-                        0.033 * (1. - 0.88 * t),
+                        ear(0.32 + t * 0.62) + z * (0.047 - 0.032 * t),
+                        0.033 * (1. - 0.95 * t * t),
                         rgb(0x582132),
                         0.85,
                     )
@@ -156,16 +214,44 @@ fn flier(m: &mut Mesh, k: usize, mat: f32, tint: Vec3, tier: usize) {
                     let y = i as f32 * 0.013;
                     pipe(m, 3, mat, 3, |t| {
                         (
-                            z * (0.387 + 0.021 * t)
-                                + x * (0.051 + t * (0.09 + y))
-                                + Y * (y - 0.033 + t * (y - 0.018)),
-                            0.0025 * (1. - 0.91 * t),
+                            z * (0.379 + 0.026 * t - 0.034 * t * t)
+                                + x * (0.037 + t * (0.107 + y))
+                                + Y * (y - 0.022 + t * (y - 0.024)),
+                            0.0016 * (1. - 0.91 * t),
                             rgb(0xca9969),
                             0.9,
                         )
                     });
                 }
             }
+        } else if rayfish && tier == 0 {
+            // Spiracles, gill combs and a raised ridge to either side
+            // of the rostrum sit on the elliptical body, under the wings.
+            let side_skin = |u: f32, v: f32| {
+                x * u + z * v
+                    - Y * (0.11
+                        * (1. - (u / 0.39).powi(2) - (v / 0.55).powi(2))
+                            .max(0.)
+                            .sqrt())
+            };
+            for i in 0..5 {
+                pipe(m, 5, mat, 8, |t| {
+                    let at = side_skin(0.129 + t * 0.09, 0.203 - i as f32 * 0.031 + 0.033 * t * t);
+                    (at, 0.002 + 0.003 * (t * PI).sin(), rgb(0x072943), 1.)
+                })
+            }
+            pipe(m, 6, mat, 7, |t| {
+                let at = side_skin(t * 0.111, 0.389 + 0.023 * t * t);
+                (at, 0.006 * (1. - 0.85 * t), rgb(0x102234), 1.)
+            });
+            bead(
+                m,
+                side_skin(0.086, 0.435),
+                vec3(0.018, 0.011, 0.012),
+                rgb(0x172443),
+                mat,
+                tier,
+            );
         } else if !rayfish {
             pipe(m, [6, 4, 3, 5][tier], mat, [9, 5, 2, 7][tier], |t| {
                 (

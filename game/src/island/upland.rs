@@ -1,9 +1,12 @@
 //! Terrestrial generation. All maps are pure functions of the terrain address.
 //! Paths, ecotones, ground pigments, vegetation and visits share these samples.
 mod geography;
+mod harvest;
+pub(super) use harvest::{draw_gatherables,gather};
 use super::atoll::Island;
 use super::*;
 use crate::util::{smoothstep as ramp, vnoise2};
+pub(super) use geography::{province, province_anchor, province_at, district, district_idx, Province};
 pub(super) use geography::{anchor, inland_view, zone, Biome, Kind, Zone, INLAND};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Habitat {
@@ -188,6 +191,12 @@ pub(super) fn height(m: Island, generator: u32, u: f32, v: f32) -> f32 {
     let portal = (u - 32.).abs().max((v.abs() - 42.).abs() + 3.);
     y += (4.4 - y) * ramp(11.9, 6.4, portal);
     y
+}
+// Both mesh shading and grass placement need the species and the soil
+// data. Avoid running the full relief and path survey twice for each root.
+pub(super) fn cover(m:Island,u:f32,v:f32)->(Kind,Site) {
+    if world::active().generator>=8 {geography::cover(m,u,v)}
+    else {(Kind::Grassland,sample(m,u,v))}
 }
 pub(super) fn sample(m: Island, u: f32, v: f32) -> Site {
     if world::active().generator >= 8 {

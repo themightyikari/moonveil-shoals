@@ -21,7 +21,7 @@ pub(super) const EXT: [&str; 8] = [
 pub(super) const TIPS: [&str; 8] = [
     "Aim at bedrock. Fresh cuts can yield stone.",
     "Clear a patch, or choose seeds in Inventory to plant.",
-    "Cut grass to gather seeds.",
+    "Chain strikes, cut kelp, clear grass or hunt crabs while diving.",
     "Use a grass seed on clear soil with the hoe.",
     "Plant one tree seed on open ground with the hoe.",
     "Set on dry, level soil. Interact nearby to sit and save.",
@@ -51,6 +51,10 @@ pub(super) struct Home {
 }
 pub(super) fn cost(k: usize) -> (u32, u32) {
     match k {
+        254..=544 => {let p=super::pilot::seafaring::price(k);(p[0],p[1])},
+        205..=253 => super::stone::cost(k),
+        151..=204 => super::garden::cost(k),
+        80..=150 => (construction::COST[k - 49], 0),
         42..=79 => camp::COST[k - 42],
         FIRE => (3, 6),
         FORGE => (5, 10),
@@ -64,6 +68,9 @@ pub(super) fn hand(k: usize) -> bool {
 pub(super) fn charge(k: usize) -> String {
     let (l, s) = cost(k);
     match k {
+        254..=544 => super::pilot::seafaring::bill(super::pilot::seafaring::price(k)),
+        205..=253 => super::stone::charge(k),
+        151..=162 => "1 planting seed".into(),
         42..=79 => camp::cost(k - 42),
         37 => "1 grass seed".into(),
         38 => "1 tree seed".into(),
@@ -74,7 +81,7 @@ pub(super) fn charge(k: usize) -> String {
         _ => "Tool".into(),
     }
 }
-pub(super) const RECIPES: [(&str, &str, &str); 9] = [
+pub(super) const RECIPES: [(&str, &str, &str); 11] = [
     (
         "Charcoal",
         "Fire   /   1 log",
@@ -86,13 +93,13 @@ pub(super) const RECIPES: [(&str, &str, &str); 9] = [
         "Improve the log yield of felled trees.",
     ),
     (
-        "Smelt metal",
-        "Forge   /   3 stone + 1 charcoal",
-        "Extract 1 iron from the local stone.",
+        "Smelt iron",
+        "Forge   /   1 hematite + 1 charcoal",
+        "Use the Workshop tab to process ore.",
     ),
     (
         "Forged pick",
-        "Forge   /   2 iron + 1 log",
+        "Workshop   /   Copper then iron",
         "Gain extra stone from new quarry cuts.",
     ),
     (
@@ -119,6 +126,12 @@ pub(super) const RECIPES: [(&str, &str, &str); 9] = [
         "Hide mantle",
         "Bench   /   2 hide",
         "Wear a mantle to reduce the damage from a rush.",
+    ),
+    ("Eat kelp", "Pack   /   1 kelp", "Restore up to 38 stamina."),
+    (
+        "Crush shells",
+        "Pack   /   2 shells",
+        "Make three pieces of limestone for building.",
     ),
 ];
 impl Home {
@@ -204,7 +217,9 @@ impl Home {
             self.cells = None;
             return;
         }
-        let seed = world::active().seed;
+        let spec = world::active();
+        let seed = spec.seed;
+        let districts = if spec.generator >= 12 { terrain::districts() } else { vec![] };
         for j in b - 4..=b + 4 {
             for i in a - 4..=a + 4 {
                 let id = world::key(seed, 0x53484f5245, i, j, 41);
@@ -236,6 +251,7 @@ impl Home {
                     if n.y < 0.76
                         || p.y < 0.25
                         || (p.y - y).abs() > 0.69
+                        || districts.iter().any(|d| d.distance(p) < r + 0.4)
                         || terrain::in_temple(p)
                         || self.protects(p, 0.14)
                     {
@@ -292,8 +308,9 @@ impl Home {
                 let v = *p + Vec3::Y * if *f { 0.72 } else { 0.29 } - c.eye;
                 let d = v.length();
                 let dot = v.normalize_or_zero().dot(c.dir());
+                let base = (*p - c.eye).normalize_or_zero().dot(c.dir());
                 (d < if remove { 6. } else { 3.8 } && dot > if remove { 0.966 } else { 0.55 })
-                    .then_some((i, d - dot * 4.))
+                    .then_some((i, d * 0.08 - dot.max(base) * 5.))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|a| a.0)
@@ -304,7 +321,11 @@ impl Home {
                 .iter()
                 .any(|(q, f)| *f == kind && q.distance(p) < 4.45)
         };
-        [has(false), construction::bench(p), has(true)]
+        [
+            has(false) || borough::near(FIRE, p, 4.45) || routes::nearest(p, 222, 4.45).is_some(),
+            construction::bench(p),
+            has(true) || borough::near(FORGE, p, 4.45) || routes::nearest(p, 222, 4.45).is_some(),
+        ]
     }
     pub fn craft(
         &mut self,
@@ -327,21 +348,9 @@ impl Home {
                 *wood -= 3;
                 self.stone -= 2;
                 self.edge = true;
-                Ok("Axe upgraded. Extra logs when felling.")
+                Ok("Axe upgraded. Split wood bundles yield more.")
             }
-            2 if self.stone >= 3 && self.coal > 0 => {
-                self.stone -= 3;
-                self.coal -= 1;
-                self.ingots += 1;
-                Ok("Smelted 1 iron")
-            }
-            3 if self.tempered => Err("Your pick is already forged"),
-            3 if self.ingots >= 2 && *wood >= 1 => {
-                self.ingots -= 2;
-                *wood -= 1;
-                self.tempered = true;
-                Ok("Pick upgraded. More stone per cut.")
-            }
+            2|3 => Err("Open the Workshop tab to improve tools or smelt ore"),
             4 if self.grass > 0 && *wood >= 1 => {
                 *wood -= 1;
                 self.grass += 2;
@@ -425,45 +434,10 @@ impl Home {
             if d.length_squared() > 18. * 18. || d.dot(c.dir()) < -0.5 {
                 continue;
             }
-            stone(m, p, r, key, Some(i) == focus, d.length_squared() < 64.);
+            pebbles::stone(m, p, r, key, Some(i) == focus,d.length_squared()<36.);
         }
-        hearth::draw(m, c, &self.sites)
+        super::borough::firelight(m,c,&self.sites)
     }
 }
-fn stone(m: &mut Mesh, root: Vec3, r: f32, key: u64, hot: bool, near: bool) {
-    let mut g = Rng::new(key);
-    let tint = vec3(0.42, 0.38, 0.32).lerp(vec3(0.51, 0.55, 0.56), g.f32()) * g.range(0.65, 1.17);
-    let pivot = root + Vec3::Y * (r * 0.28);
-    let n = if near { 10 } else { 6 };
-    let bands = if near { 6 } else { 4 };
-    let phase = g.range(0., 6.28);
-    let y = g.range(0.52, 0.84);
-    let first = m.vtx.len() as u32;
-    for i in 0..=bands {
-        let t = (i as f32 / bands as f32 - 0.5) * std::f32::consts::PI;
-        for j in 0..n {
-            let a = phase + j as f32 / n as f32 * std::f32::consts::TAU;
-            let v = vec3(t.cos() * a.sin(), t.sin(), t.cos() * a.cos());
-            let p = pivot + v * vec3(1.18, y, 0.84) * r * (1. + 0.10 * (a * 3. + t * 2.).cos());
-            let normal = (v / vec3(1.18, y, 0.84)).normalize();
-            let c = tint * (0.83 + 0.23 * v.y + 0.13 * (a * 3.).sin());
-            m.v(
-                p,
-                normal,
-                if hot {
-                    c * 1.5 + vec3(0.23, 0.12, 0.0)
-                } else {
-                    c
-                },
-                if hot { 1. } else { 20. },
-                0.,
-            );
-            if i > 0 {
-                let b = first + (i - 1) * n;
-                let u = b + j;
-                let v = b + (j + 1) % n;
-                m.quad(u, v, v + n, u + n)
-            }
-        }
-    }
-}
+mod pebbles;
+pub(super) use pebbles::stone_review;

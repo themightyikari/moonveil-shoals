@@ -9,7 +9,7 @@ const IMPACT_DURATION: f32 = 0.61;
 pub(in crate::island) struct Cut {
     pub(in crate::island) hits: u8,
     pub(super) direction: i16,
-    pub(super) collected: bool,
+    pub(super) harvest: harvest::Harvest,
     pub(super) uprooted: bool,
     pub(in crate::island) age: f32,
     pub(super) angle: f32,
@@ -23,7 +23,7 @@ impl Default for Cut {
         Self {
             hits: 0,
             direction: 0,
-            collected: false,
+            harvest: Default::default(),
             uprooted: false,
             age: 99.,
             angle: 0.,
@@ -60,7 +60,8 @@ impl Cut {
             self.speed.to_bits(),
             self.stop.to_bits(),
             self.impact.to_bits(),
-            self.generation
+            self.generation,
+            self.harvest.encode()
         ])
     }
     pub(in crate::island) fn decode(hits: u8, felled: bool, v: &Value) -> Self {
@@ -74,6 +75,7 @@ impl Cut {
             (lo..=hi).contains(&n).then_some(n)
         };
         if felled {
+            c.harvest = harvest::Harvest::decode(&v[6]);
             if let (Some(a), Some(w), Some(stop), Some(i)) = (
                 number(1, 0., 2.4),
                 number(2, 0., 12.),
@@ -90,7 +92,7 @@ impl Cut {
         c
     }
     pub(super) fn visible(self, tree: &Tree) -> bool {
-        self.hits < tree.strikes() || self.moving()
+        self.hits < tree.strikes() || self.whole() || self.moving()
     }
     pub(in crate::island) fn direction_and_angle(self, tree: &Tree) -> [[f32; 4]; 2] {
         let d = self.dir();
@@ -180,8 +182,11 @@ fn impact(a: &Tree, dir: Vec3, b: &Tree) -> Option<(f32, f32, f32)> {
     let angle = along.atan2(top);
     Some((angle, along.hypot(top), 1. - 0.53 * (side / reach).powi(2)))
 }
-fn physics(f: &mut Forest, dt: f32, height: impl Fn(f32, f32) -> f32 + Copy) -> (u32, u32) {
-    let mut wood = 0u32;
+pub(super) fn physics(
+    f: &mut Forest,
+    dt: f32,
+    height: impl Fn(f32, f32) -> f32 + Copy,
+) -> (u32, u32) {
     let mut seeds = 0u32;
     let mut moving = f.cuts.values().filter(|c| c.moving()).count();
     for c in f.cuts.values_mut() {
@@ -261,7 +266,6 @@ fn physics(f: &mut Forest, dt: f32, height: impl Fn(f32, f32) -> f32 + Copy) -> 
                 if hits == n {
                     hit.generation = cut.generation + 1;
                     hit.speed = (0.2 + 0.067 * momentum).clamp(0.34, 1.2);
-                    wood = wood.saturating_add(other.wood());
                     seeds += u32::from(world::mix(key ^ 0x4652554954) % 3 == 0);
                     moving += 1;
                 }
@@ -272,7 +276,8 @@ fn physics(f: &mut Forest, dt: f32, height: impl Fn(f32, f32) -> f32 + Copy) -> 
         }
         f.cuts.insert(id, cut);
     }
-    (wood, seeds)
+    // Secondary falls only release wood when both cutting stages and pickup finish.
+    (0, seeds)
 }
 pub(in crate::island) fn take_seeds() -> u32 {
     std::mem::take(&mut FOREST.write().unwrap().seeds)
@@ -283,7 +288,7 @@ pub(in crate::island) fn advance(dt: f32) -> u32 {
     }
     let mut f = FOREST.write().unwrap();
     let active = f.cuts.values().any(|c| c.moving());
-    if !active && !super::super::husbandry::in_motion(dt) {
+    if !super::super::husbandry::in_motion(dt, active) {
         for c in f.cuts.values_mut() {
             c.age = (c.age + dt).min(99.);
         }
@@ -364,15 +369,14 @@ pub(in crate::island) fn review_chain() -> Result<(), String> {
     for _ in 0..240 {
         earned += physics(&mut f, 1. / 30., terrain::rock_top).0;
     }
-    if earned != f.trees[1].wood() {
+    if earned != 0 || !f.fallen(&f.trees[1]) || !f.cuts[&f.trees[1].id].whole() {
         return Err(format!(
-            "Directional tree chain expected {}, got {}",
-            f.trees[1].wood(),
+            "Directional tree chain failed or credited wood early ({})",
             earned
         ));
     }
     eprintln!(
-        "TREE CHAIN PASS seed {}    {:?} to {:?}    {earned} extra logs",
+        "TREE CHAIN PASS seed {}    {:?} to {:?}    second trunk still intact",
         world::active().seed,
         at,
         f.trees[1].root
@@ -417,7 +421,8 @@ mod tests {
                         assert_eq!(save, snapshot(&f));
                     }
                 }
-                assert_eq!(credit, 28);
+                assert_eq!(credit, 0);
+                assert!(f.cuts.values().all(|c| c.whole()));
                 assert_eq!(f.cuts.len(), 3);
                 assert!(f.cuts.values().all(|c| !c.moving()));
                 assert!(!f.fallen(&f.trees[3]));

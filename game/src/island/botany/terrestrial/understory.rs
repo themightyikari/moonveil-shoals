@@ -331,6 +331,7 @@ fn crevices(m: &mut Mesh, isle: atoll::Island) {
         let anchor = isle.point(root.x, root.z, 0.);
         let (p, n) = terrain::bed_contact(anchor.x, anchor.z);
         if p.y < 2.
+            || crate::island::garrison::sites::street(p)
             || n.y > 0.70
             || n.y < 0.22
             || (p.y < 4.61 && crate::island::littoral::sample(p, n.y).is_some())

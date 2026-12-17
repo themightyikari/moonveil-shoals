@@ -2,6 +2,12 @@
 
 For a release build, see [packaging the Windows installers](../packaging/README.md). Both editions share the same executable. An unmodified copy of the extracted official Streamline SDK is optional when building Setup.
 
+## Run a source build
+
+Install [Shoals 45.2 for Windows](https://github.com/themightyikari/moonveil-shoals/releases/tag/v0.45.2) for the matching game artwork. The source compiles without the installer. Running the game or the art tests needs its **Shoals.dat** alongside the executable or at the path in **MOONVEIL_ART_FILE**. Both installers provide the same data. The [artwork inventory](../ASSETS.md) explains why some models ship only in the game. No developer account, GPU add-on or separate asset purchase is required.
+
+The simulation tests change the active world. Run them serially so another test cannot switch the world mid-assertion. The game directory supplies this default for Cargo.
+
 ## Geometry detail
 
 The default preview selects detail from projected size in internal render pixels. Zoom and render resolution both affect the choice. The woodland renderer crossfades between baked meshes. Independent animals have three tiers and a dead band around each switch. The static renderer bins triangles into spatial sectors and simplifies connected edges without merging material IDs, pinned borders or incompatible motion weights. The streaming worker builds the sector indices before upload. Collision and simulation continue on the same world.
@@ -21,6 +27,7 @@ The game uses Rust, winit and wgpu. It starts in the seeded world simulation. Th
 Use Windows x64 with the MSVC Rust toolchain, Visual Studio C++ Build Tools and the Windows SDK. From this directory, open a fresh PowerShell window and adjust the SDK version as needed.
 
 ```powershell
+$env:MOONVEIL_ART_FILE = "$env:LOCALAPPDATA\Programs\Moonveil Shoals\Shoals.dat"
 $env:DXC = 'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\dxc.exe'
 $env:RC = Join-Path (Split-Path -Parent $env:DXC) 'rc.exe'
 $env:RUSTFLAGS = '-C target-feature=+crt-static'
@@ -29,7 +36,7 @@ $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '16'
 $env:CARGO_PROFILE_RELEASE_OPT_LEVEL = '2'
 $env:CARGO_PROFILE_RELEASE_STRIP = 'none'
 cargo build --locked --release --target x86_64-pc-windows-msvc --bin moonveil-shoals
-cargo test --locked --release --target x86_64-pc-windows-msvc --bin moonveil-shoals
+cargo test --locked --release --target x86_64-pc-windows-msvc --bin moonveil-shoals -- --test-threads=1
 & '.\target\x86_64-pc-windows-msvc\release\moonveil-shoals.exe'
 ```
 

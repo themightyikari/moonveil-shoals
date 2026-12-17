@@ -58,6 +58,9 @@ pub(super) fn take(m: &mut Mesh) -> Vec<Swimmer> {
         *i != u32::MAX
     });
     debug_assert_eq!(m.idx.len() % 3, 0);
+    for site in &mut m.harvest {
+        site.remap_swimmers(&remap);
+    }
     std::mem::take(&mut m.swimmers)
 }
 

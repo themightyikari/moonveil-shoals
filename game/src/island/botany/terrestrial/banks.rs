@@ -927,7 +927,7 @@ fn outcrops(m: &mut Mesh, isle: atoll::Island) {
                 }
                 let p = (a + b + c) / 3.;
                 let radius = (p - isle.o).with_y(0.).length();
-                if !(21.0..reach).contains(&radius) || crate::island::temples::reserved(p) {
+                if !(21.0..reach).contains(&radius) || crate::island::temples::reserved(p) || crate::island::garrison::sites::street(p) {
                     return;
                 }
                 let extent = (b - a).cross(c - a).length();

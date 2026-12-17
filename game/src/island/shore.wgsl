@@ -1,4 +1,5 @@
 @group(1) @binding(0) var sunmap:texture_depth_2d;
+@group(1) @binding(4) var actorsDepth:texture_depth_2d;
 @group(1) @binding(1) var compareSun:sampler_comparison;
 struct Model{
  @location(0) pos:vec3<f32>, @location(1) normal:vec3<f32>, @location(2) color:vec3<f32>,
@@ -86,6 +87,19 @@ fn driftbed_point(v:Model,p:vec3<f32>)->vec3<f32>{
  let along=.83*sin(phase+.42*t)+.35*fold;
  return p+down*along+across*(.4*sin(wave)+.39*fold)+vec3<f32>(0.,.24*sin(wave+phase),0.);
 }
+// Snap the crop to texel centres so a static character does not shimmer
+// as the camera moves. The world depth and the crop use the same sun.
+fn actor_light(point:vec3<f32>)->vec4<f32>{
+ let uv=g.light*vec4<f32>(point,1.);
+ let anchor=(g.light*vec4<f32>(g.eye.xyz,1.)).xy;
+ // Row length gives the inverse half width for every sun angle.
+ let crop=1./(16.*length(vec3<f32>(g.light[0].x,g.light[1].x,g.light[2].x)));
+ return vec4<f32>(uv.xy*crop-round(anchor*crop*768.)/768.,uv.zw);
+}
+@vertex fn vs_near_shadow(v:Model)->@builtin(position) vec4<f32>{
+ if v.motion.w== -45. {return vec4<f32>(0.,0.,-1.,1.);}
+ return actor_light(v.pos);
+}
 @vertex fn vs_shadow(v:Model,@builtin(instance_index) id:u32)->@builtin(position) vec4<f32>{
  var p=v.pos+origin(id);
  // The fine grass filaments do not fill their envelopes. Leave the
@@ -149,13 +163,16 @@ fn kelp_joint(rest:vec3<f32>,motion:vec4<f32>)->vec3<f32>{
  var n=v.normal;
  let t=g.eye.w;
  let mat=v.data.x;
+ if v.motion.w== -45. {
+    return Surface(g.vp*vec4<f32>(p,1.),p-g.eye.xyz,n,v.color,vec2<f32>(mat,v.data.y-128.),0.,v.motion.xyz);
+ }
  // The rigid substrate has no skeletal articulation. Preserve the four
  // contact channels in exactly the layout used by the material pass.
  if mat<3.5 {
     let terrainTag=select(0.,v.motion.y+16.,v.motion.y<= -19.);
     return Surface(g.vp*vec4<f32>(p,1.),p-g.eye.xyz,n,v.color,v.data,terrainTag,v.motion.xwz);
  }
- if mat>=105. && mat<=110.{
+ if mat>=105. && mat<=113.{
     return Surface(g.vp*vec4<f32>(p,1.),p-g.eye.xyz,n,v.color,v.data,0.,v.motion.xyz);
  }
  if mat==100. || mat==101. {
@@ -292,7 +309,7 @@ fn kelp_joint(rest:vec3<f32>,motion:vec4<f32>)->vec3<f32>{
        p+=wave;
     }
     // Original Cove material family carried through the solid geometry pass.
-    let stock=v.motion.y>32. && (v.motion.x==21. || v.motion.x==25. || v.motion.x==34. || v.motion.x==35.);
+    let stock=v.motion.y>32. && (v.motion.x==21. || v.motion.x==25. || (v.motion.x>=34. && v.motion.x<36.));
     let grainSpace=select(v.pos+origin(id),v.motion.yzw-vec3<f32>(64.,0.,0.),stock);
     return Surface(g.vp*vec4<f32>(p,1.),p-g.eye.xyz,n,v.color,vec2<f32>(30.+v.motion.x,a),select(v.motion.w,0.,stock),grainSpace);
  }
@@ -375,7 +392,10 @@ fn kelp_joint(rest:vec3<f32>,motion:vec4<f32>)->vec3<f32>{
           let angle=1.52*side*inverseSqrt(.036+side*side);
           let bend=right*sin(angle)+up*cos(angle);
           let region=length(vec2<f32>(length(radial),.76*(forward-.32)));
-          let strength=(1.-smoothstep(.88,2.95,region))*smoothstep(.004,.21,a);
+          // Keep stems at arm's length close to their harvestable centres.
+          // Long blades still fold away as their free ends brush the lens.
+          let contact=min(region,length(q)+.16);
+          let strength=(1.-smoothstep(.47,1.52,contact))*smoothstep(.004,.21,a);
           let sweep=dot(radial,bend);
           let reach=clamp(1.34+.49*forward-.8*sweep,.0,2.05);
           // A free end pointing back into the passing swimmer folds
@@ -671,11 +691,13 @@ fn shadow(p:vec3<f32>,n:vec3<f32>)->f32{
 // relief respond to the flicker before the shared air and water haze.
 fn hearth_bounce(p:vec3<f32>,n:vec3<f32>,v:vec3<f32>,albedo:vec3<f32>,leaf:bool)->vec3<f32>{
  var sum=vec3<f32>(0.);
- if g.hearth[0].w==0. || p.y< -1.5{return sum;}
+ if g.hearth[0].w==0.{return sum;}
  for(var j=0u;j<8u;j++){
    let lamp=g.hearth[j];
    if lamp.w==0.{break;}
-   let centre=lamp.xyz+vec3<f32>(0.,select(.48,.31,lamp.w<0.),0.);
+   let cool=lamp.w>2.;
+   if p.y< -1.5 && !cool {continue;}
+   let centre=lamp.xyz+vec3<f32>(0.,select(select(.48,.31,lamp.w<0.),0.,cool),0.);
    let d=centre-p;
    let d2=dot(d,d);
    if d2>56.{continue;}
@@ -685,14 +707,18 @@ fn hearth_bounce(p:vec3<f32>,n:vec3<f32>,v:vec3<f32>,albedo:vec3<f32>,leaf:bool)
    let spec=pow(clamp(dot(n,h),0.,1.),19.);
    let wrap=select(max(0.,dot(n,l)),abs(dot(n,l)),leaf);
    let incidence=.14+.86*wrap;
-   let tint=mix(vec3<f32>(1.,.315,.062),vec3<f32>(1.,.48,.157),smoothstep(.75,1.23,abs(lamp.w)));
-   let power=abs(lamp.w)*fall*(3.84-1.47*g.sun.w);
+   let amber=mix(vec3<f32>(1.,.315,.062),vec3<f32>(1.,.48,.157),smoothstep(.75,1.23,abs(lamp.w)));
+   let tint=select(amber,vec3<f32>(.13,.91,1.09),cool);
+   let power=select(abs(lamp.w),lamp.w-2.,cool)*fall*(3.84-1.47*g.sun.w);
    let heat=albedo*incidence+vec3<f32>(.049*spec+.007);
    sum+=power*heat*tint;
  }
  return sum;
 }
-@fragment fn fs_land(i:Surface)->@location(0) vec4<f32>{
+@fragment fn fs_land(input:Surface)->@location(0) vec4<f32>{
+ var i=input;
+ let inHand=i.info.y< -120.;
+ if inHand {i.info.y+=128.;}
  // Interpolate local metres to keep sub-millimetre derivatives stable even
  // on the far shore, while the strata stay fixed in world space.
  let p=i.p+g.eye.xyz;
@@ -1227,6 +1253,20 @@ fn hearth_bounce(p:vec3<f32>,n:vec3<f32>,v:vec3<f32>,albedo:vec3<f32>,leaf:bool)
     base+=i.color*vec3<f32>(.122,.151,.032)*(.72*vein+.41*margin+.17*pin);
     gloss=.071+.072*stipple;rough=43.;
     bump=.0017*vein+.00057*pin+.0004*stipple;
+ }else if mat==113. || abs(mat-20.25)<.001 {
+    // Skin and cloth have no world-space mineral pores. The fallback
+    // surface would project streaks across a forearm as it moves.
+    gloss=.019;
+    rough=28.;
+    bump=0.;
+ }else if mat==112. {
+    // The UV seams belong to the source mesh. Position-based mapping would
+    // slide the eyes and clothing when the head nods or the shoulders bend.
+    let layer=100+i32(clamp(round(i.rest.z),0.,5.));
+    let dye=textureSampleGrad(strataMaps,strataWrap,i.rest.xy,layer,atlasDx,atlasDy).rgb;
+    base=pow(max(dye,vec3<f32>(0.)),vec3<f32>(2.18))*i.color;
+    gloss=.025;
+    rough=29.;
  }else if mat==102.{
     let id=i32(round(i.rest.z));
     // Matching screen-door masks swap boughs without drawing translucent
@@ -1296,6 +1336,13 @@ fn hearth_bounce(p:vec3<f32>,n:vec3<f32>,v:vec3<f32>,albedo:vec3<f32>,leaf:bool)
     let quartzFinish=quartz_skin(p,n,v,base,footprint);
     base=quartzFinish.xyz;
     rough=92.;gloss=.51;bump=quartzFinish.w;
+ }else if relic && style>=34. {
+   let finish=building_finish(mat-30.,p,i.rest,n,base,wt,footprint,stockPixel,dx,dy,atlasDx,atlasDy,rain);
+   base=max(finish.albedo,vec3<f32>(.0001));
+   n=normalize(n+finish.detail);
+   bump=finish.lift;
+   gloss=finish.sheen;
+   rough=finish.exponent;
  }else if relic{
    let finish=salvage_finish(style,p,i.rest,n,base,depth,footprint,stockPixel);
    base=max(finish.albedo,vec3<f32>(.0001));
@@ -1465,6 +1512,14 @@ fn hearth_bounce(p:vec3<f32>,n:vec3<f32>,v:vec3<f32>,albedo:vec3<f32>,leaf:bool)
            bump+=finish.w*reach;
        }
        gloss=mix(gloss,.025+rain*.15,.73*cover);
+       if p.y>9. && g.solar.w>.5 {
+           // Snow collects on shelves and thins on steep rock and worn trails.
+           let snowpack=smoothstep(13.2,19.,p.y+(swath-.5)*4.1+(roughness-.5)*1.9)
+               *smoothstep(.24,.76,up)*(1.-.52*trail);
+           let ice=mix(vec3<f32>(.42,.58,.78),vec3<f32>(.84,.915,.97),up);
+           base=mix(base,ice*(.86+.15*roughness+.046*soilgrain),snowpack);
+           gloss=mix(gloss,.124,snowpack);
+       }
    }
  if beachMix>.001 {
    // The retreating wave leaves dark packed sand and a thin glint. The
@@ -1508,7 +1563,34 @@ fn hearth_bounce(p:vec3<f32>,n:vec3<f32>,v:vec3<f32>,albedo:vec3<f32>,leaf:bool)
    glazes*=1.-beachMix;
  }
  var coals=vec3<f32>(0.);
- if mat==105.{
+ if mat==111.{
+    // Pocket stones use a continuous, local mineral cross section. The
+    // nearest pickup carries one sunlit vein without changing material.
+    let selected=i.rest.z>2.;
+    let loc=i.rest-vec3<f32>(0.,0.,select(0.,4.,selected));
+    let cloudy=stone_noise(loc*2.8+vec3<f32>(.5,.3,3.2));
+    let quartz=stone_noise(loc*10.4+cloudy);
+    let micro=stone_noise(loc*43.7+quartz);
+    let detail=1.-smoothstep(.002,.016,footprint);
+    let fault=dot(loc,vec3<f32>(.46,.76,-.28))+.25*(cloudy-.5)+.043*(quartz-.5);
+    let vein=(1.-smoothstep(.012,.048+.2*footprint,abs(fault-.19)))*(.54+.36*quartz);
+    let fine=(1.-smoothstep(.003,.018,abs(fault+.23)))*.38;
+    let mica=detail*smoothstep(.85,.97,micro)*smoothstep(.57,.82,quartz);
+    let pits=detail*(1.-smoothstep(.16,.33,micro));
+    let iron=smoothstep(.49,.82,cloudy+.21*(quartz-.5));
+    let salt=vec3<f32>(.39,.33,.264);
+    base*=vec3<f32>(1.,.955,.91)*(.37+.77*cloudy+.43*quartz+.35*detail*(micro-.5));
+    base=mix(base,base*vec3<f32>(1.19,.82,.61),iron);
+    base=mix(base,salt,(vein+fine)*(.19+.5*quartz));
+    base=base*(1.-.31*pits)+vec3<f32>(.087,.071,.056)*mica;
+    bump=.0026*cloudy+.00112*quartz+.00029*detail*micro-.00032*vein-.00023*pits;
+    gloss=.024+.072*rain+.07*mica;
+    rough=24.+42.*mica;
+    if selected{
+        let edge=pow(clamp(1.-abs(dot(n,v)),0.,1.),3.);
+        coals=vec3<f32>(1.,.60,.22)*(.12*edge+.042*vein);
+    }
+ }else if mat==105.{
     let grains=stone_noise(p*23.);
     let sand=stone_noise(p*77.+grains);
     let cleft=1.-smoothstep(.004,.038+footprint*.37,abs(grains-.38+.11*sand));
@@ -1522,6 +1604,17 @@ fn hearth_bounce(p:vec3<f32>,n:vec3<f32>,v:vec3<f32>,albedo:vec3<f32>,leaf:bool)
     bump=.0011*scale;
     gloss=.44;
     rough=57.;
+    if i.rest.z==42.{
+        let u=i.rest.x-.49*g.eye.w;
+        let crossFlow=i.rest.y+.085*sin(13.*u);
+        let ripple=sin(29.*u+2.7*crossFlow)+.46*sin(62.*u-3.*crossFlow+.84*g.eye.w);
+        let glint=smoothstep(.93,1.41,ripple);
+        let edge=smoothstep(.72,1.,abs(crossFlow));
+        base=base*(.82+.16*ripple)+vec3<f32>(.32,.48,.39)*(glint+.42*edge);
+        bump=.0019*ripple;
+        gloss=.61;
+        rough=89.;
+    }
  }else if mat==107.{
     let k=i.rest.xy;
     let grooves=noise(k*vec2<f32>(33.,4.)+.59*rB);
@@ -1639,8 +1732,58 @@ fn hearth_bounce(p:vec3<f32>,n:vec3<f32>,v:vec3<f32>,albedo:vec3<f32>,leaf:bool)
    let projected=detail.slope-normal0*dot(detail.slope,normal0);
    n=normalize(n+.83*weight*projected);
  }
+ // Collect snow on exposed rock shelves as well as on the soil under
+ // them. Frozen pockets survive below the crest in wind shadows.
+ if p.y>10. && ((mat<3.5 && !castaway) || foliage) {
+    let dust=noise(p.xz*.44+vec2<f32>(p.y*.21))-.5;
+    let windblown=noise(p.xz*2.3+vec2<f32>(dust*.83))-.5;
+    let exposure=normal0.y+windblown*.31+dot(normal0.xz,g.wind.xy)*.075;
+    let line=smoothstep(11.5,17.5,p.y+dust*3.7+windblown*1.4);
+    let collect=select(smoothstep(.04,.64,exposure),.48*smoothstep(-.4,.76,exposure),foliage);
+    let frost=mix(vec3<f32>(.46,.63,.83),vec3<f32>(.96,.977,1.),clamp(exposure,0.,1.))*(.81+windblown*.17+dust*.13);
+    base=mix(base,frost,line*collect*.95);
+    gloss=mix(gloss,.126,line*collect);
+ }
+ // The upper range of the trail channel measures distance into a road.
+ // Blend the packed tread into loose shoulders after the snow and shore
+ // passes, keeping the same relief, shadows and foot contacts as the hill.
+ if bed6 && !castaway && i.rest.z>1. && p.y>.06 {
+    let wash=noise(p.xz*.61+.21*rA);
+    let speck=noise(p.xz*17.2+.67*wash);
+    let edge=i.rest.z+.32*(wash-.5)+.22*(rB-.5)+.17*(speck-.5);
+    let wear=smoothstep(1.01,1.37,i.rest.z)*smoothstep(1.12,1.74,edge)
+        *smoothstep(.06,.37,p.y)*smoothstep(.57,.81,normal0.y);
+    let shoulder=1.-smoothstep(1.53,2.14,edge);
+    let rockDust=smoothstep(6.,16.,p.y+2.7*(wash-.5));
+    let clay=mix(vec3<f32>(.346,.209,.102),vec3<f32>(.21,.148,.096),wash);
+    let earth=mix(clay,vec3<f32>(.278,.253,.216),rockDust);
+    let packed=mix(earth,vec3<f32>(.423,.301,.171),.51*beachMix);
+    let detail=scan(47,p.xz*.58,dx.xz*.58,dy.xz*.58,1);
+    let grainL=dot(detail.pigment,vec3<f32>(.26,.61,.13));
+    let soil=packed*clamp(.79+.87*grainL+.34*(rB-.5)+.32*(speck-.5)+.23*(rC-.5),.42,1.57);
+    let chips=trail_chips(p.xz,footprint,clamp(.19+.59*shoulder+.2*rockDust+.28*(wash-.5),0.,1.));
+    let worn=soil*(1.-.26*shoulder)*(1.-chips.a)+chips.rgb;
+    base=mix(base,worn,wear*(.94-.13*rain));
+    let gritN=detail.slope-normal0*dot(normal0,detail.slope);
+    n=normalize(mix(n,normal0+.72*gritN,wear*.79));
+    bump=mix(bump,.004*speck+.013*chips.a+.007*grainL,wear);
+    gloss=mix(gloss,.027+.18*rain,wear);
+ }
  // A pore normal should not move the shadow receiver through the ground.
- let light=shadow(p,normal0);
+ // Both hands sample the same world light at the viewer. Crawling bands
+ // across the blade used to come from the coarse world shadow texels.
+ var light=shadow(select(p,g.eye.xyz,inHand),select(normal0,vec3<f32>(0.,1.,0.),inHand));
+ if inHand {light=.25+.75*light;}
+ else if range<22. && light>.001 {
+    let crop=actor_light(p+normal0*.017);
+    let qNear=crop.xy*vec2<f32>(.5,-.5)+.5;
+    let fade=(1.-smoothstep(.80,.99,max(abs(crop.x),abs(crop.y))))*(1.-smoothstep(15.,22.,range));
+    let z=crop.z-.000026;
+    let aNear=textureSampleCompareLevel(actorsDepth,compareSun,qNear,z);
+    let bNear=textureSampleCompareLevel(actorsDepth,compareSun,qNear+vec2<f32>(.00051,.00033),z);
+    let cNear=textureSampleCompareLevel(actorsDepth,compareSun,qNear-vec2<f32>(.00033,.00051),z);
+    light*=mix(1.,(aNear+bNear+cNear)/3.,.72*fade);
+ }
  let field=q+s.xz*depth*.44+vec2<f32>(p.y*.38,p.y*.26);
  let curl=vec2<f32>(noise(q*.75+g.eye.w*.14),noise(q.yx*.89-g.eye.w*.16))-.5;
  let bend=vec2<f32>(sin(field.y*3.15+g.eye.w*.64),sin(field.x*2.65-g.eye.w*.56));
@@ -2026,18 +2169,66 @@ fn hearth_bounce(p:vec3<f32>,n:vec3<f32>,v:vec3<f32>,albedo:vec3<f32>,leaf:bool)
  }
  if g.lighting.w>2.5{color=vaultLight(p,n,v,i.color,color,mat,rC);}
  color+=coals+hearth_bounce(p,n,v,base,foliage||mat==100.);
- if mat==110.{color=i.color;}
- return vec4<f32>(water_fog(color,p),1.);
+ if mat==112. || mat==113. || abs(mat-20.25)<.001 {
+    // Soft indirect fill under eaves keeps eyes readable in daylight.
+    let wrap=clamp(.57+.32*n.y+.19*dot(n,v),0.,1.);
+    let bounce=mix(vec3<f32>(.128,.093,.074),vec3<f32>(.184,.204,.244),wrap);
+    color+=base*bounce*lum*(1.-.72*light)*(1.-sub);
+ }
+ if mat==110.{
+    // Warm sign paint picks up the board grain and fades in low light.
+    let board=vec2<f32>(p.x+p.z,p.y);
+    let brush=noise(board*vec2<f32>(14.,95.))-.5;
+    let mottling=noise(board*24.)-.5;
+    let noon=clamp(.27+.53*lum+.19*light, .25,1.);
+    let finish=1.+.13*mottling+.16*brush*(1.-smoothstep(1.2,4.5,range));
+    color=i.color*finish*noon+coals;
+ }
+ let fogged=water_fog(color,p);
+ // Clear flexible blades only along the locked shoulder shot. Fade a
+ // narrow edge in screen space, leaving the far side of the fight intact.
+ if foliage && g.focus.w>.5 {
+    let axis=g.focus.xyz;
+    let len2=max(dot(axis,axis),.001);
+    let along=dot(i.p,axis)/len2;
+    let gap=length(i.p-axis*along);
+    let radius=min(.52+.18*range,1.22);
+    let clear=(1.-smoothstep(radius*.82,radius,gap))*(1.-smoothstep(.94,1.06,along));
+    let seed=fract(52.982*fract(dot(floor(i.clip.xy),vec2<f32>(.06711,.00584))));
+    if clear>seed{discard;}
+ }
+ return vec4<f32>(fogged,1.);
 }
 
 
 @vertex fn vs_placement(v:Model)->Surface{
+ if v.data.y>1.5 {
+  let sx=length(vec3<f32>(g.vp[0].x,g.vp[1].x,g.vp[2].x));
+  let sy=length(vec3<f32>(g.vp[0].y,g.vp[1].y,g.vp[2].y));
+  let aspect=sy/max(.001,sx);
+  let small=v.data.y>2.5;
+  let origin2=select(vec2<f32>(-.355,.012),vec2<f32>(-.72,.32),small);
+  let limit=select(vec2<f32>(1.10,1.26),vec2<f32>(.43,.58),small);
+  let scale=min(limit.x*aspect/v.motion.x,limit.y/v.motion.y);
+  let clip=vec4<f32>(origin2+v.pos.xy*vec2<f32>(scale/aspect,scale),.028-.045*v.pos.z/v.motion.z,1.);
+  return Surface(clip,v.pos,v.normal,v.color,v.data,0.,vec3<f32>(0.));
+ }
  return Surface(g.vp*vec4<f32>(v.pos,1.),v.pos-g.eye.xyz,v.normal,v.color,v.data,0.,vec3<f32>(0.));
 }
 @fragment fn fs_placement(i:Surface)->@location(0) vec4<f32>{
  let n=normalize(i.n+vec3<f32>(.00001));
+ if i.info.y>1.5 {
+  let diffuse=max(0.,dot(n,normalize(vec3<f32>(-.42,.78,.54))));
+  let rim=pow(max(0.,1.-abs(n.z)),3.);
+  let light=.33+.80*diffuse+.14*n.y;
+  let grain=.975+.025*sin(dot(i.p,vec3<f32>(37.,311.,83.)));
+  let paint=clamp(i.color,vec3<f32>(.02),vec3<f32>(1.));
+  return vec4<f32>(paint*light*grain+vec3<f32>(.09,.11,.14)*rim,1.);
+ }
  let edge=pow(1.-abs(dot(n,normalize(i.p))),2.);
  let shade=.54+.54*max(0.,dot(n,normalize(vec3<f32>(.34,.86,-.29))));
- let color=mix(vec3<f32>(1.48,.034,.013),vec3<f32>(.034,1.3,.12),i.info.y);
- return vec4<f32>(color*(shade+.15*dot(i.color,vec3<f32>(.33))+edge),.315+.32*edge);
+ let color=mix(vec3<f32>(1.04,.052,.025),vec3<f32>(.052,.78,.42),i.info.y);
+ let base=clamp(i.color,vec3<f32>(0.),vec3<f32>(1.));
+ let glaze=mix(color,base,.28)*shade;
+ return vec4<f32>(glaze+edge*(color*.64+vec3<f32>(.17)),.305+.39*edge);
 }

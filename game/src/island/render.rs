@@ -152,6 +152,7 @@ impl Waterline {
     }
 }
 pub(super) struct Render {
+    pub(super) combat_focus: Option<glam::Vec3>,
     cover: occlusion::Cache,
     cover_counts: [u64; 3],
     surface_counts: [u64; 2],
@@ -163,6 +164,7 @@ pub(super) struct Render {
     pub blocks: Vec<(Vec3, f32)>,
     objects: Vec<Draw>,
     buildings: Option<Draw>,
+    borough_draws:std::collections::BTreeMap<usize,(u64,Draw)>,
     tools: Option<Draw>,
     phantom: Option<Draw>,
     placement: wgpu::RenderPipeline,
@@ -182,6 +184,8 @@ pub(super) struct Render {
     globe: wgpu::Buffer,
     global: wgpu::BindGroup,
     shadow: wgpu::TextureView,
+    near_shadow: wgpu::TextureView,
+    cast_near: wgpu::RenderPipeline,
     shadow_bind: wgpu::BindGroup,
     shadow_day: f32,
     shadow_light: [[f32; 4]; 4],
@@ -232,7 +236,9 @@ impl Render {
             gfx::bgl_sampler(1, S::FRAGMENT, true),
             maps,
             gfx::bgl_sampler(3, S::FRAGMENT, false),
+            gfx::bgl_depth(4, S::FRAGMENT, false),
         ]);
+        let near_shadow=gfx::view(&texture(d,1536,1536,Z,BASE));
         let shadow = gfx::view(&texture(d, 4096, 4096, Z, BASE));
         let cmp = d.create_sampler(&wgpu::SamplerDescriptor {
             compare: Some(C::LessEqual),
@@ -259,6 +265,7 @@ impl Render {
                 R::Sampler(&cmp),
                 R::TextureView(&stone),
                 R::Sampler(&wrap),
+                R::TextureView(&near_shadow),
             ],
         );
         let pipeline = |module: &wgpu::ShaderModule,
@@ -332,6 +339,7 @@ impl Render {
             Some(gfx::shadow_depth_state()),
             HDR,
         );
+        let cast_near=pipeline(&earth,"vs_near_shadow",None,&[&frame],&model,Some(gfx::shadow_depth_state()),HDR);
         let land = pipeline(
             &earth,
             "vs_land",
@@ -433,6 +441,7 @@ impl Render {
         let ui = UiGpu::new(&gpu, format, &gfx::view(&img));
         let painter = Painter::new();
         let mut r = Self {
+            combat_focus: None,
             fx: fx::Post::new(&gpu, format, w, h),
             stream: None,
             waiting: false,
@@ -444,6 +453,7 @@ impl Render {
             blocks,
             objects,
             buildings: None,
+            borough_draws:Default::default(),
             tools: None, phantom:None, placement,
             stands,
             meadow,
@@ -458,6 +468,7 @@ impl Render {
             globe,
             global,
             shadow,
+            near_shadow,cast_near,
             shadow_bind,
             shadow_day: -1.,
             cover: Default::default(),
@@ -549,9 +560,12 @@ impl Render {
         let mut objects = Vec::new();
         let mut blocks = Vec::new();
         let mut swimmers = Vec::new();
-        for mut m in meshes {
+        for (index, mut m) in meshes.into_iter().enumerate() {
             trees.append(&mut m.specimen_pines);
             swimmers.extend(shoal::take(&mut m));
+            if index == 1 {
+                super::salvage::resident(&m);
+            }
             eprintln!(
                 "{} vertices, {} tris, {} colliders",
                 m.vtx.len(),
@@ -619,6 +633,7 @@ impl Render {
         self.swimmers = swimmers;
         self.objects = objects;
         self.buildings = None;
+        self.borough_draws.clear();
         self.tools = None; self.phantom=None;
         self.cover = Default::default();
         self.cover_counts = [0; 3];
@@ -730,6 +745,7 @@ impl Render {
         let t = &self.t;
         let size = t.scene.size();
         let mut state = cam.uniform(size.width, size.height);
+        if let Some(p)=self.combat_focus {state.focus=(p-cam.eye).extend(1.).to_array();}
         fx::apply_jitter(&mut state, self.fx.jitter, size.width, size.height);
         // Use the transform the cached depth was actually rendered with.
         let phase = if cam.sky.active() {
@@ -766,6 +782,7 @@ impl Render {
         );
         tidepool::contacts(&mut state.neighbors, cam.eye, self.school.neighbors());
         shoal::memory::habits(&mut state.habits);
+        super::salvage::telegraphs(&mut state.habits);
         state.visibility[1] = super::clearance::nearest_jets(cam.eye, &mut state.jets) as f32;
         state.visibility[2] = self.fx.jitter[0];
         state.visibility[3] = self.fx.jitter[1];
@@ -800,6 +817,19 @@ impl Render {
             })
         }
         let black = L::Clear(wgpu::Color::BLACK);
+        // Dynamic actors have their own close light crop. Never bake a pose
+        // into the long-lived terrain map or re-render the world for a swing.
+        {
+            let mut pass=enc.begin_render_pass(&wgpu::RenderPassDescriptor{
+                depth_stencil_attachment:depth(&self.near_shadow,L::Clear(1.)),
+                ..Default::default()
+            });
+            if let Some(group)=&self.tools{
+                pass.set_pipeline(&self.cast_near);
+                pass.set_bind_group(0,&self.global,&[]);
+                group.shadows(&mut pass,&sectors::SunView::new(state.light,cam,true),0);
+            }
+        }
         if rebuild {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 depth_stencil_attachment: depth(&self.shadow, L::Clear(1.)),
@@ -823,6 +853,7 @@ impl Render {
                 stream.shadow(&mut pass, cam, &sun_view);
             }
             if let Some(g) = &self.buildings { g.shadows(&mut pass, &sun_view, 0); }
+            for (_,g) in self.borough_draws.values(){g.shadows(&mut pass,&sun_view,0)}
             self.stands.draw(&mut pass, &self.global, None);
             self.shadow_anchor = cam.shadow_center();
             self.shadow_day = phase;
@@ -841,7 +872,7 @@ impl Render {
             // evaluate the distant shelf and the full-screen weather shader.
             p.set_pipeline(&self.land);
             p.set_bind_group(1, &self.shadow_bind, &[]);
-            for g in self.objects.iter().chain(self.buildings.iter()).chain(self.tools.iter()) {
+            for g in self.tools.iter().chain(self.buildings.iter()).chain(self.borough_draws.values().map(|q|&q.1)).chain(self.objects.iter()) {
                 g.visible(&mut p, &view, 0);
             }
             if let Some(s) = &self.stream {
@@ -850,14 +881,6 @@ impl Render {
                     self.surface_counts[1] += s.draw(&mut p, cam, &view, true);
                 }
             }
-            // vs_sky emits exactly the cleared depth. Draw it before cutouts,
-            // transparent receivers and the refraction copy.
-            p.set_pipeline(&self.sky);
-            p.set_bind_group(0, &self.global, &[]);
-            p.draw(0..3, 0..1);
-            p.set_pipeline(&self.land);
-            p.set_bind_group(0, &self.global, &[]);
-            p.set_bind_group(1, &self.shadow_bind, &[]);
             self.meadow.draw(&mut p, &self.global, &self.shadow_bind);
             self.stands
                 .draw(&mut p, &self.global, Some(&self.shadow_bind));
@@ -866,6 +889,11 @@ impl Render {
             self.school.draw(&mut p);
             self.herds.draw(&mut p, &self.global, &self.shadow_bind);
             self.roosts.draw(&mut p, &self.global, &self.shadow_bind);
+            // Foliage and wildlife write opaque depth too. Evaluate the
+            // atmosphere only where those silhouettes actually leave sky.
+            p.set_pipeline(&self.sky);
+            p.set_bind_group(0, &self.global, &[]);
+            p.draw(0..3, 0..1);
         }
         // The motion pass always compares pre/post depths. Keep both even
         // under a solid roof, where opaque colour already went to combined.

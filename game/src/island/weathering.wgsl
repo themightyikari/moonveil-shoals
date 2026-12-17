@@ -179,17 +179,128 @@ fn coastal_film(p:vec3<f32>,rock:vec3<f32>, q:vec4<f32>, grit:f32, up:f32, px:f3
  return vec4<f32>(skin,z);
 }
 
+// Finished building stock is independent of the erosion and marine growth on wrecks.
+// Work from the cut face UVs so a post, rafter or moving door keeps its grain.
+struct BuildingFinish {
+ albedo:vec3<f32>,
+ detail:vec3<f32>,
+ lift:f32,
+ sheen:f32,
+ exponent:f32,
+};
+
+fn joinery_slope(bump:vec2<f32>,dx:vec3<f32>,dy:vec3<f32>,du:vec2<f32>,dv:vec2<f32>,n:vec3<f32>)->vec3<f32>{
+ let sense=sign(du.x*dv.y-du.y*dv.x);
+ let t=dx*dv.y-dy*du.y;
+ let b=dy*du.x-dx*dv.x;
+ let tilt=sense*(t*(bump.x*inverseSqrt(max(dot(t,t),1.e-18))) - b*(bump.y*inverseSqrt(max(dot(b,b),1.e-18))));
+ return tilt-n*dot(tilt,n);
+}
+
+fn building_finish(tag:f32,p:vec3<f32>,q:vec3<f32>,n:vec3<f32>,base:vec3<f32>,axes:vec3<f32>,px:f32,stockPixel:f32,
+                   dx:vec3<f32>,dy:vec3<f32>,du:vec2<f32>,dv:vec2<f32>,rain:f32)->BuildingFinish {
+ let groupID=round(tag);
+ let variant=tag-groupID>.125;
+ let fine=1.-smoothstep(.003,.029,px);
+ let mid=1.-smoothstep(.019,.105,px);
+ let exposed=smoothstep(.14,.86,n.y);
+ let splash=1.-smoothstep(-.19,.38,p.y+.061*stone_noise(p*5.7));
+ let wet=clamp(splash+.64*rain*exposed,0.,1.);
+ let dryColor=base*(1.-.216*wet);
+ if groupID==34. {
+    var uv=q.xy;
+    var scale=1.;
+    var layer=49;
+    if !variant {
+       layer=48;
+       scale=.477;
+       uv=q.xy*scale;
+    }
+    let u=du*scale;
+    let v=dv*scale;
+    var color=textureSampleGrad(strataMaps,strataWrap,uv,layer*2,u,v).rgb;
+    var norm=textureSampleGrad(strataMaps,strataWrap,uv,layer*2+1,u,v).xy*2.-1.;
+    // Avoid drawing a second set of plank joints across real boards. The
+    // atlas has twelve planks. Crossfade across each baked bevel using grain
+    // from inside the same board. Both reads keep the original gradients.
+    if !variant {
+       let edge=abs(fract(uv.y*12.+.5)-.5);
+       let replace=1.-smoothstep(.036,.128,edge);
+       let alternate=uv+vec2<f32>(.217,.041667);
+       let grain=textureSampleGrad(strataMaps,strataWrap,alternate,96,u,v).rgb;
+       let slope=textureSampleGrad(strataMaps,strataWrap,alternate,97,u,v).xy*2.-1.;
+       color=mix(color,grain,replace);
+       norm=mix(norm,slope,replace);
+    }
+    let reference=select(vec3<f32>(.247,.1765,.137),vec3<f32>(.447,.318,.259),variant);
+    let texel=clamp(color/reference,vec3<f32>(.51),vec3<f32>(1.68));
+    let luma=dot(texel,vec3<f32>(.29,.58,.13));
+    let clear=1.-smoothstep(.023,.092,max(px,stockPixel));
+    let clean=mix(vec3<f32>(luma),texel,.46);
+    let tint=select(1.04,.89,variant);
+    let tone=mix(vec3<f32>(1.),clean*clean,.71*mid);
+    let stain=stone_noise(p*.59+vec3<f32>(.46,.15,.82));
+    let high=joinery_slope(norm,dx,dy,du,dv,n)*(.84*clear);
+    let lift=(luma-1.)*.0011*fine;
+    let albedo=dryColor*tone*tint*(.93+.152*stain);
+    return BuildingFinish(albedo,high,lift,.088+.13*wet+.036*clamp(luma-.72,0.,.72),39.);
+ }
+ if groupID==35. {
+    // Woven panels and bound reeds use the long axis from the physical strip.
+    let clear=1.-smoothstep(.002,.018,max(px,stockPixel));
+    let bend=noise(q.xy*vec2<f32>(2.1,5.1));
+    let cord=noise(q.xy*vec2<f32>(5.8,152.)+vec2<f32>(0.,bend*2.));
+    let weft=noise(q.yx*vec2<f32>(7.2,122.)+bend);
+    let reed=select(.43*cord+.57*weft,cord,variant);
+    let body=(reed-.5)*clear;
+    let fibre=noise(q.xy*vec2<f32>(3.51,25.7)+.415*bend);
+    let value=1.+.31*body+.22*(fibre-.51)*mid+.13*(bend-.48);
+    return BuildingFinish(dryColor*value,vec3<f32>(0.),.0016*body+.0018*mid*(fibre-.5),.047+.06*wet,21.);
+ }
+ if groupID==36. || groupID==39. {
+    let lime=groupID==39.;
+    let rate=select(select(.53,1.73,variant),1.37,lime);
+    // Reuse the CC0 rock grain without superimposing masonry joints. Stone
+    // courses and mortar are real geometry. Plaster carries finer aggregate.
+    let layer=select(8,0,lime);
+    let scanData=sampleCliff(layer,p*rate,axes,dx*rate,dy*rate);
+    let roughness=clamp(dot(scanData.pigment,vec3<f32>(.27,.61,.12)) / select(.204,.190,lime),.37,2.);
+    let tooth=scanData.slope-n*dot(scanData.slope,n);
+    let strength=select(select(.87,.52,variant),.34,lime);
+    let wear=stone_noise(p*vec3<f32>(2.61,.974,2.53));
+    let sporadic=stone_noise(p.zxy*12.05+.27*wear);
+    let dust=stone_noise(p*63.9+.38*sporadic);
+    let pits=(dust-.5)*fine;
+    let modulation=1.+.72*strength*(roughness-1.)+.18*(wear-.51)+.19*(sporadic-.52)*mid+.36*pits;
+    let pigment=dryColor*modulation;
+    var finish=BuildingFinish(pigment,tooth*strength*mid,.0018*mid*(sporadic-.5)+.0012*pits,.055+.117*wet,27.);
+    if !lime && !variant && base.x>.46 && base.y>.34 {
+       let vein=cut_marble(p,pigment,px);
+       finish.albedo=mix(pigment,vein.albedo,.58);
+       finish.lift+=vein.lift*.46;
+    }
+    return finish;
+ }
+ // Forged fittings show small variations in polish. Keep their base patina.
+ let grain=stone_noise(p*vec3<f32>(34.,122.,18.));
+ let forge=stone_noise(p.zxy*5.3+.21*grain);
+ let scuff=(grain-.5)*fine;
+ let gold=groupID==38.;
+ let rubbed=dryColor*(.86+.33*forge+.34*scuff);
+ return BuildingFinish(rubbed,vec3<f32>(0.),.00064*scuff,select(.31,.43,gold)+.09*wet,select(48.,75.,gold));
+}
+
 fn salvage_finish(style:f32, p:vec3<f32>,rest:vec3<f32>,n:vec3<f32>,base:vec3<f32>,depth:f32,px:f32,stockPixel:f32)->SalvageSurface {
  var s=SalvageSurface(base,0.,.11,38.,vec3<f32>(0.));
  let fibre=1.-smoothstep(.002,.019,max(px,stockPixel));
  var cover=.8;
- if style==21.||style==34.{
+ if style==21.{
    s=historic_oak(rest,base,max(px,stockPixel));
    let filtered=smoothstep(.037,.109,stockPixel);
    s.albedo=mix(s.albedo,base*.93+vec3<f32>(.054,.032,.014),filtered);
    s.lift*=1.-filtered;
    cover=.73;
- }else if style==25.||style==35.{
+ }else if style==25.{
    let phase=dot(rest,vec3<f32>(171.,229.,-137.));
    let weft=cos(phase+.36*sin(phase*2.));
    s.albedo*=.83+.32*weft*fibre;
@@ -220,14 +331,6 @@ fn salvage_finish(style:f32, p:vec3<f32>,rest:vec3<f32>,n:vec3<f32>,base:vec3<f3
    cover=.24;
  }else{
    return s;
- }
- // Player-built timber is fresh. Only post ends within the splash zone
- // take a darker wet stain. Wrecks keep the full marine growth treatment.
- if style==34. || style==35. {
-    let wet=1.-smoothstep(-.22,.28,p.y+.043*stone_noise(p*8.));
-    s.albedo*=1.-wet*.25;
-    s.sheen+=.13*wet;
-    return s;
  }
  return submerged_garden(s,select(p,rest,style==26.),cover,n.y,depth,px);
 }

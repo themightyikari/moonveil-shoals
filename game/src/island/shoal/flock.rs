@@ -1,11 +1,12 @@
 //! Survey records are home ranges and identities. Swimming integrates from actual
 //! neighbours every tick, independently of culling, camera rotation and temporal AA.
 use super::*;
+use crate::island::quarry;
 mod experience;
 mod grounds;
 mod hunt;
 mod nursery;
-use crate::island::{clearance, ruins, Camera};
+use crate::island::{clearance, fishery, ruins, Camera};
 use hunt::{Drive, Stroke, Wake};
 
 pub(in crate::island) fn visitors(out: &mut Vec<Swimmer>, i: i32, j: i32) {
@@ -431,10 +432,25 @@ impl Animal {
                 SpeciesId::Sardine | SpeciesId::Bonito | SpeciesId::Bream
             ) || s.dolphin);
         let (mut alarm, traffic) = self.evade(wakes, dt);
-        let diver = self.p - cam.eye;
+        let bait = fishery::drift().filter(|s| {
+            !resident && l <= 1.05 && !self.hunter() && self.p.distance_squared(s.pos) < 70.
+        });
+        if let Some(predator) = bait.and_then(|s| s.scare) {
+            let split = horizontal(6.283 * unit(self.key, 302)) - Vec3::Y * 0.37;
+            alarm += (self.p - predator).normalize_or_zero() + split * 0.67;
+        }
+        // The orbit camera can be several metres behind the player.
+        let eye = quarry::observer(cam.eye);
+        let diver = self.p - eye;
         let range = (if l < 1. { 1.55 } else { l * 0.7 + 1.2 }) * (1. + 0.49 * self.recall.diver);
         if diver.length_squared() < range * range {
             alarm += diver.normalize_or_zero() * (1. - diver.length() / range);
+            if l < 1.5 {
+                let flank = self.dir.cross(Vec3::Y).normalize_or(Vec3::X);
+                let sign = if self.key & 1 == 0 { 1. } else { -1. };
+                alarm += (diver.normalize_or_zero() + flank * sign * 0.53)
+                    * (1. - diver.length() / range).powi(2);
+            }
         }
         if n > 0. && (crowded || resident) && !self.hunter() {
             // Distress travels one group radius. Don't feed the secondary
@@ -458,6 +474,13 @@ impl Animal {
             rate
         };
         let cadence = cadence * self.intent(t, &mut goal, fear);
+        if let Some(bait) = bait.filter(|b| b.scare.is_none() && fear < 0.16) {
+            let circle = horizontal(0.84 * t + self.phase);
+            let target = bait.pos + circle * (0.24 + 0.75 * unit(self.key, 105))
+                - Vec3::Y * (0.49 + 0.36 * unit(self.key, 91));
+            let weight = (1. - self.p.distance_squared(bait.pos) / 70.).powi(2);
+            goal = goal.lerp(target, 0.94 * weight);
+        }
         let g = goal - self.p;
         let wobble = t * (0.66 + unit(self.key, 17) * 0.45) + self.phase;
         let mut steer = g.normalize_or_zero()
@@ -527,6 +550,11 @@ impl Animal {
             self.chase(kin, &mut steer, &mut target, dt);
         }
         steer += traffic * 7.4;
+        let jaw = if diver.length_squared() < 16. * 16. {
+            quarry::helm(self.key, self.p, self.dir, &mut steer, &mut target)
+        } else {
+            0.
+        };
         let surface = self.p.y + r + 0.72;
         if surface > -0.94 {
             steer.y -= ((surface + 0.94) * 2.6).max(0.);
@@ -594,7 +622,12 @@ impl Animal {
                 toward * (1. - vertical * vertical).sqrt() + Vec3::Y * vertical * next.y.signum();
         }
         let step = self.speed * dt;
-        let p = self.p + next * step;
+        let mut p = self.p + next * step;
+        if l < 1.5 && diver.length_squared() < 2. {
+            let d = p - eye;
+            let overlap = (0.32 + 0.18 * l - d.length()).max(0.);
+            p += d.normalize_or(Vec3::X) * overlap.min(3.7 * dt);
+        }
         // A zero cache radius denotes an unvalidated or rejected center.
         // Retrying the identical rounded position must test it again.
         if self.clear_step <= 0. || p.distance_squared(self.clear_center) > self.clear_step.powi(2)
@@ -623,6 +656,7 @@ impl Animal {
         let bend = (next.cross(self.dir).y * l * 0.45 / step.max(0.001)).clamp(-0.29, 0.29);
         self.bend += (bend - self.bend) * (dt * 7.).min(1.);
         self.actuate(dt);
+        self.stroke.jaw = self.stroke.jaw.max(jaw);
         self.p = p;
         self.dir = next;
         true
@@ -768,17 +802,47 @@ impl Flock {
         self.wakes.clear();
         let refresh = self.grounds.refresh(cam, seed);
         self.wakes.extend_from_slice(self.grounds.wakes());
-        for (s, home) in actors.map(|s| (s, None)).chain(
-            self.grounds
-                .residents
-                .iter()
-                .map(|(s, home)| (s, Some(*home))),
-        ) {
+        // A baited patch attracts a small transient family. These swimmers
+        // use the same clearance, pursuit and motion as the wild fish.
+        let bait = fishery::drift();
+        let mut school = Vec::new();
+        if let Some(d) = bait {
+            for i in 0..d.count {
+                let key = world::mix(d.key ^ (i as u64 + 3111));
+                school.push(Swimmer {
+                    visitor: None,
+                    id: SpeciesId::Sardine,
+                    dolphin: false,
+                    lagoon_ray: false,
+                    lantern: false,
+                    pigment: key as u32,
+                    center: d.pos - Vec3::Y * 0.64,
+                    angle: unit(key, 11) * 6.283,
+                    radius: 1.6,
+                    speed: 0.41,
+                    length: 0.22 + 0.13 * unit(key, 41),
+                });
+            }
+        }
+        for (s, home) in actors
+            .map(|s| (s, None))
+            .chain(school.iter().map(|s| (s, None)))
+            .chain(
+                self.grounds
+                    .residents
+                    .iter()
+                    .map(|(s, home)| (s, Some(*home))),
+            )
+        {
             if s.center.distance_squared(cam.eye) > (88. + s.radius + s.length).powi(2) {
                 continue;
             }
             let family = Animal::family(s);
             let key = world::mix(family ^ (s.pigment as u64));
+            if !quarry::fish_alive(key) {
+                self.last.remove(&key);
+                continue;
+            }
             if let Some(mut a) = self.last.get(&key).copied().or_else(|| {
                 Animal::birth(s, key, family, cam.t, |q, r| {
                     self.active
@@ -799,6 +863,19 @@ impl Flock {
             }
         }
         self.last.clear();
+        if let Some(d) = bait {
+            fishery::sight(
+                self.active
+                    .iter()
+                    .filter(|a| a.hunter() && a.fish.length > 1.15)
+                    .map(|a| a.p)
+                    .filter(|q| q.distance_squared(d.pos) < 55.)
+                    .min_by(|p, q| {
+                        p.distance_squared(d.pos)
+                            .total_cmp(&q.distance_squared(d.pos))
+                    }),
+            );
+        }
         // A one-dimensional broad phase removes distant encounters cheaply.
         self.wakes
             .sort_unstable_by(|a, b| a.p.x.total_cmp(&b.p.x).then_with(|| a.key.cmp(&b.key)));
@@ -852,6 +929,41 @@ impl Flock {
                 false
             }
         });
+        quarry::begin_school();
+        for a in &self.active {
+            if a.p.distance_squared(cam.eye) > 40. * 40. {
+                continue;
+            }
+            let s = a.fish;
+            let name = if let Some(k) = s.visitor {
+                VISITORS[k as usize]
+            } else if s.dolphin {
+                "Dolphin"
+            } else if s.lagoon_ray {
+                "Spotted ray"
+            } else if s.lantern {
+                "Lanternfish"
+            } else {
+                [
+                    "Sardine",
+                    "Bream",
+                    "Clownfish",
+                    "Blue tang",
+                    "Yellow tang",
+                    "Moorish idol",
+                    "Bonito",
+                    "Grouper",
+                    "Shark",
+                    "Whale",
+                    "Manta ray",
+                    "Orca",
+                    "Megalodon",
+                ][s.id.index()]
+            };
+            let shark =
+                s.visitor.is_none() && matches!(s.id, SpeciesId::Shark | SpeciesId::Megalodon);
+            quarry::swimmer(a.key, a.p, a.dir, s.length, name, shark);
+        }
         self.trace_hunts(cam, elapsed);
         static TRACE_RUN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if *TRACE_RUN.get_or_init(|| std::env::var_os("MOONVEIL_RUN_LOG").is_some())

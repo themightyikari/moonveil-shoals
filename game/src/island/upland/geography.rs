@@ -5,6 +5,8 @@ use super::*;
 use crate::util::{lerp, Rng};
 use std::cell::RefCell;
 
+include!("provinces.rs");
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(in crate::island) enum Biome {
     Forest,
@@ -735,6 +737,9 @@ impl Plan {
         if generator >= 10 {
             y = self.plate(p, y, distance, n, rough, detail);
         }
+        if generator >= 11 {
+            y=self.alluvium(p,y,n,rough,distance);
+        }
         // Weathered headwalls descend into the trail's surroundings.
         // A smooth vertical envelope prevents isolated needle-like peaks
         // at the intersection of two rock spurs and a hairpin turn.
@@ -810,7 +815,10 @@ impl Plan {
         let (distance, grade) = self.path(p);
         // A broad shelf has a new inland climate beyond the former surf.
         // Estimate height from the same deformation that grew this bank.
-        let edge = if m.modern && p.length_squared() > 38. * 38. {
+        let true_grade = if m.cave!=0 {self.relief(p,11)} else {0.};
+        let edge = if m.cave!=0 {
+            true_grade * 2.22
+        } else if m.modern && p.length_squared() > 38. * 38. {
             let relief = self.plate(
                 p,
                 edge * 0.45,
@@ -934,6 +942,30 @@ impl Plan {
         } else {
             CloudForest
         };
+        // Keep the distribution of grasses, woodland and game consistent with
+        // the colours and names on the ground. The three districts in each
+        // province are actual plant communities with independent seed patches.
+        let (kind,forest,moisture,light,flower) = if m.cave!=0 {
+            let d=district_idx(m,u,v);
+            let cover=1.-trail;
+            let province=self.province_at(p,true_grade);
+            let (type_,shade,wet,bloom)=match province {
+                Province::Swamp=>([FernGully,Sinkhole,OrchidWood][d],
+                    [0.22,0.36,0.72][d]+0.22*cluster,1.,flower*0.24),
+                Province::Snow=>([PineRidge,AlpineMeadow,Crags][d],
+                    [0.5,0.11,0.02][d]*cluster,moisture*0.51,flower*0.08),
+                Province::DarkForest=>([FernGully,CloudForest,OrchidWood][d],
+                    forest.max(0.68+0.3*cluster),moisture.max(0.7),flower*0.23),
+                Province::Meadow=>([Wildflowers,OrchidWood,Grassland][d],
+                    [0.12,0.63,0.08][d]*cluster,moisture.max(0.51),flower.max(0.43+0.45*cluster)),
+                Province::Grassland=>([Grassland,Savanna,Grassland][d],
+                    forest*0.18,moisture,flower*0.37),
+                Province::Plains=>([Limestone,Savanna,Wildflowers][d],
+                    forest*0.24,moisture*0.38,flower*[0.12,0.18,0.69][d]),
+                Province::Coast=>(kind,forest,moisture,flower),
+            };
+            (type_,shade*cover,wet,(1.-0.81*shade*cover+0.13*(cluster-0.5)).clamp(0.09,1.),bloom*cover)
+        } else {(kind,forest,moisture,light,flower)};
         let habitat = match kind {
             CloudForest => Habitat::Rainforest,
             FernGully => Habitat::FernGully,
@@ -968,11 +1000,15 @@ fn with_plan<R>(m: Island, f: impl FnOnce(&Plan) -> R) -> R {
     CACHE.with(|cache| {
         let mut both = cache.borrow_mut();
         let slot = &mut both[m.id];
-        if slot.as_ref().map(|p| (p.m.seed, p.m.o)) != Some((m.seed, m.o)) {
+        if slot.as_ref().map(|p| (p.m.seed, p.m.o,p.m.cave)) != Some((m.seed, m.o,m.cave)) {
             *slot = Some(Plan::new(m))
         }
         f(slot.as_ref().unwrap())
     })
+}
+pub(super) fn cover(m:Island,u:f32,v:f32)->(Kind,Site) {
+    let (zone,site)=with_plan(m,|plan|plan.sample(vec2(u,v)));
+    (zone.kind,site)
 }
 pub(in crate::island) fn zone(m: Island, u: f32, v: f32) -> Zone {
     with_plan(m, |plan| plan.sample(vec2(u, v)).0)

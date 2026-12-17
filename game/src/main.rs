@@ -48,7 +48,23 @@ mod sys;
 mod trace;
 mod tune;
 mod util;
+mod valheim;
+fn export_report(data:&str)->Result<(),String>{
+    use std::io::Write;
+    let mut args=std::env::args_os().skip(1);
+    if args.any(|arg|arg=="--valheim-output"){
+        let path=args.next().ok_or("Provide a new JSON output path")?;
+        let mut file=std::fs::OpenOptions::new().write(true).create_new(true).open(&path)
+            .map_err(|e|format!("Cannot create report {path:?}: {e}"))?;
+        writeln!(file,"{data}").map_err(|e|e.to_string())
+    } else {writeln!(std::io::stdout().lock(),"{data}").map_err(|e|e.to_string())}
+}
+mod artwork;
 fn main() {
+    if let Some(result)=valheim::cli(){
+        if let Err(e)=result.and_then(|r|export_report(&r)){eprintln!("{e}");std::process::exit(2)}
+        return
+    }
     lang::set(Some(lang::Lang::En));
     let result = island::run();
     if let Err(e) = result {
@@ -61,7 +77,7 @@ fn main() {
                 MessageBoxW(
                     std::ptr::null_mut(),
                     wide(&e).as_ptr(),
-                    wide("Moonveil Shoals 32").as_ptr(),
+                    wide("Moonveil Shoals 45").as_ptr(),
                     MB_OK | MB_ICONERROR,
                 );
             }

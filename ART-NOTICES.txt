@@ -1,0 +1,68 @@
+Moonveil Shoals 45.2 — game artwork
+The following notices accompany the artwork used in the game.
+
+Stylized High-Fantasy Village & Citadel Buildings Pack — Commercial & Personal Use License
+Stylized Fantasy Heroes & Villagers Pack (26 Models - Mixamo Ready) — Commercial & Personal Use License
+Stylized Dark-Fantasy & Sci-Fi Characters Pack (24 Models - Mixamo Ready) — Commercial & Personal Use License
+Stylized Modular Interior Architecture Kits (6 Themes, 78 Pieces) — Commercial & Personal Use License
+Stylized RPG Creatures, Monsters & Raid Bosses Pack (71 Models) — Commercial & Personal Use License
+Stylized Fantasy Props, Tavern Furniture & Environment Pack — Commercial & Personal Use License
+Stylized Dark Gothic Props, Crypt Ruins & Dungeon Relics Pack — Commercial & Personal Use License
+Stylized RPG Weapons, Shields & Artisan NPC Tools Pack — Commercial & Personal Use License
+Copyright (c) 2026 Pack Publisher
+
+PERMISSION GRANT (ROYALTY-FREE FOR GAMES & MEDIA):
+You are granted a worldwide, non-exclusive, royalty-free, perpetual license to use,
+copy, modify, rig, animate, and distribute these 3D models and their embedded PBR
+textures within your commercial or non-commercial projects, including:
+  - Video games, prototypes, mods, and virtual worlds (Godot, Unity, Unreal, etc.)
+  - Animations, films, renders, and interactive applications
+
+Attribution is appreciated but NOT required.
+
+PROHIBITED USES:
+  1. Standalone Resale / Redistribution: You may NOT resell, repackage, sublicense,
+     or redistribute these raw or slightly modified 3D asset files as standalone
+     stock assets, marketplace packs, or bundles.
+  2. AI / ML Model Training Prohibition: In accordance with upstream model output
+     terms, you may NOT use these 3D meshes, textures, or derived renders as training,
+     distillation, or fine-tuning data for machine learning or generative AI models.
+  3. No Endorsement: You may NOT use the publisher name or upstream AI vendor marks
+     to imply endorsement of your project.
+
+Avramania Asset Library - Free Collection
+Made by Avramania - contact@avramania.com - https://www.avramania.com/
+
+LICENCE: Creative Commons Zero 1.0 Universal (CC0 1.0), public domain
+
+To the extent possible under law, Avramania has waived all copyright and
+related rights to the models, drawings and textures in this download.
+
+In plain words: copy them, change them, and use them in anything you make,
+including games you sell. You don't need to ask, and you don't need to
+credit us.
+
+Full legal text: https://creativecommons.org/publicdomain/zero/1.0/legalcode
+
+One request, not a condition: please don't re-upload this collection as it is
+for other people to download. Send them to the store page instead, where
+it is free anyway.
+
+CC0 1.0 Universal (CC0 1.0) Public Domain Dedication
+https://creativecommons.org/publicdomain/zero/1.0/
+
+To the extent possible under law, Polyy.AI has waived all copyright and related or neighbouring rights to the
+3D Zombies Pack: the models, textures, skeletons, skin weights and animations in this folder.
+
+You can copy, modify, distribute and use the work, even for commercial purposes, all without asking permission.
+
+  Use commercially      Paid games, free games, prototypes, jams, asset compilations. No royalties, no reporting.
+  Modify and remix      Edit the models, restyle them, mix them into your own packs, re-bake the textures.
+  A request             Please do not package the raw files and sell them on as your own pack. Remix work is fine.
+
+Modular Wood Structures by Loafbrr
+LICENSE: Creative Commons 0/ CC0
+
+free to use these game assets in any project, personal or commercial. There's no need to ask permission before using these. Giving attribution is not required, but is greatly appreciated!
+
+Thanks for Downloading!!!

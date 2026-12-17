@@ -1,7 +1,10 @@
 use super::*;
 mod climate;
 mod workshop;
+pub(super) mod seafaring;
 mod survival;
+pub(in crate::island) use survival::duel::defeated;
+mod tactics;
 mod dashboard;
 pub(super) use workshop::review_site;
 use workshop::Command as Build;
@@ -770,6 +773,7 @@ impl Pilot {
         }
     }
     fn key(&mut self, k: K, down: bool, w: &Window) {
+        if down && self.workshop.recovery.left>0.{return}
         if !down {
             self.keys.remove(&k);
             return;
@@ -809,13 +813,30 @@ impl Pilot {
         if matches!(k, KeyW | KeyA | KeyS | KeyD | Space | KeyC | ControlLeft) {
             self.book.current.drift = false;
         }
+        if self.workshop.sea.sailing()&&self.menu==Menu::None {
+            match k {
+                KeyI|Tab|KeyE|KeyX|Space|KeyF|KeyQ=>{if !self.paused{self.sea_action(k)} return},
+                KeyM=>{self.nav.resize();return},Escape|KeyP|F5|Backspace|F11|KeyH=>{},_=>return
+            }
+        }
         if self.menu==Menu::None&&self.book.current.spec.generator>=10&&(!matches!(k,KeyL|F1) || !(self.keys.contains(&ShiftLeft)||self.keys.contains(&ShiftRight))) {
             if k==F1 {self.camera_mode();return}
             if k==KeyL {self.target();return}
+            if k==KeyE && (self.keys.contains(&ShiftLeft)||self.keys.contains(&ShiftRight)){self.survey();return}
+            if self.workshop.controls.lock.is_some()&&matches!(k,ArrowLeft|ArrowRight){self.switch_target(if k==ArrowRight{1.}else{-1.});return}
+            if self.keys.contains(&ShiftLeft)||self.keys.contains(&ShiftRight) {
+                if k==KeyN&&self.book.current.spec.generator>=12{self.visit_town();return}
+                if k==KeyT{self.find_trader();return}
+                if k==KeyJ{self.find_vein();return}
+            }
+            if k==KeyG && (self.keys.contains(&ShiftLeft)||self.keys.contains(&ShiftRight)){self.find_fort();return}
+            if k==KeyV && (self.keys.contains(&ShiftLeft)||self.keys.contains(&ShiftRight)){self.find_hunter();return}
             if k==AltLeft {
                 let key=|k|self.keys.contains(&k)as u8 as f32;
                 self.dodge(vec2(key(KeyD)-key(KeyA),key(KeyW)-key(KeyS)));return
             }
+            if k==KeyQ&&self.workshop.tool==36&&self.workshop.open{self.parry();return}
+            if k==KeyR&&self.workshop.tool==36&&self.workshop.open&&!self.paused{self.strike_input(true);return}
             if k==Space {self.workshop.controls.jump_queue=0.15;}
             if k==KeyI{self.desk_action(dashboard::Cmd::Inventory,w);return}
             if k==Tab{self.desk_action(dashboard::Cmd::Plans,w);return}
@@ -835,7 +856,7 @@ impl Pilot {
                 KeyR => Some(Build::Turn),
 
                 KeyH | KeyG => Some(Build::Toggle),
-                KeyP | KeyO | KeyF | F5 | F11 | Backspace | KeyW | KeyS | KeyA | KeyD | Space
+                KeyK | KeyP | KeyO | KeyF | F5 | F11 | Backspace | KeyW | KeyS | KeyA | KeyD | Space
                 | KeyC | ControlLeft => None,
                 _ => return,
             };
@@ -952,11 +973,24 @@ impl Pilot {
         };
         self.action(a, w);
     }
+    fn survey(&mut self){
+        if self.paused || self.workshop.sea.sailing(){return}
+        self.hud=true;
+        let note=settlement::survey(self.cam);
+        self.workshop.save_at=Some(self.clock+0.4);
+        self.tell(note);
+    }
     fn look(&mut self, m: Vec2) {
+        if self.workshop.sea.sailing(){if !self.paused{self.workshop.sea.look+=m}return}
+        if self.workshop.controls.lock.is_some(){return}
         self.cam.yaw += m.x;
         self.cam.pitch = (self.cam.pitch - m.y).clamp(-1.554, 1.554);
     }
     fn tick(&mut self, dt: f32, blocks: &[(Vec3, f32)]) {
+        if self.workshop.recovery.left>0. {
+            if !self.paused {self.clock+=dt;self.death_tick(dt)}
+            return
+        }
         if self.desk.sheet.is_some()&&self.desk.sheet!=Some(dashboard::Sheet::Plans){return}
         self.clock += dt;
         if self.book.busy() || self.menu == Menu::World {
@@ -970,7 +1004,11 @@ impl Pilot {
                 key(ArrowRight) - key(ArrowLeft),
                 key(ArrowDown) - key(ArrowUp),
             );
-        let mut z = (analog.lift + key(Space) - key(KeyC).max(key(ControlLeft))).clamp(-1., 1.);
+        let survival = self.book.current.spec.generator >= 10;
+        let climb_held = survival && (analog.grip || self.keys.contains(&ControlLeft));
+        let mut jump_edge = false;
+        let dive = if survival { key(KeyC) } else { key(KeyC).max(key(ControlLeft)) };
+        let mut z = (analog.lift + key(Space) - dive).clamp(-1., 1.);
         let axis = analog.swim + vec2(key(KeyD) - key(KeyA), key(KeyW) - key(KeyS));
         let speed = if analog.fast || key(ShiftLeft) + key(ShiftRight) > 0. {
             10.
@@ -978,15 +1016,32 @@ impl Pilot {
             3.7
         };
         let input=&mut self.workshop.controls;
-        input.turn=input.turn.lerp(turn,1.-(-dt*24.).exp());
-        let smooth=input.turn;if input.lock.is_none(){self.look(smooth*dt*1.60)}
+        input.turn=if input.lock.is_some(){Vec2::ZERO}else{input.turn.lerp(turn,1.-(-dt*24.).exp())};
+        let smooth=input.turn;if input.lock.is_none()&&!self.workshop.sea.sailing(){self.look(smooth*dt*1.60)}
         if self.paused {
             return;
         }
+        // Stop both actors at contact without dropping input or delaying UI time.
+        let dt=self.workshop.controls.hit_time(dt);
+        if dt<=0.{return}
         if self.book.current.spec.generator>=10{
+            fishery::tick(dt,self.cam);
+            let guard=(analog.guard||self.keys.contains(&KeyQ)) && self.workshop.open&&self.workshop.tool==36 &&
+                self.workshop.arms.active<4&&self.cam.motion.foot&&!climb_held&&self.workshop.bag.sitting.is_none();
+            self.workshop.controls.ready_guard(guard);
             self.advance_survival(dt,axis,z);
+            if self.workshop.recovery.left>0.{return}
             let ctrl=&mut self.workshop.controls;
-            if self.cam.motion.foot&&self.cam.motion.fall==0.{ctrl.coyote=0.105}else{ctrl.coyote=(ctrl.coyote-dt).max(0.)}
+            // The edge belongs to the wall, even if the mantle will finish
+            // this tick. Do not replay that jump on the next foothold.
+            if ctrl.grip.active() {
+                jump_edge=ctrl.jump_queue>0.;
+                ctrl.jump_queue=0.;
+                ctrl.coyote=0.;
+                z=z.min(0.);
+            }
+            if !self.cam.motion.foot||ctrl.grip.active(){ctrl.air_step=false;}
+            if self.cam.motion.foot&&self.cam.motion.fall==0.{ctrl.air_step=false;ctrl.coyote=0.105}else{ctrl.coyote=(ctrl.coyote-dt).max(0.)}
             if ctrl.jump_queue > 0. && self.cam.float && !self.cam.motion.foot {
                 z = 1.;
                 ctrl.jump_queue = 0.;
@@ -994,7 +1049,8 @@ impl Pilot {
             if ctrl.jump_queue>0.&& self.cam.motion.foot{
                 if self.cam.motion.fall==0.||ctrl.coyote>0.&&self.cam.motion.fall<0.{
                     self.cam.motion.fall=0.;self.cam.motion.jump_held=false;z=1.;ctrl.jump_queue=0.;ctrl.coyote=0.;
-                }
+                    ctrl.air_step=!climb_held;
+                }else if !climb_held{ctrl.jump_again(&mut self.cam);}
             }
             ctrl.jump_queue=(ctrl.jump_queue-dt).max(0.);
         }
@@ -1044,10 +1100,15 @@ impl Pilot {
             c.rain += (amount - c.rain) * ease;
             c.band += (front - c.band) * ease;
         }
+        if self.workshop.sea.sailing(){self.sail_tick(dt,axis,smooth,speed>5.);return}
         if self.climb != 0 {
             z = self.climb as f32;
         }
         let walking = c.motion.foot;
+        let training = survival && !self.book.current.drift;
+        let speed = if training {
+            self.workshop.skills.speed(speed, walking, self.workshop.controls.stamina)
+        } else { speed };
         if self.closeup && axis.length_squared() > 0.01 {
             c.fov += (73. - c.fov) * (1. - (-dt * 5.8).exp());
             if c.fov > 72.7 {
@@ -1058,12 +1119,14 @@ impl Pilot {
         if walking {
             self.climb = 0;
         }
+        self.workshop.controls.dive(c,&mut z,dt);
         if z < 0. && c.float {
+            c.motion.fall=0.;c.motion.tracking=false;c.motion.jump_held=false;
             c.float = false;
             self.vel.y = -2.1;
         }
-        let right = vec3(c.yaw.cos(), 0., c.yaw.sin());
-        let flat = vec3(c.yaw.sin(), 0., -c.yaw.cos());
+        let flat = self.workshop.controls.facing(*c);
+        let right = flat.cross(Vec3::Y);
         let forward = if c.float || walking || z != 0. {
             flat
         } else {
@@ -1080,8 +1143,15 @@ impl Pilot {
             .vel
             .lerp(steer.clamp_length_max(1.) * speed, 1. - (-9. * dt).exp());
         let movement=&self.workshop.controls;
-        if movement.rolling>0.&&walking{
-            self.vel=movement.direction*(2.2+5.2*(movement.rolling*std::f32::consts::PI/0.60).sin());
+        let (pace, step_in) = movement.attack_motion();
+        if pace < 1. {
+            // Apply the impulse as a velocity target, never directly to position.
+            // Land movement and swimming both use the ordinary collision solver.
+            let dir=if walking {flat} else {forward};
+            self.vel = self.vel.lerp(steer.clamp_length_max(1.) * speed * pace + dir * step_in,1.-(-24.*dt).exp());
+        }
+        if movement.rolling>0.{
+            self.vel=movement.direction*(2.2+5.2*(movement.rolling*std::f32::consts::PI/0.60).sin()) * if walking {1.} else {0.68};
             z=0.;
         }
         if c.float || walking {
@@ -1093,7 +1163,7 @@ impl Pilot {
         let old = c.eye;
         // Ease only the outward component. Swimming back toward land
         // and swimming parallel to the boundary retain their full speed.
-        let mut step = self.vel * dt;
+        let mut step = movement.travel_step(*c,self.vel,axis,dt) + movement.recoil(dt);
         if self.book.current.spec.generator >= 3 {
             for axis in [0, 2] {
                 let pos = c.eye[axis];
@@ -1103,7 +1173,30 @@ impl Pilot {
             }
         }
         if self.book.current.spec.generator >= 6 {
-            walking::advance(c, step, dt, z, blocks, &mut self.vel);
+            let gem_cost = if training && (climb_held || self.workshop.controls.grip.active()) {
+                self.workshop.gem_stamina()
+            } else { 1. };
+            let ctrl=&mut self.workshop.controls;
+            // Keep direct wall control even after a grip zeroes swim velocity.
+            if ctrl.grip.active() {
+                step=(right*axis.x+flat*axis.y)*dt*2.5;
+            }
+            let wall=climbing::WallInput{hold:climb_held && ctrl.rolling<=0. && ctrl.hurt<=0.60 && ctrl.attack<=0.,jump_edge};
+            let stamina = ctrl.stamina;
+            climbing::advance(c,step,dt,z,wall,blocks,&mut self.vel,&mut ctrl.grip,&mut ctrl.stamina,&mut ctrl.fatigue);
+            if ctrl.stamina > 0. && ctrl.stamina < stamina {
+                ctrl.stamina += (stamina-ctrl.stamina) * (1.-gem_cost);
+            }
+            if ctrl.grip.active(){ ctrl.release();ctrl.cancel();ctrl.rolling=0.; }
+            if self.book.current.spec.generator>=10{
+                self.workshop.herd.separate(c);
+                spider::separate(c);
+                garrison::separate(c);
+                garrison::sites::bump(c,old);
+                quarry::bump(c);
+                salvage::separate(c);
+                self.workshop.controls.turn_after_step(c,old);
+            }
         } else {
             c.steer(step, blocks, z > 0.);
         }
@@ -1112,6 +1205,11 @@ impl Pilot {
             || (c.eye.y - old.y).abs() < dt * 0.01 && self.vel.y.abs() > 1.
         {
             self.climb = 0;
+        }
+        if training {
+            let controlled = axis.length_squared()>0.008 || (!walking && z.abs()>0.08);
+            let distance = if controlled {c.eye-old} else {Vec3::ZERO};
+            self.workshop.practice_motion(dt,*c,distance,speed>5.,self.clock);
         }
         self.workshop.actor.tick(dt,*c);
         self.track.sample(*c);
@@ -1191,7 +1289,7 @@ impl Pilot {
     pub(super) fn draw(&mut self, p: &mut Painter, w: f32, h: f32) {
         self.hits.clear();
         p.begin();
-        if !self.hud {
+        if !self.hud && self.workshop.recovery.left<=0. {
             return;
         }
         let s = (w / 1180.).clamp(0.78, 1.55).min(h / 588.).min(w / 890.);
@@ -1203,9 +1301,15 @@ impl Pilot {
             s,
             mouse: self.cursor,
         };
+        if self.workshop.recovery.left>0. {self.workshop.recovery.curtain(&mut ui,w,h,self.cam);return}
         if self.desk.sheet.is_some(){self.desk.draw(&mut ui,w,h,&self.workshop,self.cam.eye,self.pad.active,self.book.transient);return}
+        if self.workshop.sea.sailing()&&self.menu==Menu::None&&!self.book.busy(){
+            self.nav.show(&mut ui,self.cam,self.book.current.spec,w,h,false,Some(&self.workshop.sea));
+            self.workshop.sea.chart(&mut ui,w,h,self.cam,self.pad.active,(self.clock<self.expiry).then_some(self.notice.as_str()));
+            return
+        }
         if (self.workshop.open||self.book.current.spec.generator>=10&&!self.show_notes)&&self.menu==Menu::None&&!self.book.busy() {
-            if !self.workshop.open {self.nav.show(&mut ui,self.cam,self.book.current.spec,w,h,self.book.transient);}
+            if !self.workshop.open {self.nav.show(&mut ui,self.cam,self.book.current.spec,w,h,self.book.transient,None);}
             self.workshop.hud(&mut ui,w,h,self.cam);
             self.workshop.bar(
                 &mut ui,
@@ -1357,6 +1461,8 @@ impl Pilot {
                     "Limestone caves"
                 } else if (u + 29.).hypot(v - 28. * upland::sign(m)) < 8.55 {
                     upland::title(m.id, 2)
+                } else if self.book.current.spec.generator >= 11 {
+                    upland::district(m,u,v)
                 } else if self.book.current.spec.generator >= 8 {
                     upland::zone(m, u, v).kind.name()
                 } else {
@@ -1380,7 +1486,9 @@ impl Pilot {
                         ),
                     );
                 } else if self.cam.motion.foot {
-                    ui.panel(21., h - 115., 184., 35.);
+                    let district_label=if self.book.current.spec.generator>=11 {format!("{}   ·   {}",upland::province(m,u,v).name(),label)}else{label.into()};
+                    let label=district_label.as_str();
+                    ui.panel(21., h - 115., 387., 35.);
                     ui.label(34., h - 106., 14., true, 0xffdc98, label);
                 }
                 if let Some(line) =
@@ -1412,7 +1520,7 @@ impl Pilot {
             true,
             0xfff1d7,
             if self.cam.motion.foot {
-                if w > 1000. {"WASD   Walk      Drag   Look      Shift   Run      Space   Jump      Shift M   Map"}else{"WASD   Walk      Shift   Run      Space   Jump"}
+                if w > 1000. {"WASD   Walk      Drag   Look      Shift   Run      Space   Jump      Ctrl   Climb      Shift M   Map"}else{"WASD   Walk      Shift   Run      Space   Jump      Ctrl   Climb"}
             } else if w > 1000. {
                 "WASD   Swim      Drag   Look      Shift   Fast      Space   Rise      C   Dive"
             } else {
@@ -1910,14 +2018,14 @@ impl Pilot {
                     for (i, (k, help)) in [
                         ("Left stick", "Swim"),
                         ("Right stick", "Look around"),
-                        ("RT  /  LT", "Rise or dive"),
+                        ("LT", "Dive in water, parry or guard on land"),
                         ("Menu","Pause and controller settings"),
-                        ("Y","Equip or put away tools"),
+                        ("Y","Inventory. From Gear, LB opens Food"),
                         ("B / Classic A","Building plans"),
                         ("D-pad, A, B","Select, confirm or go back"),
-                        ("LS / Classic LB","Sprint"),
-                        ("A / Classic B","Jump or rise"),
-                        ("D-pad down","Dive"),
+                        ("LS / LB","Sprint / hold to climb"),
+                        ("A / Classic B","Jump, jump again or rise in water"),
+                        ("RB / RT","Light / heavy. Swap on Classic or Console 2"),
                         ("View","Hide controls"),
                         ("LB / RB","Tabs on pause and plans"),
                         ("LS / RS","Change snap point in Build"),
@@ -2015,6 +2123,7 @@ impl Pilot {
                 w,
                 h,
                 self.book.transient,
+                None,
             );
             if self.show_notes && self.book.current.spec.generator >= 5 {
                 let y = if self.book.transient && w < 1110. {
@@ -2182,7 +2291,7 @@ impl WindowState {
         let t = Instant::now();
         let splash = loading::Splash::start(false, smoke);
         let attrs = Window::default_attributes()
-            .with_title("Moonveil   /   Shoals 32")
+            .with_title("Moonveil   /   Shoals 40")
             .with_visible(false)
             .with_active(!smoke)
             .with_inner_size(winit::dpi::PhysicalSize::new(1920u32, 1080u32))
@@ -2253,9 +2362,14 @@ impl WindowState {
             && std::env::args().any(|s| s == "--first-ember");
         let landing = pilot.book.current.updated == 0
             && pilot.book.current.spec.generator >= 10
-            && (std::env::args_os().len() == 1 || std::env::args().any(|s| s == "--first-workshop"));
+            && (std::env::args_os().len() == 1 || std::env::args().any(|s| matches!(s.as_str(),"--first-workshop"|"--first-town")));
         if landing {
-            let site = workshop::shore(pilot.book.current.cam)
+            let site = (pilot.book.current.spec.generator>=12&&(std::env::args_os().len()==1 || std::env::args().any(|s|s=="--first-town")))
+                .then(||{
+                    walking::home(pilot.book.current.cam)
+                        .or_else(||borough::district_visit(pilot.book.current.cam,0).map(|v|v.0))
+                }).flatten()
+                .or_else(||workshop::shore(pilot.book.current.cam))
                 .unwrap_or_else(|| atoll::view(pilot.book.current.cam, 0));
             render.ensure(site)?;
             pilot.book.current.cam = site;
@@ -2389,7 +2503,7 @@ impl WindowState {
         pilot.restore(&render.blocks)?;
         if landing {
             pilot.workshop.choose(5,pilot.cam);
-            pilot.tell("Xbox   Y  Inventory    B  Plans    Up  Camera     /     I  Inventory   Tab  Plans   F1  Camera".into());
+            pilot.tell("Hold LB or Ctrl to climb. Tap Jump on the wall to lunge.".into());
             pilot.expiry = pilot.clock + 11.;
         }
         if std::env::args().any(|s| s == "--first-island" || s == "--first-upland")
@@ -2846,7 +2960,11 @@ impl WindowState {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(k) = event.physical_key {
-                    if c.menu == Menu::World && event.state.is_pressed() {
+                    if c.desk.lettering.is_some() {
+                        if event.state.is_pressed() && (!event.repeat || k==K::Backspace) {
+                            c.letter_key(k,event.text.as_deref())
+                        } else if !event.state.is_pressed(){c.keys.remove(&k);}
+                    } else if c.menu == Menu::World && event.state.is_pressed() {
                         if !event.repeat || k == K::Backspace {
                             c.type_key(k, event.text.as_deref());
                         }
@@ -2887,6 +3005,8 @@ impl WindowState {
                         c.desk.right_down=Some(c.cursor);
                     } else if c.desk.sheet.is_some() {
                         if button==MouseButton::Right{c.desk_action(dashboard::Cmd::Back,&self.w)}
+                    } else if c.workshop.sea.sailing() && c.menu==Menu::None && button==MouseButton::Left && !c.paused && !self.render.waiting {
+                        c.sea_action(K::KeyF);
                     } else if c.workshop.open
                         && c.menu == Menu::None
                         && button == MouseButton::Left

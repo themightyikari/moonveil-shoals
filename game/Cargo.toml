@@ -1,6 +1,6 @@
 [package]
 name = "moonveil-shoals"
-version = "0.32.0"
+version = "0.45.2"
 edition = "2021"
 description = "Moonveil Shoals, a seeded underwater exploration game for Windows"
 readme = "README.md"
@@ -10,8 +10,10 @@ categories = ["visualization", "graphics"]
 default-run = "moonveil-shoals"
 
 [dependencies]
+flate2 = "1"
 windows = {version="0.58", features=["Win32_Foundation","Win32_Graphics_Direct3D12","Win32_Graphics_Dxgi","Win32_Graphics_Dxgi_Common","Win32_Security","Win32_System_Threading"]}
-serde_json = "1"
+# Saves include raw nested settlement values in the integrity digest.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 tracing = { version = "0.1", default-features = false, features=["std"] }
 sha2 = "0.10"
 wgpu = "24"
@@ -21,6 +23,7 @@ bytemuck = { version = "1", features = ["derive"] }
 glam = { version = "0.29", features = ["bytemuck"] }
 sysinfo = { version = "0.33", default-features = false, features = ["system", "network"] }
 fontdue = "0.9"
+ttf-parser = { version = "0.25", default-features = false, features = ["no-std-float"] }
 png = "0.17"
 
 [target.'cfg(windows)'.dependencies]

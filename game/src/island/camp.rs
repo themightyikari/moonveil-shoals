@@ -104,7 +104,7 @@ pub(super) fn help(k: usize) -> &'static str {
         14 | 16 => "Place beside a fire and interact to cook game.",
         15 | 17 | 18 => "Preserve one portion of meat at a time beside a fire.",
         19 | 28 | 29 => "A shelter from rain for nearby sleepers and fires.",
-        20..=23 => "Sleep until morning under a roof or a canopy.",
+        20..=23 => "Sleep to dusk or dawn under shelter. Furnishings improve rest.",
         24 | 26 | 27 => "Shelter a sleeping space or outdoor kitchen.",
         25 => "Sit down and recover beside your camp.",
         _ => "A resin light to mark a landing or a trail after dark.",
@@ -426,7 +426,7 @@ impl Camp {
                 }
             ),
             Focus::Sit(_) => "Sit and rest".into(),
-            Focus::Sleep(_) => "Sleep until morning and save".into(),
+            Focus::Sleep(p) => super::borough::bed_hint(p),
             Focus::Cook(i) => {
                 let v = self.list[i];
                 match v.left {
@@ -455,6 +455,7 @@ impl Camp {
         if v.left.is_some() {
             return Some(Err("Collect the food first".into()));
         }
+        if matches!(v.k,20..=23){super::borough::vacate(v.p)}
         self.list.remove(i);
         self.stores.remove(&v.id());
         let (l, s) = COST[v.k];
@@ -545,6 +546,8 @@ impl Camp {
                 if (c.eye - p).with_y(0.).length() < radius * 0.46 + 0.22 {
                     return Err("Step clear of the piece");
                 }
+                if super::routes::protects(p,radius*0.8){return Err("Leave room beside the stonework")}
+                if !deck && super::garden::protects(p, radius*0.68){return Err("Leave room beside the garden")}
                 if !deck && logging::protects(p, radius * 0.56)
                     || husbandry::protects(p, radius * 0.57)
                 {
