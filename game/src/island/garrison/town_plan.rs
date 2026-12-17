@@ -29,11 +29,7 @@ impl Square {
     // Port Saffron's middle axis ends at a shop, so follow its east lane.
     fn district(d: terrain::District) -> Self {
         let axis = [Vec3::Z, Vec3::X, Vec3::NEG_Z, Vec3::NEG_X][d.turn as usize % 4];
-        let (x, z) = match d.kind {
-            0 => (0., 32.),
-            1 => (6., 16.),
-            _ => (0., 21.),
-        };
+        let (x,z)=borough::town_exit(d);
         Self {
             p: d.p + axis * z + Y.cross(axis) * x,
             axis,
@@ -545,7 +541,11 @@ impl StreetPlan {
         let mut trails = Trails::default();
         let mut camps = vec![];
         if spec.generator >= 12 {
-            camps = generate(spec, &|p| cleared[ground_cell(p)] != 0);
+            camps = generate(spec, &|p| {
+                cleared[ground_cell(p)] != 0
+                    || spec.generator >= 13
+                        && p.with_y(0.).distance(terrain::lagoon::CENTRE) < 30.
+            });
             cleared.fill(0);
             for &d in &districts {
                 clear_district(&mut cleared, d);
@@ -606,6 +606,42 @@ pub(in crate::island) fn street(p: Vec3) -> bool {
     survey(|map| map.cleared[ground_cell(p)] != 0)
 }
 
+// The 1 m camp mask samples cell centres. A tuft at a corner can be
+// 0.71 m nearer the road. Use the actual curved trail at its root, leaving
+// 0.95 m for spread and wind beyond the tread (wear = 1.45 at the edge).
+pub(in crate::island) const GRASS_WEAR_LIMIT: f32 = 0.50;
+
+fn grass_on_road(p: Vec3, cleared: &[u8], trails: &Trails) -> bool {
+    let cell = ground_cell(p);
+    if cleared[cell] != 0 {
+        return true;
+    }
+    if !trails.bins.is_empty() {
+        return trails.wear(p) >= GRASS_WEAR_LIMIT;
+    }
+    // The older road mesh joins samples up to 2√2 metres apart and
+    // has no trail bins. Close diagonal gaps without moving saved camps.
+    let (x, z) = (cell % 512, cell / 512);
+    (z.saturating_sub(1)..=(z + 1).min(511)).any(|row| {
+        cleared[row * 512 + x.saturating_sub(1)..=row * 512 + (x + 1).min(511)].contains(&1)
+    })
+}
+
+pub(in crate::island) fn wild_grass_blocked(p: Vec3) -> bool {
+    if world::active().generator < 10 || p.x.abs().max(p.z.abs()) >= 256. {
+        return false;
+    }
+    survey(|map| grass_on_road(p, &map.cleared, &map.trails))
+}
+
+// Inside the district the broad mask covers the entire terrace. Keep
+// natural greens and sown grass on the soil between individual buildings.
+pub(in crate::island) fn paved(p: Vec3, areas: &[(Vec3, Vec3)], pad: f32) -> bool {
+    areas.iter().any(|&(min, max)| {
+        p.x >= min.x - pad && p.x <= max.x + pad && p.z >= min.z - pad && p.z <= max.z + pad
+    })
+}
+
 fn clear_district(cleared: &mut [u8], d: terrain::District) {
     // rx/rz already include district orientation. Reserve the whole terrace
     // and a strip wide enough to keep plant crowns outside the walls.
@@ -613,6 +649,64 @@ fn clear_district(cleared: &mut [u8], d: terrain::District) {
     let hi = ground_cell(d.p + vec3(d.rx + 1.85, 0., d.rz + 1.85));
     for row in lo / 512..=hi / 512 {
         cleared[row * 512 + lo % 512..=row * 512 + hi % 512].fill(1);
+    }
+}
+
+#[test]
+fn grass_avoids_bends_and_legacy_diagonal_gaps_without_changing_the_camp_mask() {
+    let mut cleared = vec![0; 512 * 512];
+    let mut trails = Trails::default();
+    let centre = vec3(-2.3, 4., 7.4);
+    cleared[ground_cell(centre)] = 1;
+    let child = centre + vec3(0.61, 0., 0.65);
+    assert_eq!(cleared[ground_cell(child)], 0);
+    assert!(grass_on_road(child, &cleared, &trails));
+    assert!(!grass_on_road(centre + Vec3::X * 3., &cleared, &trails));
+    assert!(!grass_on_road(vec3(255.9, 0., 255.9), &cleared, &trails));
+    assert!(!grass_on_road(vec3(-256., 0., -256.), &cleared, &trails));
+
+    cleared.fill(0);
+    let span = Span {
+        a: centre - vec3(6., 0., 6.),
+        b: centre + vec3(6., 0., 6.),
+        main: true,
+    };
+    trails.spans.push(span);
+    trails.reserve(&mut cleared);
+    let normal = vec3(1., 0., -1.).normalize();
+    let mut missed = 0;
+    for i in 0..=100 {
+        let root = span.a.lerp(span.b, i as f32 / 100.);
+        let edge = root + normal * (span.depth(root) + 0.81);
+        if cleared[ground_cell(edge)] == 0 {
+            missed += 1;
+        }
+        assert!(grass_on_road(edge, &cleared, &trails));
+        assert!(!grass_on_road(root + normal * 4., &cleared, &trails));
+    }
+    assert!(
+        missed > 0,
+        "the fixture must exercise roots missed by the coarse cells"
+    );
+}
+
+#[test]
+fn rotated_paving_keeps_offset_roots_and_wind_clear_on_every_side() {
+    let p = vec3(-28.47, 3., 194.2);
+    for axis in [Vec3::Z, Vec3::X, Vec3::NEG_Z, Vec3::NEG_X] {
+        let side = Y.cross(axis);
+        let centre = p + axis * 8. + side * 2.;
+        let extent = (side * 1.54 + axis * 7.54).abs();
+        let lane = [(centre - extent, centre + extent)];
+        for s in [-1., 1.] {
+            let parent = centre + side * s * 2.12;
+            let child = parent - side * s * 0.78;
+            assert!(!paved(parent, &lane, 0.21));
+            assert!(paved(child, &lane, 0.21));
+            assert!(paved(centre + axis * s * 7.68, &lane, 0.21));
+            assert!(paved(centre + side * s * 1.81, &lane, 0.48));
+            assert!(!paved(centre + side * s * 2.08, &lane, 0.48));
+        }
     }
 }
 

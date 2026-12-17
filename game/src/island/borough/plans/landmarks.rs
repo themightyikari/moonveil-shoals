@@ -1,4 +1,5 @@
 use super::*;
+include!("stronghold.rs");
 impl Plan {
     pub(super) fn landmark(&mut self) {
         let sacred = self.role < 13;

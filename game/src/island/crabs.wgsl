@@ -88,6 +88,8 @@ fn benthos(v:Model,p:vec3<f32>)->vec3<f32>{
  var brace=.0;
  var snap=.0;
  var recoil=.0;
+ var fold_time=.0;
+ var settle=.0;
  if g.habits[19].w>=8. && distance(root,g.eye.xyz)<17. {
    for(var j=14u;j<20u;j++){
      let entry=g.habits[j];
@@ -109,8 +111,13 @@ fn benthos(v:Model,p:vec3<f32>)->vec3<f32>{
        snap=crab_window(.0,.15,.37,1.,progress);
      }else if stage==3.{
        turn=1.-smoothstep(.12,.85,progress);
-     }else{
+       settle=crab_window(.0,.09,.19,.68,progress);
+     }else if stage==4.{
        scuttle=mix(scuttle,-.62,crab_window(.0,.24,.55,1.,progress));
+     }else if stage==5.{
+       fold_time=progress;
+       recoil=crab_window(.0,.11,.18,.41,progress);
+       turn=1.;
      }
      angle=(bin-32.)*.09817477*turn;
      scuttle*=1.-turn;
@@ -128,14 +135,23 @@ fn benthos(v:Model,p:vec3<f32>)->vec3<f32>{
  let forward=normalize(cross(axis,vec3<f32>(0.,1.,0.))+vec3<f32>(.00001,0.,0.));
  let lift=cross(forward,axis)*size;
  var offset=travel*scuttle;
- offset+=forward*size*(.29*snap-.17*recoil-.085*brace)+lift*(.11*brace-.063*recoil);
+ let thrust=forward*size*(.29*snap-.17*recoil-.085*brace-.066*settle)
+            +lift*(.11*brace-.063*recoil-.041*settle);
+ offset+=thrust;
  if tag==1. || tag==2. {
-   let step=progress+select(0.,3.14159,tag==2.);
-   let swing=max(.0,-cos(step));
-   let push=(1.12/stride)*sin(step);
+   // Keep a planted tip fixed to the bank for 58% of each stride.
+   // The shell can rear or recoil without dragging all eight feet.
+   let step=fract(progress/6.2831853+select(0.,.5,tag==2.));
+   let swing=sin(3.14159265*clamp((step-.58)/.42,0.,1.));
+   let push=(6.2831853/stride)*(step-.29-smoothstep(.58,1.,step));
    let arch=select(.093,.078,long_body);
    let forwardStep=select(.017,.046,species==1.)*swing;
-   offset+=w*(-travel*push+lift*swing*arch*pace+size*forward*forwardStep*pace);
+   let plant=1.-.93*max(brace,snap);
+   offset+=w*(-travel*push+lift*swing*swing*arch*pace+size*forward*forwardStep*pace)*plant;
+   offset-=w*thrust*(1.-.56*snap);
+   let delay=select(.0,.12,tag==2.)+select(.09,.0,s>0.);
+   let tuck=smoothstep(delay,delay+.48,fold_time);
+   offset+=w*tuck*(lift*.164-travel*s*.234);
  }else if tag==3. || tag==5. || tag==8.{
    let wave=sin(t*4.9+phase+s*1.67);
    let scoop=sin(t*3.53+phase+s*1.8+.81*sin(t*.91+phase));
@@ -144,6 +160,7 @@ fn benthos(v:Model,p:vec3<f32>)->vec3<f32>{
    let rise=mix(.016+(.022+.075*feed)*scoop,.097+.021*wave,display);
    offset+=reach*(lift*rise+travel*(s*.044*cos(phase+t*1.13+s)));
    offset+=reach*(lift*(.29*brace+.072*snap)+forward*size*(.28*snap-.076*brace)+travel*s*(.13*brace-.097*snap));
+   offset-=reach*smoothstep(.12,.72,fold_time)*(forward*size*.18+lift*.13+travel*s*.087);
    if tag==8. {
      let tug=smoothstep(.15,.54,scuttle)*smoothstep(.17,.95,feed);
      let fold=lift*.022*sin(t*3.07+phase+s);
@@ -153,7 +170,7 @@ fn benthos(v:Model,p:vec3<f32>)->vec3<f32>{
      let bite=smoothstep(.29,.84,feed)*max(0.,-scoop);
      let open=select(.028,.018,species==4.);
      offset+=lift*w*(open+.024*wave-.032*bite+.015*signal);
-     offset+=lift*w*(.094*brace-.026*snap);
+     offset+=lift*w*(.094*brace*(1.-snap)-.038*snap);
    }
  }else if tag==4. {
    let probe=select(1.77,2.32,species==4.);
@@ -176,6 +193,17 @@ fn benthos(v:Model,p:vec3<f32>)->vec3<f32>{
     let sn=sin(angle);
     let cs=cos(angle)-1.;
     offset+=axis*(x*cs+z*sn)+forward*(z*cs-x*sn);
+ }
+ if fold_time>.0 {
+    let tip=smoothstep(.12,.73,fold_time)*.49;
+    let up=lift/size;
+    let q=p+offset-root-lift*.29;
+    let c=cos(tip)-1.;
+    let sn=sin(tip);
+    let x=dot(q,axis);
+    let y=dot(q,up);
+    offset+=axis*(x*c-y*sn)+up*(y*c+x*sn);
+    offset-=lift*(.11*smoothstep(.0,.69,fold_time)+.74*smoothstep(.71,1.,fold_time));
  }
  return offset;
 }

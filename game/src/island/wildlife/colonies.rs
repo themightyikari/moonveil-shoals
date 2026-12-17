@@ -867,7 +867,7 @@ pub(in crate::island) fn frame(
             for (&a, &b) in room.animals.iter().zip(&room.previous) {
                 let id = ((room_id as u64) << 8) | u64::from(a.slot);
                 let mut pose = a.pose(b, state.fraction / DT);
-                state.guard.pose(id, room.lamp, &mut pose);
+                let falling = state.guard.pose(id, room.lamp, &mut pose);
                 let at = vec3(pose[0][0], pose[0][1], pose[0][2]);
                 let key = u64::MAX - id;
                 let alive =
@@ -881,7 +881,7 @@ pub(in crate::island) fn frame(
                             NAMES[a.kind],
                         )
                     };
-                if alive && visible(at) {
+                if (alive || falling) && visible(at) {
                     let span = [2.08, 2.08, 2.20, 2.25][a.kind];
                     emit(a.kind, id, span, pose);
                 }

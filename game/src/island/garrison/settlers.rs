@@ -108,35 +108,7 @@ impl Home {
         if d > 43. || (self.p - c.eye).dot(c.dir()) < -2.5 {
             return;
         }
-        let facing = if d < 4. {
-            flat(c.eye - self.p).normalize_or(self.face)
-        } else {
-            self.face
-        };
-        let k = self.npc;
-        let h = [1.78, 1.73, 1.91, 1.68, 1.46, 1.96][k] + 0.009 * (c.t * 2.7 + self.p.x).sin();
-        model(
-            m,
-            floor_art(
-                [18, 19, 20, 47, 48, 49][k],
-                self.p,
-                facing,
-                [0.99, 0.94, 1.10, 0.79, 1.04, 1.17][k],
-                h,
-                [0.56, 0.46, 0.63, 0.45, 0.51, 1.26][k],
-                0.,
-            ),
-            d > 10.,
-            c.t,
-            false,
-        );
-        glint(
-            m,
-            self.p + Y * (h + 0.31 + 0.05 * (c.t * 2.7).sin()),
-            c.t,
-            0.077,
-            vec3(0.27, 1.63, 1.04),
-        );
+        borough::life::legacy_merchant(m, c, self.npc, self.p, self.face);
     }
 }
 struct Bounds {

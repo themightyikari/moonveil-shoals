@@ -5,10 +5,14 @@ use crate::island::{garrison, world, Camera, Mesh};
 use glam::{vec3, Mat3, Vec3};
 use std::cell::Cell;
 
+mod chores;
 mod limbs;
+mod market;
 mod people;
 mod wardrobe;
-mod chores;
+pub(in crate::island) use market::settle;
+pub(super) use people::fixtures;
+pub(in crate::island) use people::legacy_merchant;
 pub(in crate::island) mod stock;
 #[cfg(test)]
 mod tests;
@@ -70,14 +74,15 @@ impl Trader {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Clock {
     hour: f32,
     t: f32,
+    seconds_per_hour: f32,
 }
 
 thread_local! {
-    static CLOCK: Cell<Clock> = const { Cell::new(Clock {hour:12., t:0.}) };
+    static CLOCK: Cell<Clock> = const { Cell::new(Clock {hour:12., t:0., seconds_per_hour:0.}) };
 }
 
 pub(in crate::island) fn asleep(hour: f32) -> bool {
@@ -87,15 +92,11 @@ pub(in crate::island) fn night() -> bool {
     world::active().generator >= 12 && CLOCK.with(|s| asleep(s.get().hour))
 }
 pub(in crate::island) fn set_clock(c: Camera) {
-    CLOCK.with(|s| {
-        s.set(Clock {
-            hour: c.sky.hour,
-            t: c.t,
-        })
-    });
+    CLOCK.with(|s| s.set(Clock::read(c)));
 }
 
 const Y: Vec3 = Vec3::Y;
+#[derive(Default)]
 struct Pose {
     p: Vec3,
     face: Vec3,
@@ -103,6 +104,12 @@ struct Pose {
     work: f32,
     sleep: f32,
     phase: f32,
+    stride: f32,
+    work_t: f32,
+    trade: f32,
+    buying: bool,
+    trade_bread: bool,
+    trade_t: f32,
 }
 fn smooth(x: f32) -> f32 {
     let u = x.clamp(0., 1.);
@@ -111,7 +118,85 @@ fn smooth(x: f32) -> f32 {
 fn bed_face(h: &Home) -> Vec3 {
     [Vec3::Z, Vec3::X, Vec3::NEG_Z, Vec3::NEG_X][h.bed_turn as usize % 4]
 }
+fn porch(h: &Home) -> [Vec3; 4] {
+    // Remain on the raised floor until crossing the threshold at local z=3.2.
+    let drop = Y * (h.door.y - h.counter.y);
+    [
+        h.counter,
+        h.counter + h.face * 1.96,
+        h.counter + h.face * 2.27 + drop,
+        h.door,
+    ]
+}
+// Route time, animation time and gait distance have different units.
+// Advance both soles from metres along the active path, even on the return trip.
+fn travelling(actor: &mut Pose, path: &[Vec3], distance: f32, back: bool) {
+    let length = market::length(path);
+    let d = distance.clamp(0., length);
+    let mut left = d;
+    let mut heading = actor.face;
+    for (i, pair) in path.windows(2).enumerate() {
+        let delta = pair[1] - pair[0];
+        let span = delta.length();
+        if span < 0.0001 {
+            continue;
+        }
+        if left <= span || i + 2 == path.len() {
+            actor.p = pair[0] + delta * (left / span).min(1.);
+            heading = delta.with_y(0.).normalize_or(heading);
+            if let Some(&next) = path.get(i + 2) {
+                let tangent = (next - pair[1]).with_y(0.).normalize_or(heading);
+                heading = heading
+                    .lerp(tangent, 0.5 * smooth(1. - (span - left) / 0.30))
+                    .normalize_or(heading);
+            }
+            if i > 0 {
+                let before = (pair[0] - path[i - 1]).with_y(0.).normalize_or(heading);
+                heading = heading
+                    .lerp(before, 0.5 * smooth(1. - left / 0.30))
+                    .normalize_or(heading);
+            }
+            break;
+        }
+        left -= span;
+    }
+    actor.face = if back { -heading } else { heading };
+    actor.stride = if back { length - d } else { d };
+    actor.walk = smooth(d.min(length - d) / 0.20);
+}
+
+fn pivot(a: Vec3, b: Vec3, amount: f32) -> Vec3 {
+    let yaw = a.cross(b).y.atan2(a.dot(b));
+    Mat3::from_rotation_y(yaw * smooth(amount)) * a
+}
+
+impl Clock {
+    fn read(c: Camera) -> Self {
+        Self {
+            hour: c.sky.hour,
+            t: c.t,
+            seconds_per_hour: if c.sky.active() && c.sky.clock == 1 {
+                super::super::weather::DAYS[c.sky.day_length as usize] as f32 * 2.5
+            } else {
+                0.
+            },
+        }
+    }
+    // Do not start a trip that crosses opening time or curfew. A trip that
+    // fits has identical start/end times at every frame of the day.
+    fn fits(self, elapsed: f32, duration: f32) -> bool {
+        self.seconds_per_hour <= 0.
+            || ((self.hour - 6. - 16. / 60.) * self.seconds_per_hour >= elapsed - 0.005
+                && (22. - 16. / 60. - self.hour) * self.seconds_per_hour
+                    >= duration - elapsed - 0.005)
+    }
+}
+
 fn pose(h: &Home, clock: Clock) -> Pose {
+    resident(h, clock, None)
+}
+
+fn resident(h: &Home, clock: Clock, visit: Option<&market::Visit>) -> Pose {
     let f = h.face;
     let right = Y.cross(f);
     let phase = ((h.id ^ (h.id >> 32)) % 997) as f32 / 997.;
@@ -119,79 +204,85 @@ fn pose(h: &Home, clock: Clock) -> Pose {
     let mut actor = Pose {
         p: h.counter,
         face: f,
-        walk: 0.,
-        work: 0.,
-        sleep: 0.,
         phase: clock.t + phase * 40.,
+        ..Default::default()
     };
-    let minutes = ((hour - 6.).min(22. - hour)) * 60.;
+    let minutes = (hour - 6.).min(22. - hour) * 60.;
     if !h.housed {
         return actor;
     }
     if minutes <= 16. {
-        // Some beds are behind a partition. Follow the central passage to
-        // its turn before crossing into the room, in reverse order at dawn.
         let foot = h.bed + bed_face(h) * 1.43;
         let bend = h.counter + f * (foot - h.counter).dot(f);
-        let a = h.counter.distance(bend);
-        let b = bend.distance(foot);
-        let travel = smooth((16. - minutes) / 13.);
-        let d = (a + b) * travel;
-        let heading = if d < a || b < 0.01 {
-            actor.p = h.counter.lerp(bend, d / a.max(0.01));
-            (bend - h.counter).normalize_or(-f)
-        } else {
-            actor.p = bend.lerp(foot, (d - a) / b);
-            (foot - bend).normalize_or(-right)
-        };
+        let path = [h.counter, bend, foot];
+        let d = market::length(&path) * smooth((16. - minutes) / 13.);
+        if d > 0. {
+            travelling(&mut actor, &path, d, hour < 12.);
+            actor.face = pivot(f, actor.face, d / 0.25);
+            actor.face = pivot(
+                actor.face,
+                bed_face(h),
+                1. - (market::length(&path) - d) / 0.29,
+            );
+        }
         actor.sleep = smooth(1. - minutes / 3.);
         if actor.sleep > 0. {
             actor.p = foot.lerp(h.bed + bed_face(h) * 0.745 + Y * 0.786, actor.sleep);
             actor.face = bed_face(h);
-        } else if travel > 0. {
-            actor.face = if hour < 12. { -heading } else { heading };
-            actor.walk = smooth((1. - (2. * travel - 1.).abs()) * 4.);
-            actor.phase = d * if hour < 12. { -1. } else { 1. };
         }
         return actor;
     }
     if !h.stock {
         return actor;
     }
-    // Stagger visits to the workbench. The journey, working interval and
-    // return share one continuous phase so pausing cannot move a resident.
-    let shift = smooth((minutes - 16.) / 4.) * smooth(((hour - 13.).abs() - 0.25) / 0.17);
-    let t = actor.phase.rem_euclid(42.);
-    // A shopkeeper serves the street between batches. Leave the doorway
-    // clear at night and keep the walk on the tested centre aisle.
-    if h.street_open && t > 23.0 && (h.role < 12 || h.role == 16) {
-        let walk_out = smooth((t - 23.) / 4.);
-        let return_in = smooth((42. - t) / 4.);
-        let journey = walk_out * return_in * shift;
-        actor.p = h.counter.lerp(h.door, journey);
-        let turn =
-            smooth((t - 36.7) / 1.25) * smooth((42. - t) / 0.6) * shift * std::f32::consts::PI;
-        actor.face = f * turn.cos() + right * turn.sin();
-        actor.walk = smooth((1. - (2. * journey - 1.).abs()) * 3.);
-        actor.phase += journey * 2.;
-        return actor;
+    let t = if let Some(v) = visit {
+        let cycle = v.time(clock);
+        if (24.0..70.0).contains(&cycle) {
+            v.animate(&mut actor, h, clock, cycle - 24.);
+            return actor;
+        }
+        if cycle >= 70. {
+            cycle - 70.
+        } else {
+            cycle
+        }
+    } else {
+        actor.phase.rem_euclid(42.)
+    };
+    if t < 24. {
+        // Two full nine-second batches, with a short approach and turn.
+        if !clock.fits(t, 24.) {
+            return actor;
+        }
+        let back = t >= 21.;
+        let u = if back { 24. - t } else { t };
+        let d = 2.17 * smooth((u - 0.30) / 2.4);
+        travelling(&mut actor, &[h.counter, h.counter + right * 2.17], d, back);
+        actor.face = if back {
+            let inward = pivot(right, -right, (t - 21.) / 0.30);
+            pivot(inward, f, 1. - u / 0.30)
+        } else {
+            pivot(f, right, t / 0.30)
+        };
+        actor.work = smooth((t - 2.70) / 0.30) * smooth((21. - t) / 0.20);
+        actor.work_t = (t - 3.).clamp(0., 18.);
+    } else if visit.is_none()
+        && h.street_open
+        && (h.role < 12 || h.role == 16)
+        && clock.fits(t - 24., 18.)
+    {
+        let path = porch(h);
+        let back = t > 37.;
+        let u = if back { 42. - t } else { t - 24. };
+        travelling(
+            &mut actor,
+            &path,
+            market::length(&path) * smooth(u / 4.),
+            back,
+        );
+        actor.face = pivot(f, -f, (t - 37.) / 0.70);
+        actor.face = pivot(actor.face, f, (t - 41.4) / 0.6);
     }
-    let away = smooth(t / 2.8) * smooth((23. - t) / 2.8) * shift;
-    actor.p += right * (2.17 * away);
-    actor.work = smooth((t - 2.8) / 0.65) * smooth((20.2 - t) / 0.65) * shift;
-    actor.walk = smooth((1. - (2. * away - 1.).abs()) * 4.);
-    actor.phase = if actor.walk > 0. {
-        2.17 * away
-    } else {
-        actor.phase
-    };
-    let yaw = if t < 20.2 {
-        smooth(away * 6.)
-    } else {
-        smooth((22.2 - t) / 1.2) * 2. - 1.
-    };
-    let angle = yaw * std::f32::consts::FRAC_PI_2 * smooth(away * 6.);
-    actor.face = f * angle.cos() + right * angle.sin();
     actor
 }
 
@@ -199,13 +290,14 @@ fn closest(eye: Vec3, houses: &[Home], clock: Clock) -> Option<Trader> {
     if asleep(clock.hour) {
         return None;
     }
+    let market = market::routes();
     let mut best = None;
     let mut dist = 3.6 * 3.6;
     for h in houses {
-        if h.role >= TRADERS.len() || eye.distance_squared(h.counter) > 9. * 9. {
+        if h.role >= TRADERS.len() || eye.distance_squared(h.counter) > 30. * 30. {
             continue;
         }
-        let actor = pose(h, clock);
+        let actor = market.actor(h, clock);
         if actor.sleep > 0. {
             continue;
         }
@@ -217,7 +309,7 @@ fn closest(eye: Vec3, houses: &[Home], clock: Clock) -> Option<Trader> {
         let threshold = eye - h.door;
         let at_door = threshold.with_y(0.).length_squared() < 1.25 * 1.25;
         let score = if at_door {
-            (eye - h.door - Y).length_squared()
+            (eye - h.door - Y).length_squared() * 0.06
         } else {
             (d - Y).length_squared()
         };
@@ -277,14 +369,23 @@ pub(in crate::island) fn vendor(eye: Vec3) -> Option<usize> {
     nearby(eye).map(|t| t.role)
 }
 
+// Native review cameras use the live schedule and never move a character.
+pub(in crate::island) fn shift_start(home: &Home) -> f32 {
+    market::routes().start(home)
+}
+pub(in crate::island) fn handover() -> Option<(Vec3, Vec3, f32)> {
+    market::routes().handover()
+}
+
 pub(in crate::island) fn draw(m: &mut Mesh, c: Camera, homes: &[Home]) {
     set_clock(c);
     let clock = CLOCK.with(Cell::get);
+    let market = market::routes();
     for h in homes {
-        if h.role >= TRADERS.len() || h.counter.distance_squared(c.eye) > 52. * 52. {
+        if h.role >= TRADERS.len() || h.counter.distance_squared(c.eye) > 72. * 72. {
             continue;
         }
-        let actor = pose(h, clock);
+        let actor = market.actor(h, clock);
         let delta = actor.p - c.eye;
         if delta.dot(c.dir()) < -2. || delta.length_squared() > 46. * 46. {
             continue;

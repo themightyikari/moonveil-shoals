@@ -256,6 +256,10 @@ impl Pilot {
                 return edge!=0||way!=0
             }
             let plans = self.desk.sheet == Some(dashboard::Sheet::Plans);
+            if plans && has(Y) && self.desk.variant.is_none() {
+                self.build_action(Build::Tool(homestead::HAMMER));
+                return true;
+            }
             if plans && has(X) {
                 self.desk_action(dashboard::Cmd::Tab(dashboard::BOOK_TAB),window);
                 return true
@@ -450,7 +454,7 @@ impl Pilot {
             } else if has(LEFT | RIGHT) {
                 let delta = if has(LEFT) { 9 } else { 1 };
                 self.build_action(Build::Tool(
-                    homestead::HOT[(homestead::HOT.iter().position(|&k| k == tool).unwrap_or(0)
+                    homestead::HOT[(homestead::HOT.iter().position(|&k| k == self.workshop.held_tool()).unwrap_or(0)
                         + delta)
                         % 10],
                 ))
@@ -666,6 +670,7 @@ impl WindowState {
         step(c, 0, 0, 0, 0);
         let saved = c.desk.layout;
         let restore_tool = c.workshop.tool;
+        let restore_hammer = c.workshop.held_tool() == homestead::HAMMER;
         let restore_open = c.workshop.open;
         let restore_view = c.workshop.camp.first;
         for layout in 0..3 {
@@ -778,6 +783,10 @@ impl WindowState {
             c.workshop.turn = 0;
             step(c, 0, 0, 255, 0);
             step(c, 0, 0, 0, 0);
+            tap(c, Y);
+            if c.workshop.held_tool() != homestead::HAMMER || c.desk.plan() != 11 {
+                return Err("Hammer shortcut lost the highlighted plan".into());
+            }
             c.draw(&mut self.render.painter, 1280., 720.);
             tap(c, A);
             if c.workshop.tool != 11 || !c.workshop.open || c.paused || c.workshop.turn != 1 {
@@ -817,6 +826,14 @@ impl WindowState {
             tap(c, A);
             if c.workshop.tool != 1 {
                 return Err("Shovel selection failed".into());
+            }
+            tap(c, Y);
+            for _ in 0..3 {
+                tap(c, LEFT);
+            }
+            tap(c, A);
+            if c.workshop.held_tool() != homestead::HAMMER || c.workshop.tool != 11 {
+                return Err("Hammer did not restore the selected wall".into());
             }
             tap(c, VIEW | X);
             if c.workshop.open {
@@ -1098,6 +1115,9 @@ impl WindowState {
         c.desk.layout = saved;
         c.desk.persist().map_err(|e| e.to_string())?;
         c.workshop.choose(restore_tool, c.cam);
+        if restore_hammer {
+            c.workshop.choose(homestead::HAMMER, c.cam);
+        }
         c.workshop.open = restore_open;
         c.workshop.camp.first = restore_view;
         c.pad.release();

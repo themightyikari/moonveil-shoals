@@ -1,4 +1,4 @@
-#define Version "0.45.2"
+#define Version "0.45.4"
 #define Project "https://github.com/themightyikari/moonveil-shoals"
 #define Exe "Moonveil Shoals.exe"
 #define Args "--first-seed 693417 --first-workshop --first-town"
@@ -7,13 +7,13 @@
 AppId={{6089F90A-70DE-49DA-8916-31FC567CCB23}
 AppName=Moonveil Shoals
 AppVersion={#Version}
-AppVerName=Moonveil Shoals 45.2
+AppVerName=Moonveil Shoals 45.4
 AppPublisher=themightyikari
 AppPublisherURL={#Project}
 AppSupportURL={#Project}/issues
 AppUpdatesURL={#Project}/releases
 VersionInfoVersion={#Version}.0
-VersionInfoDescription=Moonveil Shoals 45.2 Setup
+VersionInfoDescription=Moonveil Shoals 45.4 Setup
 VersionInfoCompany=themightyikari
 DefaultDirName={localappdata}\Programs\Moonveil Shoals
 DefaultGroupName=Moonveil Shoals
@@ -42,7 +42,7 @@ CloseApplications=no
 SetupLogging=yes
 [Messages]
 WelcomeLabel1=Moonveil Shoals
-WelcomeLabel2=This will install Moonveil Shoals 45.2 for your Windows account.%n%nClose the game before installing. Worlds are kept separately from the game files and survive an uninstall.
+WelcomeLabel2=This will install Moonveil Shoals 45.4 for your Windows account.%n%nClose the game before installing. Worlds are kept separately from the game files and survive an uninstall.
 FinishedLabel=Moonveil Shoals is installed. Open it from the Start menu. Your first world starts in Gullwatch Castle on seed 693417.%n%nAllow time for the first island to load. Press Y on Xbox or I on a keyboard to open your inventory.
 [Tasks]
 Name: "desktop"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts"; Flags: unchecked

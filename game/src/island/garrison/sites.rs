@@ -598,7 +598,6 @@ pub(in crate::island) fn bump(c: &mut Camera, old: Vec3) {
         }
     });
 }
-pub(in crate::island) fn resident_model(m:&mut Mesh,id:usize,p:Vec3,face:Vec3,size:Vec3,far:bool,t:f32){model(m,floor_art(id,p,face,size.x,size.y,size.z,0.),far,t,false)}
 fn model(m: &mut Mesh, o: Prop, far: bool, t: f32, empty: bool) {
     type Raw = (Vec<[f32; 9]>, Vec<u16>);
     static MODELS: std::sync::OnceLock<Vec<Raw>> = std::sync::OnceLock::new();
@@ -673,7 +672,12 @@ pub(in crate::island) fn draw(m: &mut Mesh, c: Camera) {
     each(|_| ());
     STATE.with_borrow(|a| {
         a.towns.draw(m,c);
-        if world::active().generator>=12 {crate::island::borough::residents(m,c);}
+        if world::active().generator >= 12 {
+            for &p in &a.towns.lights {
+                crate::island::hearth::lamp(p, c, false);
+            }
+            borough::residents(m, c);
+        }
         for s in &a.camps {
             if s.cache.distance_squared(c.eye) < 32. * 32. {
                 let empty = a.opened.contains(&s.group);

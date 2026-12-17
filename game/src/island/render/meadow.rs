@@ -37,6 +37,17 @@ pub(super) struct Meadow {
     soil_revision: u64,
     mow_revision: u64,
     decks: Vec<Vec3>,
+    beds: Vec<(Vec3, Vec3)>,
+}
+fn under_cover(p: Vec3, height: f32, decks: &[Vec3], beds: &[(Vec3, Vec3)]) -> bool {
+    let pad = 0.31 + 0.24 * height;
+    decks.iter().any(|&q| {
+        let d = q - p;
+        d.y >= -0.27 && d.y < 1.85 * height + 0.24 && d.x.abs().max(d.z.abs()) < 1.7 + 0.18 * height
+    }) || beds.iter().any(|&(center, half)| {
+        let d = (center - p).abs();
+        d.y < 1.8 && d.x < half.x + pad && d.z < half.z + pad
+    })
 }
 fn instances(d: &wgpu::Device, n: usize) -> wgpu::Buffer {
     d.create_buffer(&wgpu::BufferDescriptor {
@@ -132,6 +143,7 @@ impl Meadow {
             soil_revision: 0,
             mow_revision: 0,
             decks: vec![],
+            beds: vec![],
         }
     }
     pub(super) fn reset(&mut self) {
@@ -139,6 +151,7 @@ impl Meadow {
         self.soil_revision = 0;
         self.mow_revision = 0;
         self.decks.clear();
+        self.beds.clear();
         self.packed.clear();
         self.ranges.fill(0..0);
         let spec = world::active();
@@ -167,6 +180,9 @@ impl Meadow {
                 }
             }
         });
+        if spec.generator >= 13 {
+            placement::greens::populate(&mut self.patches, &mut counts, &islands);
+        }
         let total: usize = counts.iter().sum();
         // Player-sown grass uses the same mesh variants, wind and transform
         // layout as wild grass. Keep a hard upper bound on instance slots.
@@ -190,11 +206,13 @@ impl Meadow {
     // restoration of a world slot. Re-evaluate coverage only after an edit.
     fn refresh_plots(&mut self) {
         let plots = crate::island::construction::footprints();
+        let beds = crate::island::garden::bed_bounds();
         let cleared = terrain::digging::mask();
         let revision = cleared.as_ref().map_or(0, |v| v.revision());
         let mown = husbandry::mask();
         if revision == self.soil_revision
             && self.decks == plots
+            && self.beds == beds
             && self.mow_revision == mown.revision
         {
             return;
@@ -202,9 +220,18 @@ impl Meadow {
         self.soil_revision = revision;
         self.mow_revision = mown.revision;
         self.decks = plots;
+        self.beds = beds;
         let mut near = Vec::new();
+        let mut crops = Vec::new();
         for patch in &mut self.patches {
             near.clear();
+            crops.clear();
+            for &(center, half) in &self.beds {
+                let d = (center - center.clamp(patch.low, patch.high)).abs();
+                if d.x < half.x + 0.75 && d.z < half.z + 0.75 && d.y < 1.8 {
+                    crops.push((center, half));
+                }
+            }
             for &q in &self.decks {
                 let d = q - q.clamp(patch.low, patch.high);
                 if d.x.abs().max(d.z.abs()) < 1.95 && d.y.abs() < 3.5 {
@@ -216,12 +243,7 @@ impl Meadow {
                 let p = vec3(x, y, z);
                 plant.cleared = mown.contains(p)
                     || cleared.as_ref().is_some_and(|m| m.contains(p))
-                    || near.iter().any(|&q| {
-                        let d = q - p;
-                        d.y >= -0.27
-                            && d.y < 1.85 * h + 0.24
-                            && d.x.abs().max(d.z.abs()) < 1.7 + 0.18 * h
-                    });
+                    || under_cover(p, h, &near, &crops);
             }
         }
     }
@@ -289,6 +311,9 @@ impl Meadow {
                 if d2 > 96. * 96. || !view.sees(p - bounds, p + bounds) {
                     return;
                 }
+                if under_cover(p, h, &self.decks, &self.beds) {
+                    return;
+                }
                 let t = if view.full {
                     0
                 } else {
@@ -346,6 +371,39 @@ impl Meadow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dense_grasses_keep_their_tips_and_triangle_budget() {
+        for form in 0..3 {
+            let mut near_tips = vec![];
+            for level in 0..3 {
+                let m = specimens::make(form, level);
+                let tips: Vec<_> = m
+                    .points
+                    .iter()
+                    .filter(|p| p[7] == 1. && p[9] == 0.)
+                    .map(|p| [p[0], p[1], p[2]])
+                    .collect();
+                assert_eq!(tips.len(), [34, 18, 9][level]);
+                assert!(m.indices.len() / 3 <= [112, 36, 12][level]);
+                assert!(tips.iter().any(|p| p[1] > 0.94));
+                if level == 0 {
+                    near_tips = tips;
+                } else {
+                    assert!(near_tips.starts_with(&tips));
+                }
+            }
+        }
+    }
+    #[test]
+    fn grass_avoids_rotated_beds_and_decks_but_survives_below_a_high_bridge() {
+        let center = vec3(15., 2., -8.);
+        let beds = [(center, vec3(0.46, 0.74, 1.34))];
+        assert!(under_cover(center + Vec3::Z * 1.5, 0.63, &[], &beds));
+        assert!(!under_cover(center + Vec3::X * 1.5, 0.63, &[], &beds));
+        assert!(under_cover(center, 0.63, &[center + Vec3::Y], &[]));
+        assert!(!under_cover(center, 0.63, &[center + Vec3::Y * 5.], &[]));
+        assert!(!under_cover(center, 0.63, &[], &[]));
+    }
     #[test]
     fn every_meadow_form_reduces_and_stays_rooted() {
         for form in 0..FORMS {

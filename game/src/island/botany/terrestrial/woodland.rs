@@ -14,6 +14,7 @@ const RIDGE: u64 = 0x5249444745504e;
 // supports its footprint, outside trails, cave mouths and existing stands.
 pub(super) fn ridge(m: &mut Mesh, isle: atoll::Island, start: usize, source: usize) {
     use crate::island::upland;
+    let districts = tree_terraces();
     let prior = m.specimen_pines.len() - start;
     let mut tally = [0; 5];
     let mut g = Rng::new(pass_key(isle, RIDGE, 0));
@@ -45,6 +46,7 @@ pub(super) fn ridge(m: &mut Mesh, isle: atoll::Island, start: usize, source: usi
             || p.y < 1.3
             || crate::island::temples::reserved(p)
             || crate::island::garrison::sites::street(p)
+            || over_terrace(&districts, p, h * 0.337)
             || ecology::reserved(p + Y * h * 0.37, h * 0.53)
         {
             continue;
@@ -97,7 +99,8 @@ pub(super) fn study_pine(
     i: u64,
 ) -> Option<(Vec3, f32, f32)> {
     let mut g = Rng::new(pass_key(isle, SPECIMEN, i));
-    if n.y < 0.73 || !g.chance(if h < 3.9 { 0.58 } else { 0.91 }) {
+    if n.y < 0.73 || !g.chance(if h < 3.9 { 0.58 } else { 0.91 })
+        || over_terrace(&tree_terraces(), p, h * 0.337) {
         return None;
     }
     let angle = (-wind.x).atan2(-wind.z) + g.range(-1.12, 1.12);

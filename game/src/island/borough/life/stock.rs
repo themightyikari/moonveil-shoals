@@ -137,10 +137,14 @@ pub(in crate::island) struct DayBook {
     pub sold: [u8; 3],
     pub talk: usize,
     pub order: Option<(usize, u32)>,
+    // One wholesale lot per receiving shop per day. This is separate from
+    // the two specialties reserved for player purchases.
+    pub delivery: Option<usize>,
+    pub restocked: bool,
 }
 impl DayBook {
     pub fn left(self, i: usize) -> u8 {
-        CAP[i].saturating_sub(self.sold[i])
+        (CAP[i] + u8::from(i == 0 && self.delivery.is_some())).saturating_sub(self.sold[i])
     }
     pub fn due(self) -> bool {
         self.order.is_some_and(|(_, due)| self.day >= due)
@@ -155,18 +159,18 @@ impl Ledger {
         if count == 0 {
             return None;
         }
-        let (role, ready, delta,id) = super::addresses()
+        let (role, ready, delta, id) = super::addresses()
             .into_iter()
             .filter_map(|(id, door)| {
                 let (role, due) = self.0.get(&id)?.order?;
-                Some((role, day >= due, (door - eye).with_y(0.),id))
+                Some((role, day >= due, (door - eye).with_y(0.), id))
             })
             .min_by(|a, b| {
                 b.1.cmp(&a.1)
                     .then_with(|| a.2.length_squared().total_cmp(&b.2.length_squared()))
             })?;
         let (bearing, _) = crate::island::atlas::bearing(delta);
-        let owner = super::super::owner(id,role).split_whitespace().next()?;
+        let owner = super::super::owner(id, role).split_whitespace().next()?;
         let status = if ready { "Ready" } else { "Tomorrow" };
         let place = if delta.length() < 8. {
             "here".into()
@@ -188,11 +192,62 @@ impl Ledger {
         if b.day != day && t.ready() {
             b.day = day;
             b.sold = [0; 3];
+            b.delivery = None;
+            b.restocked = false;
         }
         b
     }
     pub fn store(&mut self, id: u64, b: DayBook) {
         self.0.insert(id, b);
+    }
+    pub(super) fn receive(&mut self, buyer: Trader, seller: Trader, day: u32, talk: usize) -> bool {
+        if !buyer.ready() || !seller.ready() || buyer.id == seller.id {
+            return false;
+        }
+        let mut book = self.book(buyer, day, talk);
+        if book.delivery.is_some() {
+            return false;
+        }
+        book.delivery = Some(seller.role);
+        self.store(buyer.id, book);
+        true
+    }
+    // A completed batch can replace one sold loaf or bundle of arrows.
+    // Never take the player's materials or finish a commissioned order.
+    pub(super) fn replenish(&mut self, id: u64, day: u32) -> bool {
+        let Some(b) = self.0.get_mut(&id) else {
+            return false;
+        };
+        if day != b.day || b.restocked || b.sold[2] == 0 {
+            return false;
+        }
+        b.sold[2] -= 1;
+        b.restocked = true;
+        true
+    }
+    // Keep the 45.1 shops array readable by older builds. An old reader
+    // can ignore the separate receipt list without losing commissions.
+    pub fn shipments(&self) -> Value {
+        json!(self
+            .0
+            .iter()
+            .filter(|(_, b)| b.delivery.is_some() || b.restocked)
+            .map(|(&id, b)| (id, b.day, b.delivery, b.restocked))
+            .collect::<Vec<_>>())
+    }
+    pub fn load_shipments(&mut self, data: &Value) {
+        for item in data.as_array().into_iter().flatten().take(8192) {
+            if let Ok((id, day, role, made)) =
+                serde_json::from_value::<(u64, u32, Option<usize>, bool)>(item.clone())
+            {
+                if let Some(b) = self.0.get_mut(&id) {
+                    if b.day == day {
+                        b.delivery = role.filter(|&k| k < TRADES.len());
+                        b.restocked = made;
+                    }
+                }
+            }
+        }
     }
     pub fn save(&self) -> Value {
         json!(self
@@ -213,6 +268,8 @@ impl Ledger {
                         sold,
                         talk: talk % 3,
                         order: order.filter(|(k, _)| *k < TRADES.len()),
+                        delivery: None,
+                        restocked: false,
                     },
                 );
             }
@@ -260,7 +317,18 @@ impl TraderInfo {
             )
         };
         let detail = match focus {
-            0 => "Ask about the island.".into(),
+            0 => match b.delivery {
+                Some(role) => format!(
+                    "Received {} from the {} today. One extra supply lot.",
+                    TRADES[role].specialty,
+                    super::TRADERS[role]
+                        .split('/')
+                        .last()
+                        .unwrap_or("market")
+                        .trim()
+                ),
+                None => "Ask about the island.".into(),
+            },
             1 => "Two logs earn three coins.".into(),
             2 => "Three stones earn two coins.".into(),
             3 => "One hide earns five coins.".into(),
@@ -271,7 +339,7 @@ impl TraderInfo {
             _ => "Leave materials here. Return to this shop.".into(),
         };
         Self {
-            title: super::super::owner(t.id,t.role),
+            title: super::super::owner(t.id, t.role),
             greeting: trade.chat[b.talk % 3],
             rows,
             detail,

@@ -5,6 +5,99 @@ use crate::island::{
 };
 use std::thread::JoinHandle;
 mod navigation;
+// Keep all eight recorded dive addresses intact. The beach is an extra
+// choice in Create, not a replacement for the original bay waypoint.
+const BEACH: usize = PLACES.len();
+
+fn start_view(spec: Spec, place: usize) -> Camera {
+    if place == BEACH {
+        terrain::lagoon::preview(spec.seed, spec.start(0))
+    } else {
+        spec.start(place)
+    }
+}
+
+fn lagoon_start(args: &[String], test: bool) -> bool {
+    if args.iter().any(|s| s == "--first-lagoon") {
+        return true;
+    }
+    if args.iter().any(|s| s.starts_with("--first-") && s != "--first-seed") {
+        return false;
+    }
+    !test || args.iter().any(|s| s == "--new-lagoon")
+}
+
+fn unused_seed(mut seed: u64, existing: &[Save]) -> u64 {
+    while existing.iter().any(|s| s.spec.seed == seed) {
+        seed = seed.wrapping_add(1);
+    }
+    seed
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Launch<'a> {
+    Preview(Spec),
+    Open(&'a str),
+    Fresh,
+    Resume,
+}
+
+fn launch(args: &[String]) -> Launch<'_> {
+    if let Some(spec) = world::spec_from(args) {
+        Launch::Preview(spec)
+    } else if let Some(pair) = args.windows(2).find(|a| a[0] == "--open-world") {
+        Launch::Open(&pair[1])
+    } else if args.iter().any(|s| s == "--new-lagoon") {
+        Launch::Fresh
+    } else {
+        Launch::Resume
+    }
+}
+
+#[cfg(test)]
+mod lagoon_tests {
+    use super::*;
+
+    fn args(s: &str) -> Vec<String> {
+        s.split_ascii_whitespace().map(String::from).collect()
+    }
+
+    #[test]
+    fn lagoon_launcher_honours_explicit_seeds_saves_and_other_landings() {
+        assert_eq!(launch(&args("game")), Launch::Resume);
+        assert_eq!(launch(&args("game --new-lagoon")), Launch::Fresh);
+        assert_eq!(launch(&args("game --new-lagoon --open-world abc")), Launch::Open("abc"));
+        let seed = args("game --new-lagoon --seed 81");
+        assert_eq!(launch(&seed), Launch::Preview(Spec { seed: 81, ..DEFAULT }));
+        assert!(lagoon_start(&seed, false));
+        assert_eq!(launch(&args("game --seed 81 --v12")), Launch::Preview(Spec { seed: 81, ..world::V12 }));
+        assert!(lagoon_start(&args("game --seed 81 --first-lagoon"), true));
+        for entry in ["--first-workshop", "--first-town", "--first-pacific", "--first-island"] {
+            let args = args(&format!("game --seed 81 {entry}"));
+            assert!(!lagoon_start(&args, false));
+            assert_eq!(launch(&args), Launch::Preview(Spec { seed: 81, ..DEFAULT }));
+        }
+    }
+
+    #[test]
+    fn lagoon_fresh_roll_skips_used_seeds_and_keeps_both_generations_loadable() {
+        let seed = world::roll();
+        let mut old = make(Spec { seed, ..world::V12 }, 3, "Old coast");
+        old.home = old.spec.start(5);
+        let new = make(Spec { seed: seed + 1, ..DEFAULT }, BEACH, "New beach");
+        let worlds = [old, new];
+        assert_eq!(unused_seed(seed, &worlds), seed + 2);
+        for (i, saved) in worlds.iter().enumerate() {
+            let reopened = library::roundtrip(saved).unwrap();
+            assert_eq!(reopened.spec, saved.spec);
+            assert_eq!(reopened.cam.eye, saved.cam.eye);
+            assert_eq!(reopened.home.eye, saved.home.eye);
+            assert_eq!(reopened.cam.motion.foot, i == 1);
+            assert_eq!(reopened.home.motion.foot, i == 1);
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tab {
     Library,
@@ -94,6 +187,7 @@ pub(super) struct Book {
     activity: Option<JoinHandle<u32>>,
     count: Option<u32>,
     pub(super) demo: bool,
+    pub(super) start_on_beach: bool,
 }
 fn make(s: Spec, place: usize, name: &str) -> Save {
     library::new(
@@ -103,7 +197,7 @@ fn make(s: Spec, place: usize, name: &str) -> Save {
         } else {
             name.trim().to_string()
         },
-        s.start(place),
+        start_view(s, place),
     )
 }
 fn summary_line(s: &Save) -> String {
@@ -140,7 +234,7 @@ impl Book {
             title: String::new(),
             view: String::new(),
             shape: 1,
-            place: 0,
+            place: BEACH,
             legacy: None,
             upgrade: None,
             chart: None,
@@ -155,6 +249,7 @@ impl Book {
             activity: None,
             count: None,
             demo: false,
+            start_on_beach: false,
         }
     }
     fn activity(&mut self) {
@@ -256,25 +351,22 @@ impl Pilot {
         let test = smoke || args.iter().any(|s| s.ends_with(".mvisland"));
         b.diagnostics = test;
         b.demo = args.iter().any(|s| s == "--demo");
-        let forced = world::command_spec();
-        let explicit = args
-            .iter()
-            .position(|x| x == "--open-world")
-            .and_then(|i| args.get(i + 1));
+        let source = launch(&args);
         let reopen = smoke
             && args.iter().any(|a| a == "--recall-check")
             && std::env::var_os("MOONVEIL_WORLD_DIR").is_some();
-        let resume = if (test && !reopen) || forced.is_some() {
-            None
-        } else {
-            explicit.cloned().or_else(library::recent)
+        let resume = match source {
+            _ if test && !reopen => None,
+            Launch::Open(id) => Some(id.to_owned()),
+            Launch::Resume => library::recent(),
+            Launch::Preview(_) | Launch::Fresh => None,
         };
         let mut warning = None;
         if let Some(id) = resume {
             match library::load(&id) {
                 Ok(s) => b.current = s,
                 Err(e) => {
-                    if explicit.is_some() {
+                    if matches!(source, Launch::Open(_)) {
                         return Err(e);
                     }
                     warning = Some(
@@ -283,7 +375,10 @@ impl Pilot {
                     b.current = library::list()?
                         .into_iter()
                         .max_by_key(|s| s.updated)
-                        .unwrap_or_else(|| make(DEFAULT, 0, "Moonveil"));
+                        .unwrap_or_else(|| {
+                            b.start_on_beach = true;
+                            make(DEFAULT, BEACH, "Moonveil")
+                        });
                 }
             }
         } else {
@@ -293,24 +388,31 @@ impl Pilot {
                 .windows(2)
                 .find(|a| a[0] == "--first-seed")
                 .and_then(|a| a[1].parse::<u64>().ok());
-            let spec = forced.unwrap_or_else(|| Spec {
-                seed: first.unwrap_or(if args.len() == 1 {
-                    693417
-                } else {
-                    DEFAULT.seed
-                }),
-                ..DEFAULT
-            });
+            let seed = if let Some(seed) = first {
+                seed
+            } else if source == Launch::Fresh {
+                let roll = world::roll();
+                if test { roll } else { unused_seed(roll, &library::list()?) }
+            } else if args.len() == 1 {
+                693417
+            } else {
+                DEFAULT.seed
+            };
+            let spec = match source {
+                Launch::Preview(spec) => spec,
+                _ => Spec { seed, ..DEFAULT },
+            };
+            b.start_on_beach = spec.generator >= 13 && lagoon_start(&args, test);
             b.current = make(
                 spec,
-                0,
+                if b.start_on_beach { BEACH } else { 0 },
                 if spec == DEFAULT {
                     "Moonveil Shoals 45"
                 } else {
                     ""
                 },
             );
-            if !test && forced.is_some() {
+            if !test && matches!(source, Launch::Preview(_)) {
                 b.transient = true;
                 b.previous = library::recent().and_then(|id| library::load(&id).ok());
             }
@@ -321,6 +423,19 @@ impl Pilot {
         world::activate(b.current.spec);
         if let Some(note) = warning {
             self.tell(note);
+        }
+        Ok(())
+    }
+    pub(super) fn land_on_beach(&mut self, render: &mut Render) -> Result<(), String> {
+        if self.book.start_on_beach {
+            let save = &mut self.book.current;
+            let site = terrain::lagoon::arrival(save.cam)
+                .ok_or("Could not find clear sand on the lagoon beach")?;
+            render.ensure(site)?;
+            save.cam = site;
+            save.home = site;
+            save.drift = false;
+            self.book.start_on_beach = false;
         }
         Ok(())
     }
@@ -483,6 +598,7 @@ impl Pilot {
             self.menu = Menu::None;
             self.workshop.load(&self.book.current.settlement);
             r.sync_site(true);
+            self.land_on_beach(r)?;
             self.restore(&r.blocks)?;
             if !p.trial && !p.back {
                 self.tell(format!("Opened {}", self.book.current.name));
@@ -698,13 +814,13 @@ impl Pilot {
                 self.book.seed = world::SEEDS[i].to_string();
                 self.book.title.clear();
                 self.book.shape = 1;
-                self.book.place = 0;
+                self.book.place = BEACH;
             }
             Terrain => {
                 self.book.shape = (self.book.shape + 1) % 3;
             }
             Start => {
-                self.book.place = (self.book.place + 1) % 8;
+                self.book.place = (self.book.place + 1) % (BEACH + 1);
             }
             Legacy => {
                 let (theme, place) =
@@ -825,6 +941,7 @@ impl Pilot {
                     .ok_or("Use a numeric seed from 0 to 18446744073709551615")?;
                 let save = make(s, self.book.place, &self.book.title);
                 self.persist()?;
+                self.book.start_on_beach = self.book.place == BEACH;
                 self.book.push(save, matches!(a, Test), false, false);
             }
             Original => {
@@ -1219,7 +1336,7 @@ impl Book {
         let eye = match self.tab {
             Tab::Library => s.cam,
             Tab::Views | Tab::Atlas => cam,
-            Tab::Create => spec.start(self.place),
+            Tab::Create => start_view(spec, self.place),
         };
         ui.label(
             right,
@@ -1263,7 +1380,9 @@ impl Book {
             )
         };
         ui.label(right, y + 406., 15., true, WHITE, &seed);
-        let summary = if self.tab == Tab::Create && self.place == 0 {
+        let summary = if self.tab == Tab::Create && self.place == BEACH {
+            format!("{}    •    On foot at the lagoon beach", spec.theme())
+        } else if self.tab == Tab::Create && self.place == 0 {
             format!(
                 "{}    •    {:.1} m deep at the bay",
                 spec.theme(),
@@ -1440,7 +1559,7 @@ impl Book {
                     y + 296.,
                     190.,
                     36.,
-                    PLACES[self.place],
+                    if self.place == BEACH { "Lagoon beach" } else { PLACES[self.place] },
                     Cmd::Start,
                     false,
                 );
@@ -1891,6 +2010,7 @@ pub(in crate::island) fn verify_worlds(r: &mut Render, out: &wgpu::Texture) -> R
     } else {
         r.restart_stream(p.book.current.cam)?;
     }
+    p.land_on_beach(r)?;
     p.restore(&r.blocks)?;
     if restart {
         if p.book.current.spec.seed != 81
@@ -1926,6 +2046,11 @@ pub(in crate::island) fn verify_worlds(r: &mut Render, out: &wgpu::Texture) -> R
     if library::list()?.len() != 1 || p.book.current.spec.seed != 81 || !p.book.transient {
         return Err("Preview contaminated library".into());
     }
+    let beach = p.cam.eye;
+    if !p.cam.motion.foot || !walking::valid(p.cam)
+        || beach.distance(terrain::lagoon::CENTRE) > 14. {
+        return Err(format!("Trial did not reach lagoon beach at {beach:?}"));
+    }
     capture(&mut p, r, "trial")?;
     let saved = world::fingerprint(p.book.current.spec, &r.blocks);
     p.cmd(Cmd::Back)?;
@@ -1941,6 +2066,11 @@ pub(in crate::island) fn verify_worlds(r: &mut Render, out: &wgpu::Texture) -> R
         return Err("New coast does not match preview".into());
     }
     let id = p.book.current.id.clone();
+    let created = library::load(&id)?;
+    if !created.cam.motion.foot || !created.home.motion.foot
+        || created.cam.eye.distance(beach) > 0.01 || created.home.eye.distance(beach) > 0.01 {
+        return Err("Saved beach camera or home differs from preview".into());
+    }
     p.cam.goto(2);
     p.cmd(Cmd::SetHome)?;
     p.cam.goto(5);
@@ -2026,6 +2156,9 @@ pub(in crate::island) fn verify_worlds(r: &mut Render, out: &wgpu::Texture) -> R
     settle(&mut p, r)?;
     if saved != world::fingerprint(p.book.current.spec, &r.blocks) {
         return Err("Coast changed after return".into());
+    }
+    if p.cam.eye.distance(vec3(40., -33., 51.)) > 0.1 || p.book.current.home.eye.x != 52. {
+        return Err("Reopening the new world changed its saved camera or home".into());
     }
     p.persist()?;
     let mut bad = p.cam;

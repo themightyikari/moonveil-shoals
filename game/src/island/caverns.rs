@@ -181,10 +181,56 @@ pub fn spine(m: Island, k: usize, along: f32, side: f32) -> Vec3 {
         m.point(x, m.stream(x) + side, 0.)
     }
 }
+
+/// Survey the caves before grading the terrain. These coordinates come from
+/// the same parameterized aisles as the cameras and colonies. Reading terrain
+/// here would recurse while the island mesh is being built.
+pub(super) fn reservation(seed: u64, generator: u32) -> Vec<Vec3> {
+    let mut samples = Vec::new();
+    if generator < 13 {
+        return samples;
+    }
+    for m in super::atoll::islands_for(seed, generator) {
+        for k in 0..SITES.len() {
+            // Wildlife ranges 3.48 m either side of the centre. Wet visits
+            // begin slightly farther down the same channel at 3.65 m.
+            for along in [-3.65, 0., 3.65] {
+                samples.push(spine(m, k, along, 0.));
+            }
+        }
+        if m.cave != 0 {
+            let (x, z) = karst::transept(m);
+            let a = m.point(karst::axis(m, z), z, 0.);
+            let b = m.point(x, z, 0.);
+            let steps = (a.distance(b) / 3.5).ceil().max(1.) as usize;
+            for i in 0..=steps {
+                samples.push(a.lerp(b, i as f32 / steps as f32));
+            }
+        }
+    }
+    samples
+}
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::island::{atoll, world};
+    #[test]
+    fn reservations_follow_the_camera_and_animal_aisles() {
+        assert!(reservation(405, 12).is_empty());
+        for seed in [405, 693417, 2036, 81, u64::MAX] {
+            let survey = reservation(seed, 13);
+            for m in atoll::islands_for(seed, 13) {
+                for k in 0..SITES.len() {
+                    for along in [-3.48, -2., -0.68, 0., 2.28, 3.48, 3.65] {
+                        for side in [-1.97, 0., 1.97] {
+                            let p = spine(m, k, along, side);
+                            assert!(survey.iter().any(|q| p.distance(*q) < 5.), "{seed}/{} site {k}", m.id);
+                        }
+                    }
+                }
+            }
+        }
+    }
     #[test]
     fn cave_spines_follow_each_island_frame() {
         for seed in [405, 693417, 2036, 81, 9597, 1317, 47, 0, u64::MAX] {

@@ -1,4 +1,4 @@
-# Artwork in Shoals 45.2
+# Artwork in Shoals 45.4
 
 The Windows installers include the art needed for the whole game. This page covers the new artwork since 32. [Credits](CREDITS.md), [software and landscape notices](THIRD-PARTY.md) and the [reserve catalogue](game/assets/woodland/Reserve.md) cover earlier material. The software license does not relicense artwork or the optional graphics runtime.
 
@@ -6,7 +6,7 @@ The Windows installers include the art needed for the whole game. This page cove
 
 | Source | Use in Shoals | Distribution |
 | --- | --- | --- |
-| Fantasy and Gothic packs listed below | People, enemies, weapons, furniture and buildings | The supplied commercial and personal use licenses allow inclusion in games and renders. The converted meshes and six portrait maps ship with the installed game in `Shoals.dat`. No standalone downloads of the models or their textures. |
+| Fantasy and Gothic packs listed below | People, enemies, weapons, furniture and buildings | The supplied commercial and personal use licenses allow inclusion in games and renders. The converted meshes, lower-detail resident models and six portrait maps ship with the installed game in `Shoals.dat`. No standalone downloads of the models or their textures. |
 | [Avramania](https://www.avramania.com/) Free Collection | Camp, castle and household props | CC0. Some are baked into the same scenery as licensed props. |
 | [Polyy.AI 3D Zombies](https://polyyai.itch.io/3d-zombies-pack) | Ragged zombie | CC0. The converted game mesh is in the source tree. |
 | [Loafbrr Modular Wood Structures](https://loafbrr.itch.io/modular-wood-structures) | Wood planks and shingles | CC0. Four maps are in the source tree. |

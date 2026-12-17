@@ -15,26 +15,14 @@ impl Yard<'_> {
             _ => TEAK,
         };
         if t == 9 {
-            for i in -9..9 {
-                let x = (i as f32 + 0.5) * 3.2 / 18.;
-                self.post(x, 0., 0., peak - x.abs() * slope, 0.176, 0.102, PINE)
-            }
-            self.rail(-BAY, BAY, 0.048, 0., 0.096, 0.171, OAK);
-            for sign in [-1., 1.] {
-                self.rod(vec3(sign * 1.554, 0.056, 0.), Y * peak, 0.118, OAK);
-                for z in [0.076, -0.076] {
-                    self.rod(
-                        vec3(sign * 0.78, 0.069, z),
-                        vec3(0., rise * 0.82, z),
-                        0.062,
-                        ASH,
-                    )
-                }
-            }
-            self.post(0., 0., 0., peak, 0.132, 0.228, OAK);
+            self.gable(rise);
             return;
         }
-        if matches!(t, 5..=7) {
+        if t == 5 {
+            self.round_hip(rise);
+            return;
+        }
+        if matches!(t, 6..=7) {
             self.hip(t, peak, slope);
             return;
         }
@@ -46,7 +34,7 @@ impl Yard<'_> {
             }
             let at =
                 |x: f32, z: f32| vec3(sign * x - if half { 0.8 } else { 0. }, peak - x * slope, z);
-            for z in [-1.538, -0.768, 0., 0.768, 1.538] {
+            for z in [-1.538, -0.768, 0.768, 1.538] {
                 // Keep the upper edge below the shingle bed even at 45°.
                 self.stock(
                     at(0., z) - Y * 0.028,
@@ -124,6 +112,7 @@ impl Yard<'_> {
                 }
             }
         }
+        self.truss(rise, half);
         if !half {
             let cap = if t == 1 { OAK } else { f.lit(1.13) };
             for i in 0..8 {
@@ -139,8 +128,161 @@ impl Yard<'_> {
             }
         }
     }
+    // The centre pair of rafters, tie and upright form two open
+    // right triangles. The lean roof gets just the high-side post.
+    fn truss(&mut self, rise: f32, half: bool) {
+        let ridge = if half { -0.8 } else { 0. };
+        let width = if half { 0.8 } else { BAY };
+        let post = if half { -0.732 } else { 0. };
+        let top = rise + 0.032 - (post - ridge) * rise / BAY;
+        // Let the eave rails own the underside where the tie meets them.
+        self.rail(-width + 0.007, width - 0.007, 0.064, 0., 0.116, 0.147, ASH);
+        self.post(post, 0., 0.014, top, 0.132, 0.161, ASH);
+        self.inlay(
+            vec3(post, 0.145, 0.),
+            vec3(post, top - 0.063, 0.),
+            0.083,
+            if rise > 1. { 3 } else { 2 },
+        );
+        for side in [-1., 1.] {
+            if half && side < 0. {
+                continue;
+            }
+            let at = |run: f32| vec3(ridge + side * run, rise + 0.036 - run * rise / BAY, 0.);
+            self.stock(at(0.), at(1.536), Y * 0.067, Z * 0.068, 0.012, ASH);
+            self.inlay(at(0.17), at(1.285), 0.071, 2);
+            for z in [-0.074, 0.074] {
+                self.rivet(vec3(ridge + side * 1.486, 0.064, z), 0.024, PINE);
+            }
+        }
+    }
+
+    fn gable(&mut self, rise: f32) {
+        let pitch = rise / BAY;
+        // Scribe both ends of every board to the underside of the roof.
+        // The final short course disappears behind the king post.
+        let rows = if rise > 1. { 9 } else { 5 };
+        let span = |y: f32| BAY - y / pitch;
+        for i in 0..rows {
+            let lo = (rise * i as f32 / rows as f32).max(0.008);
+            let hi = (rise * (i + 1) as f32 / rows as f32).min(rise - 0.014);
+            let (l, r) = (span(lo), span(hi));
+            let d = if i % 2 == 0 { 0.041 } else { 0.037 };
+            self.prism(
+                [
+                    vec3(-l, lo, -d),
+                    vec3(l, lo, -d),
+                    vec3(r, hi, -d),
+                    vec3(-r, hi, -d),
+                ],
+                Z * (d * 2.),
+                PINE.lit(if i % 2 == 0 { 0.95 } else { 0.83 }),
+            );
+        }
+        self.rail(-BAY, BAY, 0.064, 0., 0.128, 0.188, ASH);
+        self.post(0., 0., 0.008, rise + 0.032, 0.155, 0.211, ASH);
+        self.inlay(Y * 0.155, Y * (rise - 0.086), 0.109, rows / 2);
+        for side in [-1., 1.] {
+            let chord = |x: f32| vec3(x * side, rise - 0.057 - x * pitch, 0.);
+            self.stock(
+                chord(0.),
+                chord(span(0.129)),
+                Y * 0.068,
+                Z * 0.086,
+                0.014,
+                ASH,
+            );
+            self.inlay(
+                vec3(side * 0.101, 0.064, 0.),
+                vec3(side * 1.481, 0.064, 0.),
+                0.097,
+                3,
+            );
+            // Opposite diagonals occupy separate depths at the crossing.
+            for face in [-1., 1.] {
+                for (x, y, z) in [(0.068, 0.78, 0.076), (0.745, 0.116, 0.051)] {
+                    let a = vec3(x * side, 0.105, face * z);
+                    let b = chord(y).with_z(face * z);
+                    let wide = (b - a).normalize().cross(Z) * 0.037;
+                    self.stock(a, b, wide, Z * 0.016, 0.005, OAK);
+                }
+            }
+            self.rivet(vec3(0., 0.066, side * 0.106), 0.026, PINE);
+        }
+    }
+
     fn rail_for_roof(&mut self, a: Vec3, b: Vec3, f: Finish) {
         self.stock(a, b, X * 0.072, Y * 0.069, 0.011, f)
+    }
+    // Keep the outer eave on a square 3.2 m player bay. The transition
+    // course carries a circular metal cap with the source's radial seams.
+    fn round_hip(&mut self, rise: f32) {
+        let steep = rise > 1.;
+        let (count, bearing) = super::super::borough::round_course(if steep { 519 } else { 509 });
+        let axis = |i: usize| {
+            let (s, c) = (bearing + TAU * (i % count) as f32 / count as f32).sin_cos();
+            vec3(c, 0., s)
+        };
+        let course = |i: usize, k: usize| {
+            let ray = axis(i);
+            let (r, h) = match k {
+                0 => (BAY / ray.abs().max_element(), 0.),
+                1 => (1.28, 0.153),
+                2 => (1.17, 0.201),
+                3 => (1.16, 0.272),
+                4 => (0.85, 0.398),
+                5 => (0.48, 0.655),
+                _ => (0.088, 0.964),
+            };
+            ray * r + Y * (h * rise + 0.116)
+        };
+        // Seat the raised shingle edge directly on the wall plates.
+        // The four rails meet at butt joints without sharing an end face.
+        for sign in [-1., 1.] {
+            self.slab(sign * 1.495, 0.068, 0., 0.204, 0.136, 3.194, OAK);
+            self.slab(0., 0.068, sign * 1.495, 2.786, 0.136, 0.204, OAK);
+        }
+        let metal = if steep { COPPER } else { SLATE };
+        for i in 0..count {
+            let tone = metal.lit(0.91 + self.rand() * 0.16);
+            for k in 0..6 {
+                let a = course(i, k);
+                let b = course(i + 1, k);
+                let c = course(i + 1, k + 1);
+                let d = course(i, k + 1);
+                let f = match k {
+                    0 => TEAK,
+                    2 => BRASS,
+                    _ => tone,
+                };
+                let under = Y * 0.062;
+                self.panel([b, a, d, c], f);
+                self.panel(
+                    [c - under, d - under, a - under, b - under],
+                    if k <= 2 { OAK } else { ASH },
+                );
+                if k == 0 {
+                    self.panel([a, b, b - under, a - under], OAK);
+                }
+                if k >= 3 {
+                    self.rod(a, d, 0.019, metal.lit(1.21))
+                }
+            }
+            let a = course(i, 6);
+            let b = course(i + 1, 6);
+            let top = Y * (rise + 0.181);
+            self.face([b, a, top], BRASS, X, 0.);
+            self.face([a - Y * 0.062, b - Y * 0.062, top - Y * 0.062], OAK, X, 0.);
+            if i % 2 == 0 {
+                self.rod(
+                    course(i, 0) * 0.965 - Y * 0.052,
+                    course(i, 3) - Y * 0.084,
+                    0.073,
+                    OAK,
+                );
+                self.rod(course(i, 3) - Y * 0.084, top - Y * 0.105, 0.054, OAK);
+            }
+        }
     }
     fn hip(&mut self, t: usize, peak: f32, slope: f32) {
         // Sample the distance to the ridge. The corner uses two half-lines,

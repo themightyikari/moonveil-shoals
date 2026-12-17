@@ -1,7 +1,7 @@
 // Runs on a disposable world directory through --workshop-check.
 fn blueprint_review(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Result<(), String> {
     let land = shore(p.cam).ok_or("No shore found")?;
-    let initial = p.workshop.save();
+    let clear_site = construction::save();
     let photos = !std::env::args().any(|s| s == "--no-photos");
     p.book.current.drift = false;
     p.hud = true;
@@ -44,6 +44,8 @@ fn blueprint_review(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Resul
         }
         let eye = (base + Vec3::Z * 4.7).with_y(terrain::floor(base.x, base.z + 4.7) + 1.62);
         let c = aim_from(land, eye, eye - vec3(0., 1.3, 1.));
+        construction::load(&clear_site);
+        review_bench(&mut p.workshop, c, Vec3::Z * 8.);
         p.workshop.progress.level = 2;
         match p.workshop.bp_deposit(c, 1, 0) {
             Ok(_) => {
@@ -65,11 +67,14 @@ fn blueprint_review(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Resul
     }
     let (c, base) = selected.ok_or_else(|| format!("No suitable cottage site {failures:?}"))?;
     p.workshop.bp_cancel();
+    let initial = p.workshop.save();
+    let existing = construction::len();
     // Optional playtest save. review_site requires an explicit sandbox world
     // directory. A new slot is created through the normal save API.
     if std::env::args().any(|s| s == "--blueprint-starter") {
         let w = &mut p.workshop;
         w.load(&initial);
+        w.equip_hammer(c);
         w.progress.level = 2;
         w.camp.first = true;
         w.timber = 320;
@@ -95,6 +100,7 @@ fn blueprint_review(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Resul
         library::mark_recent(&starter.id)?;
         let from_disk = library::load(&starter.id)?;
         w.load(&from_disk.settlement);
+        w.equip_hammer(from_disk.cam);
         check(
             w.plan_index == 1
                 && w.timber == 320
@@ -133,9 +139,13 @@ fn blueprint_review(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Resul
             "First press must only mark the ghost",
         )?;
         eprintln!("MARK {title} {note} {full}");
+        w.choose(0, c);
+        check(w.bp_deposit(c, index, 0).is_err() && w.timber == 1,
+            "Blueprint deposit bypassed hammer requirement")?;
+        w.equip_hammer(c);
         w.use_at(c)?;
         check(
-            w.timber == 0 && construction::len() == 0 && w.bp_active() == Some(index),
+            w.timber == 0 && construction::len() == existing && w.bp_active() == Some(index),
             "Partial payment placed a building",
         )?;
         let remaining = w.bp_bill(index);
@@ -173,7 +183,7 @@ fn blueprint_review(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Resul
         let note = p.workshop.use_at(c)?;
         let n = construction::len() + furnish::all().len();
         check(
-            n >= 6 && p.workshop.bp_active().is_none(),
+            n >= existing + 6 && p.workshop.bp_active().is_none(),
             "Final payment failed",
         )?;
         let state = p.workshop.save();
@@ -184,6 +194,7 @@ fn blueprint_review(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Resul
         )?;
         let floor = construction::replica::snapshot()
             .into_iter()
+            .skip(existing)
             .map(|v| v.1.y)
             .next()
             .unwrap_or(base.y);
@@ -272,6 +283,7 @@ fn blueprint_review(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Resul
             let target = aim_from(c, dish.p + vec3(0.72, 1.0, 0.1), dish.p);
             let start = p.workshop.timber;
             furnish::remove(dish)?;
+            p.workshop.equip_hammer(target);
             p.workshop.choose(394, target);
             p.workshop.turn = 0;
             p.workshop.use_at(target)?;
@@ -304,6 +316,7 @@ fn blueprint_review(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Resul
             p.workshop.bag.stone = 500;
             p.workshop.camp.meals[2] = 500;
             p.workshop.bag.ingots = 500;
+            p.workshop.equip_hammer(c);
             p.workshop.bp_deposit(c, before, 2)?;
             p.workshop.bp_deposit(c, before, 2)?;
             check(
@@ -346,6 +359,7 @@ fn blueprint_review(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Resul
             p.workshop.bag.stone = 500;
             p.workshop.camp.meals[2] = 500;
             p.workshop.bag.ingots = 500;
+            p.workshop.equip_hammer(c);
             p.workshop.bp_deposit(c, before, 0)?;
             p.workshop.bp_deposit(c, before, 0)?;
             let fittings = furnish::all();

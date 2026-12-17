@@ -1,7 +1,7 @@
 use super::*;
 use crate::island::borough::{plans, rotate};
 
-fn house(role: usize, turn: u8, rich: bool) -> Home {
+pub(super) fn house(role: usize, turn: u8, rich: bool) -> Home {
     let parts = plans::layout(if role == 16 { 24 } else { role }, rich, 97);
     let bed = parts
         .iter()
@@ -32,7 +32,11 @@ fn each_trade_has_its_workshop_bed_and_accessible_threshold() {
                 let h = house(role, turn, rich);
                 assert!(h.stock, "missing equipment for {}", TRADERS[role]);
                 let eye = h.door + Y * crate::island::walking::EYE;
-                let day = Clock { hour: 10., t: 11. };
+                let day = Clock {
+                    hour: 10.,
+                    t: 11.,
+                    ..Default::default()
+                };
                 assert_eq!(
                     closest(eye, std::slice::from_ref(&h), day).map(|t| t.role),
                     Some(role)
@@ -41,7 +45,11 @@ fn each_trade_has_its_workshop_bed_and_accessible_threshold() {
                 assert_eq!(worker.work, 1.);
                 let expected = h.counter + Y.cross(h.face) * 2.17;
                 assert!(worker.p.distance(expected) < 0.01);
-                let night = Clock { hour: 23., t: 11. };
+                let night = Clock {
+                    hour: 23.,
+                    t: 11.,
+                    ..Default::default()
+                };
                 assert!(closest(eye, std::slice::from_ref(&h), night).is_none());
                 let sleeper = pose(&h, night);
                 assert_eq!(sleeper.sleep, 1.);
@@ -61,12 +69,30 @@ fn a_resident_reaches_a_side_room_by_its_aisle() {
     let mut last = h.counter;
     for sec in 0..=960 {
         let hour = 22. - (960 - sec) as f32 / 3600.;
-        let actor = pose(&h, Clock { hour, t: 0. });
+        let actor = pose(
+            &h,
+            Clock {
+                hour,
+                t: 0.,
+                ..Default::default()
+            },
+        );
         assert!(actor.p.distance(last) < 0.025);
         assert!(actor.p.x.abs() < 0.01 || actor.p.z <= -1.72);
         last = actor.p;
     }
-    assert_eq!(pose(&h, Clock { hour: 22., t: 0. }).sleep, 1.);
+    assert_eq!(
+        pose(
+            &h,
+            Clock {
+                hour: 22.,
+                t: 0.,
+                ..Default::default()
+            }
+        )
+        .sleep,
+        1.
+    );
     assert!(asleep(22.) && asleep(2.));
     assert!(!asleep(6.) && !asleep(21.));
 }
@@ -81,7 +107,14 @@ fn residents_use_real_meshes_and_move_at_the_workbench() {
         for (hour, t) in [(10., 7.0), (10., 7.4), (10., 7.9), (10., 25.), (23., 7.)] {
             c.sky.hour = hour;
             c.t = t;
-            let actor = pose(&h, Clock { hour, t });
+            let actor = pose(
+                &h,
+                Clock {
+                    hour,
+                    t,
+                    ..Default::default()
+                },
+            );
             c.eye = actor.p + Y + Vec3::Z * 2.5;
             m.vtx.clear();
             m.idx.clear();
@@ -129,6 +162,7 @@ fn innkeeper_hands_follow_the_shoulder_and_remove_splayed_bind_pose() {
             && v.p[0].abs() < 0.26));
     }
     let mut rig = limbs::Rig {
+        action: Default::default(),
         id: 47,
         role: 6,
         origin: Vec3::ZERO,

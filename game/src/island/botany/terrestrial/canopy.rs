@@ -489,8 +489,11 @@ pub(super) fn sward(m: &mut Mesh, isle: atoll::Island) {
                 continue;
             }
             let (x, z) = isle.local(q);
-            let track = sample(isle, x, z).trail;
-            if track > 0.31 + crop * 0.57 || x.abs() < 1.33 {
+            let track = upland::path_wear(isle, x, z);
+            if track >= upland::GRASS_TREAD
+                || x.abs() < 1.33
+                || crate::island::garrison::sites::wild_grass_blocked(q)
+            {
                 continue;
             }
             let h = (tall

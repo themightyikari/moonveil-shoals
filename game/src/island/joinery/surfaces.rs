@@ -1,9 +1,66 @@
 use super::*;
 
 impl Yard<'_> {
+    // Bands stand proud of the post on both faces, inside the bay edge.
+    pub(super) fn bound_post(&mut self, x: f32, height: f32) {
+        self.stock(
+            vec3(x, 0.005, 0.),
+            vec3(x, height - 0.005, 0.),
+            X * 0.076,
+            Z * 0.122,
+            0.036,
+            OAK,
+        );
+        for y in [0.239, height * 0.5, height - 0.239] {
+            self.slab(x, y, 0., 0.168, 0.062, 0.261, ASH);
+            for s in [-1., 1.] {
+                self.rivet(vec3(x, y, s * 0.131), 0.016, PINE);
+            }
+        }
+    }
+
+    // A light wood inlay follows the grain along the two broad faces.
+    // Each lozenge has an open centre and four mitred ends.
+    pub(super) fn inlay(&mut self, a: Vec3, b: Vec3, depth: f32, count: usize) {
+        let along = (b - a).normalize();
+        let across = Z.cross(along);
+        let step = (b - a) / count as f32;
+        for side in [-1., 1.] {
+            for i in 0..count {
+                let p = a + step * (i as f32 + 0.5) + Z * (side * depth);
+                let diamond = |end, width| {
+                    [
+                        p + step * end,
+                        p + across * (width * side),
+                        p - step * end,
+                        p - across * (width * side),
+                    ]
+                };
+                let outer = diamond(0.495, 0.038);
+                let inner = diamond(0.292, 0.020);
+                for j in 0..4 {
+                    let k = (j + 1) % 4;
+                    self.face(
+                        [outer[j], outer[k], inner[k], inner[j]],
+                        if j % 2 == 0 { PINE } else { TEAK.lit(1.22) },
+                        along,
+                        i as f32,
+                    );
+                }
+            }
+        }
+    }
+
     pub(super) fn wall(&mut self, t: usize, h: f32) {
         self.field(t, -BAY, BAY, 0., if t < 6 { h - 0.083 } else { h });
-        if t < 6 {
+        if t == 0 {
+            for x in [-1.51, 0., 1.51] {
+                self.bound_post(x, h);
+            }
+            for y in [0.055, h - 0.055] {
+                self.rail(-BAY, BAY, y, 0., 0.110, 0.212, OAK);
+            }
+        } else if t < 6 {
             let beam = [OAK, TEAK, OAK, ASH, TEAK, ASH][t];
             for s in [-1., 1.] {
                 self.post(s * 1.521, 0., 0., h - 0.102, 0.149, 0.254, beam);
@@ -55,17 +112,52 @@ impl Yard<'_> {
         let cy = (b + top) * 0.5;
         let w = r - l;
         let h = top - b;
-        match t {
-            6..=9 => self.courses(l, r, b, top, 0.304, t),
-            2 | 5 => self.slab(
-                cx,
+        // Recess the backing at exposed end grain, but let neighbouring
+        // panels meet continuously at the sill and lintel.
+        let left = l.max(-BAY + 0.006);
+        let right = r.min(BAY - 0.006);
+        let backing = |yard: &mut Self, depth, tone| {
+            yard.slab(
+                (left + right) * 0.5,
                 cy,
                 0.,
-                w,
-                h,
-                0.125,
-                if t == 2 { PLASTER } else { MARBLE },
-            ),
+                right - left,
+                h - 0.006,
+                depth,
+                tone,
+            );
+        };
+        match t {
+            0 | 3 => {
+                // Cut each course at the jamb so the joints line up across
+                // adjacent walls, doors and windows.
+                backing(self, 0.101, ASH.lit(0.56));
+                let rows = if t == 0 { 8 } else { 15 };
+                let pitch = HIGH / rows as f32;
+                for i in 0..rows {
+                    let lo = b.max(i as f32 * pitch);
+                    let hi = top.min((i + 1) as f32 * pitch);
+                    if hi - lo < 0.010 {
+                        continue;
+                    }
+                    let y = (lo + hi) * 0.5;
+                    if t == 0 {
+                        self.stock(
+                            vec3(l, y, 0.),
+                            vec3(r, y, 0.),
+                            Y * ((hi - lo) * 0.5 - 0.002),
+                            Z * 0.093,
+                            0.038,
+                            PINE.lit(if i % 2 == 0 { 0.89 } else { 1. }),
+                        );
+                    } else {
+                        let depth = 0.145 + 0.008 * self.rand();
+                        self.rail(l, r, y, 0., hi - lo - 0.002, depth, ASH);
+                    }
+                }
+            }
+            6..=9 => self.courses(l, r, b, top, 0.304, t),
+            2 | 5 => backing(self, 0.125, if t == 2 { PLASTER } else { MARBLE }),
             4 => {
                 self.slab(cx, cy, 0., w, h, 0.066, REED);
                 let n = (h / 0.075).ceil() as usize;
@@ -89,22 +181,12 @@ impl Yard<'_> {
                 }
             }
             _ => {
-                let boards = if t == 3 {
-                    ASH
-                } else if t == 1 {
-                    TEAK
-                } else {
-                    PINE
-                };
-                let n = ((if t == 1 { w } else { h }) / 0.167).round().max(1.) as usize;
+                backing(self, 0.09, TEAK.lit(0.42));
+                let n = (w / 0.167).round().max(1.) as usize;
                 for i in 0..n {
                     let u = (i as f32 + 0.5) / n as f32;
                     let d = 0.145 + 0.008 * self.rand();
-                    if t == 1 {
-                        self.post(l + u * w, 0., b, top, w / n as f32 - 0.002, d, boards);
-                    } else {
-                        self.rail(l, r, b + u * h, 0., h / n as f32 - 0.002, d, boards)
-                    }
+                    self.post(l + u * w, 0., b, top, w / n as f32 - 0.002, d, TEAK);
                 }
             }
         }

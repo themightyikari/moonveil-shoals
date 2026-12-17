@@ -8,6 +8,7 @@ pub(in crate::island) mod brewing;
 mod angling;
 mod recovery;
 mod masonry;
+mod hammer;
 
 fn station_near(k:usize,eye:Vec3)->bool {
     borough::near(k,eye,4.6) || furnish::all().iter().any(|i|i.s.k==k && i.s.p.distance_squared(eye)<4.6*4.6)
@@ -52,6 +53,7 @@ fn blueprint(k: usize) -> usize {
     }
 }
 pub(super) fn name(k: usize) -> &'static str {
+    if k == homestead::HAMMER { return "Hammer" }
     if k>=BOOK{return ACTIONS[k-BOOK]}
     if k>=furnish::FIRST{return furnish::spec(k).name}
     if k==36 && garrison::sites::relic_active(){return "Tideglass edge";}
@@ -78,6 +80,9 @@ pub(super) fn name(k: usize) -> &'static str {
 }
 
 pub(super) fn help(k: usize) -> &'static str {
+    if k == homestead::HAMMER { return "Equip to build or dismantle. Start with a floor, then place a workbench from Camp." }
+    if k == 26 { return "Place on a full floor or pier. Build within 16 m. Stand beside it to craft." }
+    if k == 5 { return "Build with the hammer. Set a workbench on this floor to unlock nearby plans." }
     if k>=BOOK{return DESCRIPTIONS[k-BOOK]}
     if k>=furnish::FIRST{return furnish::spec(k).help}
     if k >= 80 {
@@ -149,6 +154,8 @@ pub(super) struct Workshop {
     pub(super) survey_size: u8,
     pub(super) open: bool,
     pub(super) tool: usize,
+    hammer: bool,
+    last_plan: usize,
     pub(super) turn: u8,
     pub(super) snap: u8,
     pub(super) timber: u32,
@@ -180,6 +187,8 @@ impl Default for Workshop {
             plan_index: 0, survey_size: 1,
             open: false,
             tool: 0,
+            hammer: false,
+            last_plan: 5,
             turn: 0,
             snap: 0,
             timber: START,
@@ -250,6 +259,10 @@ impl Workshop {
         self.blueprints=blueprints::Library::load(&v["blueprints"]);
         self.plan_index=self.bp_active().unwrap_or_else(||v["plan_index"].as_u64().unwrap_or(0) as usize).min(self.bp_list().len().saturating_sub(1));
         self.rebuild=true;
+        self.last_plan = v["hammer_plan"].as_u64()
+            .filter(|&k| k <= BOOK as u64 && hammer::uses_hammer(k as usize))
+            .map_or(5, |k| k as usize);
+        self.hammer = v["hammer"].as_bool().unwrap_or(false);
         self.choose(
             {
                 let k=v["selected"].as_u64().unwrap_or(0).min(CAPTURE as u64) as usize;
@@ -261,12 +274,21 @@ impl Workshop {
         );
     }
     pub(super) fn save(&self) -> Value {
-        json!({"v":16,"recovery45":self.recovery.save(),"fish_bones":self.bones,"harpoon":self.harpoon.save(),"skills44":self.skills.save(),"brew":self.brew.save(),"gems":self.gems.save(),"borough":borough::save(),"furniture42":furnish::save(),"blueprints":self.blueprints.save(),"plan_index":self.plan_index,"equipment41":self.arms.save(),"frontier":self.progress.save(),"forts":garrison::save(),"caches":garrison::sites::save(),"settlement":settlement::save(),"quarry":quarry::save(),"spiders":spider::save(),"seafaring":self.sea.save(),"stonework":self.stone.save(),"cultivation":self.garden.save(),"tides":self.tides,"reef":salvage::save(),"village":self.camp.save(),"selected":self.tool,"gardens":husbandry::save(),"camp":self.bag.encode(),"foragers":self.herd.save(),"wood":self.timber,"trees":logging::save(),"earth":dig::save(),"structures":construction::save()})
+        json!({"v":16,"hammer":self.hammer,"hammer_plan":self.last_plan,"recovery45":self.recovery.save(),"fish_bones":self.bones,"harpoon":self.harpoon.save(),"skills44":self.skills.save(),"brew":self.brew.save(),"gems":self.gems.save(),"borough":borough::save(),"furniture42":furnish::save(),"blueprints":self.blueprints.save(),"plan_index":self.plan_index,"equipment41":self.arms.save(),"frontier":self.progress.save(),"forts":garrison::save(),"caches":garrison::sites::save(),"settlement":settlement::save(),"quarry":quarry::save(),"spiders":spider::save(),"seafaring":self.sea.save(),"stonework":self.stone.save(),"cultivation":self.garden.save(),"tides":self.tides,"reef":salvage::save(),"village":self.camp.save(),"selected":self.tool,"gardens":husbandry::save(),"camp":self.bag.encode(),"foragers":self.herd.save(),"wood":self.timber,"trees":logging::save(),"earth":dig::save(),"structures":construction::save()})
     }
     pub(super) fn choose(&mut self, k: usize, c: Camera) {
+        if k == homestead::HAMMER {
+            self.equip_hammer(c);
+            return;
+        }
         self.controls.cancel();
         if k != 36 { self.controls.release(); }
         self.tool = k.min(CAPTURE);
+        if homestead::hand(self.tool) {
+            self.hammer = false;
+        } else if hammer::uses_hammer(self.tool) {
+            self.last_plan = self.tool;
+        }
         self.snap = 0;
         self.turn = 0;
         self.datum = if self.tool == 3 && c.motion.foot {
@@ -334,6 +356,7 @@ impl Workshop {
                 return Ok(msg)
             }
         }
+        if self.tool < BOOK { self.build_check(self.tool, c.eye)?; }
         if let Some(msg)=self.plan_lock(){return Err(msg.into())}
         if self.tool>=BOOK{return self.use_draft(c)}
         if self.tool>=furnish::FIRST{return self.use_furnishing(c)}
@@ -827,6 +850,7 @@ impl Workshop {
                 .into()
             }
         };
+        self.hammer_preview(c.eye);
     }
 }
 fn aim_from(mut c: Camera, eye: Vec3, target: Vec3) -> Camera {
@@ -936,6 +960,9 @@ pub(super) fn shore(c: Camera) -> Option<Camera> {
 }
 impl Pilot {
     pub(super) fn build_action(&mut self, a: Command) {
+        if matches!(a, Command::Clear) && self.desk.sheet.is_some() {
+            return;
+        }
         if self.workshop.recovery.left>0.{return}
         if self.workshop.sea.sailing() {
             self.tell("Leave the helm before using tools".into());
@@ -1068,8 +1095,12 @@ impl Pilot {
                 if matches!(self.workshop.tool,1..=3|34..=38) {
                     self.workshop.actor.swing()
                 }
+                let hammer_strike = hammer::uses_hammer(self.workshop.tool);
                 let msg = match self.workshop.use_at(self.cam) {
                     Ok(note) => {
+                        if hammer_strike {
+                            self.workshop.actor.swing();
+                        }
                         self.workshop.save_at = Some(self.clock + 1.0);
                         note
                     }
@@ -1081,6 +1112,7 @@ impl Pilot {
         }
     }
     pub(super) fn update_tools(&mut self, r: &mut Render, c: Camera, ready: bool) {
+        r.under_roof = self.cam.eye.y > -0.5 && self.workshop.camp.covered(self.cam.eye);
         if self.book.busy() {
             return;
         }
@@ -1132,7 +1164,7 @@ impl Pilot {
             work.recovery.draw(&mut work.guide,c);
             work.harpoon.draw(&mut work.guide,c);
             work.arms.draw(&mut work.guide,c);
-            work.actor.gear=work.arms.equipment(work.tool);
+            work.actor.gear=work.arms.equipment(work.held_tool());
             work.actor.set_combat(work.controls.guarding,work.controls.heavy,work.controls.attack);
             work.bag.draw(&mut work.guide, c);
             work.camp.draw(&mut work.guide, c);
@@ -1149,7 +1181,7 @@ impl Pilot {
             work.actor.set_hide(work.camp.mantle);
             work.actor.set_targeted(work.controls.lock.is_some());
             if ready && !work.sea.sailing() {
-                let held = (work.open && !choosing && !work.controls.grip.active()).then_some(work.tool);
+                let held = (work.open && !choosing && !work.controls.grip.active()).then_some(work.held_tool());
                 if let Some(tip) = work.actor.draw(
                     &mut work.guide,
                     physical,
@@ -1585,7 +1617,7 @@ impl Workshop {
         panel(ui, x - 8., y - 7., 730., 69.);
         for (i, &k) in homestead::HOT.iter().enumerate() {
             let a = x + 58. * i as f32;
-            let on = self.open && self.tool == k;
+            let on = self.open && (self.tool == k || self.held_tool() == k);
             slot(ui, a, y, 55., 55., Action::Build(Build::Tool(k)), on);
             let seed = matches!(k, 37 | 38);
             draw_item(ui, a + 28., if seed { y + 20. } else { y + 29. }, self, k);
@@ -1620,7 +1652,7 @@ impl Workshop {
             }
         } else if !hand {
             if pad { b.hint.into() } else {
-                "Tab   Plans     Enter   Place     E   Interact     R   Turn     Q   Snap     B   Stow".into()
+                "0   Hammer    Tab   Plans    Enter   Place    Middle click   Remove    R   Turn    Q   Snap    B   Stow".into()
             }
         } else if pad && self.open {
             format!("{}   Use     Left / Right   Tools     X   Interact     LB   Climb     {}   Plans     View + X   Stow",b.primary,b.plans)
@@ -1629,7 +1661,7 @@ impl Workshop {
         } else if self.open {
             "Enter   Use     E   Interact     Ctrl   Climb     Tab   Plans     B   Stow     P   Pause".into()
         } else {
-            "Tab   Plans     E   Interact     Ctrl   Climb     F1   Camera     L   Lock     P   Pause".into()
+            "0   Hammer    Tab   Plans    E   Interact    Ctrl   Climb    F1   Camera    L   Lock    P   Pause".into()
         };
         center(ui, h - 43., &hint, gold, 14.);
     }

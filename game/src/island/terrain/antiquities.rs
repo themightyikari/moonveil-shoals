@@ -889,6 +889,7 @@ mod tests {
     fn masonry(seed: u64, generator: u32) -> Field {
         let mut f = Field {
             boroughs:Vec::new(),
+            ramparts:None,
             geo: Geology::new(seed, generator, 1),
             digest: std::sync::OnceLock::new(),
             edits: std::sync::OnceLock::new(),

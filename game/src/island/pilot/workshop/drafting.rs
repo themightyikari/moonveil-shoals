@@ -54,8 +54,7 @@ impl Workshop {
             let name = format!("House {}", self.bp_list().len() + 1);
             let note = self.bp_capture(c, self.radius(), &name)?;
             self.plan_index = self.bp_list().len().saturating_sub(1);
-            self.tool = BOOK;
-            self.turn = 0;
+            self.choose(BOOK, c);
             return Ok(note);
         }
         let idx = self.bp_active().unwrap_or(self.plan_index);

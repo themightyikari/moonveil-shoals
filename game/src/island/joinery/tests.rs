@@ -102,3 +102,78 @@ fn open_doors_and_archways_leave_the_promised_centre_clear() {
         }
     }
 }
+
+// Cast a ray along the local depth axis. Ignore edge-on faces.
+fn filled(mesh: &Mesh, x: f32, y: f32) -> bool {
+    let at = vec3(x, y, 0.);
+    mesh.idx.chunks_exact(3).any(|tri| {
+        let vertex = |i: usize| Vec3::from(mesh.vtx[tri[i] as usize].p);
+        let (a, b, c) = (vertex(0), vertex(1), vertex(2));
+        let area = (b - a).cross(c - a).z;
+        area.abs() > 1e-8
+            && [(a, b), (b, c), (c, a)]
+                .into_iter()
+                .all(|(p, q)| (q - p).cross(at - p).z * area.signum() >= -1e-6)
+    })
+}
+
+#[test]
+fn pitched_roofs_have_open_trusses_and_gables_close_the_same_triangle() {
+    for (start, rise) in [(504, 0.8), (514, 1.6)] {
+        let gable = build(start + 9, 0, false);
+        for kind in [0, 1, 2, 3, 4, 8] {
+            let roof = build(start + kind, 0, false);
+            let lean = kind == 8;
+            let ridge = if lean { -0.8 } else { 0. };
+            assert!(filled(&roof, ridge + 0.04, rise * 0.5));
+            for side in [-1., 1.] {
+                if lean && side < 0. {
+                    continue;
+                }
+                for run in [0.25, 0.68, 1.1] {
+                    let x = ridge + side * run;
+                    let height = rise * (1. - run / BAY);
+                    assert!(filled(&roof, x, 0.051));
+                    assert!(filled(&roof, x, height + 0.026));
+                    assert!(!filled(&roof, x, height * 0.64));
+                    assert!(filled(&gable, side * run, height * 0.64));
+                    assert!(!filled(&gable, side * run, height + 0.065));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn windows_keep_sightlines_below_the_glazing() {
+    for (k, x) in [
+        (444, 0.32),
+        (445, 0.23),
+        (447, 0.235),
+        (450, 0.16),
+        (452, 0.17),
+    ] {
+        let window = build(k, 0, false);
+        for s in [-1., 1.] {
+            for y in [1.18, 1.32, 1.39] {
+                assert!(!filled(&window, s * x, y), "{} obstructed", spec(k).name);
+            }
+            if matches!(k, 447 | 450) {
+                assert!(filled(&window, s * x, 1.84));
+            }
+        }
+    }
+}
+
+#[test]
+fn round_caps_reach_the_wall_on_all_four_sides() {
+    for k in [509,519] {
+        let mesh=build(k,0,false);
+        for d in [Vec3::X,-Vec3::X,Vec3::Z,-Vec3::Z] {
+            assert!(mesh.vtx.iter().any(|v|{
+                let p=Vec3::from(v.p);
+                p.y.abs()<0.001 && p.dot(d)>1.46
+            }),"unseated cap {k} on {d:?}");
+        }
+    }
+}

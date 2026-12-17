@@ -582,6 +582,7 @@ impl Camera {
             hearth: hearth::lights(),
             wash: terrain::digging::wash(self.t),
             focus: [0.;4],
+            shelter: [0.; 4],
             vp: vp.to_cols_array_2d(),
             inv: vp.inverse().to_cols_array_2d(),
             eye: self.eye.extend(self.t).into(),
@@ -631,4 +632,5 @@ struct Frame {
     hearth: [[f32; 4]; 8],
     wash:[f32;4],
     focus:[f32;4],
+    shelter: [f32; 4],
 }

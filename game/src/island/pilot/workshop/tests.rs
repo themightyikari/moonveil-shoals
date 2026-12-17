@@ -9,6 +9,27 @@ impl WindowState {
         if std::env::var_os("MOONVEIL_WORLD_DIR").is_none() || !self.smoke {
             return Err("Use an isolated workshop test folder".into());
         }
+        let recall = std::env::args().any(|s| s == "--recall-check");
+        let town_start = std::env::args().any(|s| s == "--first-town");
+        if town_start {
+            let c = &self.ctrl;
+            let h = borough::player_home().ok_or("No player residence")?;
+            let bed = h.spawn + Vec3::Y * walking::EYE;
+            check(c.book.current.home.eye.distance(bed) < 1.72, "Missing home return point")?;
+            if recall {
+                // On the first run Shift+N ended at the gate and F5 saved there.
+                // A relaunch should restore that position, preserving the bed.
+                let saved = library::load(&c.book.current.id)?;
+                check(c.cam.eye.distance(saved.cam.eye) < 0.25, "Saved town location was lost")?;
+                check(c.cam.eye.distance(bed) > 1.72, "Recall reset the player to the bedroom")?;
+            } else {
+                check(c.cam.eye.distance(bed) < 1.72, "Shortcut missed the home spawn")?;
+            }
+        }
+        if recall && self.ctrl.book.current.settlement.get("hammer").is_some() {
+            check(self.ctrl.workshop.held_tool() == homestead::HAMMER,
+                "Saved hammer selection was lost on relaunch")?;
+        }
         self.check_builder()?;
         if render::fx::flags() != 4 {
             return Err(format!(
@@ -39,24 +60,11 @@ impl WindowState {
             p.key(k, true, &self.w);
             p.key(k, false, &self.w);
         };
-        if std::env::args().any(|s|s=="--first-town") {
+        if town_start {
             c.book.diagnostics=false;
             let districts=terrain::districts();
             let here=|p:Vec3|districts.iter().find(|d|d.distance(p)<0.).map(|d|d.kind);
             check(here(c.cam.eye)==Some(0)&&construction::room(c.cam.eye),"Castle arrival blocked")?;
-            if std::env::args().any(|s| s == "--recall-check") {
-                // Town travel ends at the castle entrance. Returning players
-                // should resume there rather than being sent back to the bed.
-                let saved = library::load(&c.book.current.id)?;
-                check(saved.updated > 0 && library::recent().as_ref() == Some(&saved.id),
-                      "Wrong town save on restart")?;
-                check(c.cam.eye.distance(saved.cam.eye) < 0.35,
-                      "Did not restore the last town position")?;
-                eprintln!("NATIVE TOWN RELOAD PASS restored player position");
-                return Ok(());
-            }
-            let h=borough::player_home().ok_or("No player residence")?;
-            check(c.cam.eye.distance(h.spawn+Vec3::Y*walking::EYE)<1.72,"Shortcut missed the home spawn")?;
             for town in [1,2,0]{
                 c.key(K::ShiftLeft,true,&self.w);
                 use_key(c,K::KeyN);
@@ -64,11 +72,13 @@ impl WindowState {
                 check(here(c.cam.eye)==Some(town)&&construction::room(c.cam.eye),"Town travel failed")?;
             }
             if !c.workshop.open{use_key(c,K::KeyB)}
+            use_key(c, K::Digit0);
+            check(c.workshop.held_tool() == homestead::HAMMER, "Town hammer shortcut failed")?;
             use_key(c,K::F5);
             check(library::load(&c.book.current.id)?.settlement==c.workshop.save(),"Town F5 save failed")?;
             c.book.diagnostics=true;
             eprintln!("NATIVE TOWN PASS castle arrival / town controls / save");
-        } else if std::env::args().any(|s| s == "--recall-check") {
+        } else if recall {
             check(
                 construction::len() == 2 && c.workshop.timber == START - 6,
                 "Native launch failed to reload pier and floor",
@@ -90,11 +100,24 @@ impl WindowState {
             c.build_action(Build::Tool(5));
             use_key(c, K::Enter);
             check(
+                construction::len() == 0 && c.notice.contains("hammer") && c.workshop.timber == START,
+                "Selected floor bypassed hammer requirement",
+            )?;
+            use_key(c, K::Digit0);
+            check(c.workshop.held_tool() == homestead::HAMMER && c.workshop.tool == 5,
+                "Hammer shortcut lost the selected plan")?;
+            use_key(c, K::Enter);
+            check(
                 construction::len() == 1,
                 &format!("Starting floor rejected   {}", c.notice),
             )?;
             use_key(c, K::Home);
             let dir = c.cam.dir().with_y(0.);
+            use_key(c, K::Digit3);
+            c.build_action(Build::Clear);
+            check(construction::len() == 1 && c.notice.contains("hammer"),
+                "Quick removal bypassed the hammer")?;
+            use_key(c, K::Digit0);
             let axis = if dir.x.abs() > dir.z.abs() {
                 Vec3::X * dir.x.signum()
             } else {
@@ -210,6 +233,17 @@ fn check(ok: bool, note: &str) -> Result<(), String> {
         Err(note.into())
     }
 }
+// Remote scenario fixtures use the same floor and workbench records as
+// blueprint construction. Keep both clear of the subject under review.
+fn review_bench(w: &mut Workshop, cam: Camera, delta: Vec3) {
+    let p = (cam.eye + delta).with_y((cam.eye.y - walking::EYE).max(0.68));
+    let mut bench = construction::replica::Batch::default();
+    bench.push(1, p, 0, Vec3::ZERO);
+    bench.push(22, p, 0, Vec3::ZERO);
+    bench.commit();
+    w.equip_hammer(cam);
+    w.rebuild = true;
+}
 fn camp(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture, start: Camera) -> Result<(), String> {
     let prior = p.workshop.save();
     let logs = p.workshop.timber;
@@ -262,6 +296,11 @@ fn camp(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture, start: Camera) -> Re
                     continue;
                 }
                 p.cam = c;
+                if kind == 40 {
+                    review_bench(&mut p.workshop, c, off * 10.);
+                } else {
+                    p.workshop.equip_hammer(c);
+                }
                 p.workshop.choose(kind, c);
                 if p.workshop.use_at(c).is_ok() {
                     ok = true;
@@ -583,6 +622,7 @@ fn check_site(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Result<(), 
     p.workshop.open = true;
 
     // Start with a real, accessible standing position on each generated coast.
+    p.workshop.equip_hammer(start);
     let mut placed = None;
     let mut last = String::new();
     let previous = construction::save();
@@ -634,6 +674,16 @@ fn check_site(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Result<(), 
                     continue;
                 }
                 let side = front.cross(Vec3::Y);
+                // Build a workbench from the harvested logs, then take it
+                // back down to leave the full length clear for walking.
+                let bench = center + front * 6.4;
+                let at = eye + front * 3.2;
+                p.workshop.choose(26, view);
+                p.workshop.use_at(aim_from(c, at, bench))?;
+                check(
+                    construction::bench_distance(eye, 16.).is_some_and(|d| d <= 6.5),
+                    "Newly placed workbench missing from player range",
+                )?;
                 for (item, facing) in [(7, front), (6, -front), (6, side), (6, -side), (8, front)] {
                     let aim = aim_from(c, eye, center + facing);
                     p.workshop.choose(item, aim);
@@ -646,6 +696,8 @@ fn check_site(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Result<(), 
                 if !ok {
                     continue;
                 }
+                p.workshop.choose(9, view);
+                p.workshop.use_at(aim_from(c, at, bench + Vec3::Y * 0.8))?;
                 let mut step = aim_from(c, eye, eye + front);
                 let mut vel = Vec3::ZERO;
                 for _ in 0..64 {
@@ -706,6 +758,7 @@ fn check_site(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Result<(), 
         center + front * 3.2 + Vec3::Y * walking::EYE,
         center + front * 6.4,
     );
+    p.workshop.equip_hammer(p.cam);
     p.workshop.choose(26, p.cam);
     p.workshop.use_at(p.cam)?;
     p.cam = aim_from(
@@ -733,6 +786,9 @@ fn check_site(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Result<(), 
     // Fit the harbour side of the pier after the walk-through.
     p.workshop.open = true;
     let eye = center + front * 3.2 + Vec3::Y * walking::EYE;
+    // Work on the rails and chest from a bench inside the shelter.
+    p.workshop.choose(26, p.cam);
+    p.workshop.use_at(aim_from(step, eye, center))?;
     for s in [-1., 1.] {
         p.cam = aim_from(step, eye, center + front * 3.2 + side * s);
         p.workshop.choose(12, p.cam);
@@ -742,6 +798,8 @@ fn check_site(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Result<(), 
     p.workshop.choose(25, p.cam);
     p.workshop.turn = if side.x.abs() > 0.5 { 1 } else { 0 };
     p.workshop.use_at(p.cam)?;
+    p.workshop.choose(9, p.cam);
+    p.workshop.use_at(aim_from(step, eye, center + Vec3::Y * 0.8))?;
     p.workshop.open = false;
     for j in 0..48 {
         let eye = center + front * (j as f32 * 0.125) + Vec3::Y * walking::EYE;
@@ -855,6 +913,7 @@ fn camp_life(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Result<(), S
     p.camera_mode();
     shot(p, r, out, "21-first", false)?;
     p.camera_mode();
+    review_bench(&mut p.workshop, p.cam, Vec3::X * 10.);
     p.workshop.choose(53, p.cam);
     p.workshop.timber = 0;
     p.expiry = 0.;
@@ -898,6 +957,7 @@ fn camp_life(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Result<(), S
     }
     p.workshop.open = false;
     shot(p, r, out, "25-spit", false)?;
+    p.workshop.equip_hammer(p.cam);
     p.workshop.choose(55, p.cam);
     p.workshop.use_at(p.cam)?;
     p.write_current_world()?;
@@ -1033,6 +1093,7 @@ fn bank_check(
     let side = front.cross(Vec3::Y);
     let dock = center + front * 6.4;
     let eye = dock + Vec3::Y * walking::EYE;
+    review_bench(&mut p.workshop, c, side * 10.);
     p.workshop.timber = 60;
     p.workshop.open = true;
     // A real headland may block any one direction. Try an L-shaped
@@ -1087,6 +1148,12 @@ fn bank_check(
     p.sheet(None);
     p.workshop.load(&placed);
     p.workshop.open = true;
+    // This temporary joinery scenario uses a roof valley from Bench III.
+    // An ordinary nearby bench still requires the existing unlock.
+    p.workshop.choose(118, c);
+    check(p.workshop.use_at(c).is_err_and(|e| e.contains("bench III")),
+        "Nearby workbench bypassed the roof unlock")?;
+    p.workshop.progress.level = 2;
     let dock = center + front * 3.2;
     let eye = dock + Vec3::Y * walking::EYE;
     for (k, point) in [
@@ -1112,7 +1179,7 @@ fn bank_check(
     let stage = p.workshop.save();
     p.workshop.load(&stage);
     check(
-        stage == p.workshop.save() && construction::len() == 13,
+        stage == p.workshop.save() && construction::len() == 15,
         "Failed to restore Stage 2 bays",
     )?;
     check(

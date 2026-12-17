@@ -154,11 +154,43 @@ pub(super) struct TreePose {
 }
 #[derive(Clone, Copy)]
 pub(super) struct Blade {
+    on_road: bool,
     pub p: Vec3,
     pub n: Vec3,
     pub salt: f32,
     pub form: usize,
     pub angle: f32,
+}
+// Only called when scattering a new planting or restoring a save. The
+// courtyard list is built once per patch, never once per blade or frame.
+fn sowing_mask(at: Vec3) -> impl Fn(Vec3) -> bool {
+    use super::{atoll, borough, garrison::sites, upland};
+    let spec = world::active();
+    let district = (spec.generator >= 13)
+        .then(|| {
+            terrain::districts()
+                .into_iter()
+                .find(|d| d.distance(at) < 1.)
+        })
+        .flatten();
+    let plots = district
+        .map(|_| borough::grass_reservations())
+        .unwrap_or_default();
+    move |p| {
+        if district.is_some_and(|d| d.distance(p) < 0.) {
+            // Mature sown blades reach farther than the village grass.
+            if sites::paved(p, &plots, 0.48) || sites::trail_wear(p) >= sites::GRASS_WEAR_LIMIT {
+                return true;
+            }
+        } else if sites::wild_grass_blocked(p) {
+            return true;
+        }
+        spec.generator >= 10
+            && atoll::near(spec.seed, p.x, p.z).is_some_and(|isle| {
+                let (u, v) = isle.local(p);
+                upland::path_wear(isle, u, v) >= upland::GRASS_TREAD
+            })
+    }
 }
 struct Planting {
     at: Vec3,
@@ -175,6 +207,7 @@ impl Planting {
     fn new(at: Vec3, tree: bool, age: f32, hits: u8, key: u64) -> Self {
         let mut blades = Vec::new();
         if !tree {
+            let on_road = sowing_mask(at);
             for i in 0..GRASS_TUFTS {
                 let k = world::mix(key ^ i as u64);
                 let a = shade(key) * 6.2831855 + i as f32 * 2.3999631;
@@ -185,6 +218,7 @@ impl Planting {
                     continue;
                 }
                 blades.push(Blade {
+                    on_road: on_road(p),
                     p,
                     n,
                     salt: shade(k ^ 1),
@@ -459,7 +493,9 @@ pub(super) fn grass(mut draw: impl FnMut(&Blade, f32)) {
         if p.tree {
             continue;
         }
-        for b in &p.blades {
+        // Keep old crops recoverable with the brush even when a road
+        // covers their entire patch.
+        for b in p.blades.iter().filter(|b| !b.on_road) {
             let scale = 0.23 + 0.77 * (p.age / GRASS_TIME).clamp(0., 1.);
             draw(b, scale * (0.37 + 0.32 * b.salt));
         }
@@ -527,7 +563,10 @@ pub(super) fn plant(p: Vec3, tree: bool) -> Result<(), &'static str> {
         s.harvest as u64,
     );
     let planting = Planting::new(at, tree, 0., 0, seed);
-    if !tree && planting.blades.len() < 5 {
+    if !tree && planting.blades.first().is_some_and(|b| b.on_road) {
+        return Err("Sow off the road on open soil");
+    }
+    if !tree && planting.blades.iter().filter(|b| !b.on_road).count() < 5 {
         return Err("Find a wider patch of soil");
     }
     s.plants.push(planting);

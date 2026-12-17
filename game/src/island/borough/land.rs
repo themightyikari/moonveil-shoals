@@ -1,13 +1,33 @@
 use super::*;
+const COURT_BASE: usize = 300;
+const SMALL_COURT_BASE: usize = 320;
+// The island's timber and stone traditions recur through adjacent districts.
+// The municipal centre, port and crofts use different combinations.
+pub(super) fn tradition(seed: u64, kind: usize) -> usize {
+    ((world::mix(seed ^ 0x524f_4f46) & 3) as usize + kind) & 3
+}
 fn lot(d: terrain::District, seed: u64, index: usize, role: usize, x: f32, z: f32, r: u8) -> Lot {
     let id = world::key(seed, 0x544f574e, d.kind as i32, index as i32, role as u64);
     // Port Saffron's former oracle becomes the jeweller. Keep its original
     // address key so purchases, pending orders and bed ownership still resolve.
     let role = if d.kind == 1 && role == 8 { 24 } else { role };
-    let mut parts = if matches!(role, 21..=23) {
-        plans::square(d.kind, index - 100, id)
+    let style = tradition(seed, d.kind);
+    let mut parts = if role == 21 && index >= COURT_BASE {
+        let compact = index >= SMALL_COURT_BASE;
+        let base = if compact {
+            SMALL_COURT_BASE
+        } else {
+            COURT_BASE
+        };
+        plans::court(index - base, id, style, compact)
+    } else if role == 23 && d.kind == 0 {
+        plans::farmyard(index == 101, id)
+    } else if role == 23 && d.kind == 1 {
+        plans::plaza(2, if index % 2 == 0 { 0 } else { 3 }, id, style)
+    } else if matches!(role, 21..=23) {
+        plans::plaza(d.kind, index - 100, id, style)
     } else {
-        plans::layout(role, d.kind != 2, id)
+        plans::house_plan(role, d.kind != 2, id, style)
     };
     let turn = (d.turn + r) % 4;
     let anchor = d.p + rotate(vec3(x, 0.157, z), d.turn);
@@ -31,11 +51,16 @@ fn shuffle(v: &mut [usize], mut k: u64) {
         v.swap(i, k as usize % (i + 1));
     }
 }
-fn offset(key: u64, index: usize) -> f32 {
+pub(super) fn offset(key: u64, index: usize) -> f32 {
     (world::mix(key ^ index as u64) % 201) as f32 * 0.01 - 1.
 }
 pub(super) fn lots(seed: u64) -> Vec<Lot> {
-    let mut out = layout(seed, &terrain::districts());
+    let ds = terrain::districts();
+    let mut out = if world::active().generator >= 13 {
+        district_lots(seed, &ds)
+    } else {
+        layout(seed, &ds)
+    };
     for l in &mut out {
         for a in &mut l.parts {
             if matches!(a.k, 151..=162) && a.p.y - l.anchor.y < 0.05 {
@@ -46,9 +71,55 @@ pub(super) fn lots(seed: u64) -> Vec<Lot> {
     out
 }
 
+pub(super) fn district_lots(seed: u64, districts: &[terrain::District]) -> Vec<Lot> {
+    let fort = if world::active().generator >= 14 && districts.iter().any(|d| d.kind == 0) {
+        terrain::fort_survey(seed)
+    } else {
+        None
+    };
+    let mut out = vec![];
+    let mut courts = vec![];
+    for &d in districts {
+        let mut extra = 100;
+        let town = streets::plan(seed, d.kind);
+        for (j, &(role, p, turn)) in town.sites.iter().enumerate() {
+            if j >= town.court_start {
+                let base = if j >= town.compact_start {
+                    SMALL_COURT_BASE
+                } else {
+                    COURT_BASE
+                };
+                let number = base + (j - town.court_start);
+                courts.push(lot(d, seed, number, role, p.x, p.y, turn));
+                continue;
+            }
+            let number = if matches!(role, 21..=23) {
+                extra += 1;
+                extra - 1
+            } else if role == PLAYER {
+                200
+            } else {
+                j
+            };
+            let mut b = lot(d, seed, number, role, p.x, p.y, turn);
+            if role == 20 && d.kind == 0 && turn != 0 {
+                if let Some(survey) = &fort {
+                    curtain::fit(&mut b, d, seed, survey, p, turn);
+                }
+            }
+            out.push(b);
+        }
+    }
+    // Keep the original lot order across district boundaries as well.
+    out.extend(courts);
+    out
+}
+
+// Generation 12 lot numbers and positions belong to existing saves.
 pub(super) fn layout(seed: u64, districts: &[terrain::District]) -> Vec<Lot> {
     let mut out = vec![];
     for &d in districts {
+        let style = tradition(seed, d.kind);
         let mut j = 0;
         let mut place = |role, x, z, t| {
             out.push(lot(d, seed, j, role, x, z, t));
@@ -93,6 +164,18 @@ pub(super) fn layout(seed: u64, districts: &[terrain::District]) -> Vec<Lot> {
                     if i == 11 && markets[3] == 16 {
                         z = 8.35;
                     }
+                    // The keep and public market remain accessible from the axial road.
+                    // Pick which cross streets the corner shops address. The return
+                    // beside the player house stays fixed on every island.
+                    t = match (style, i) {
+                        (1, 0 | 3) => 0,
+                        (1, 4 | 5) | (3, 6) => 0,
+                        (2, 4 | 8 | 9) | (3, 12) => 1,
+                        (2, 6 | 10) | (3, 14) => 3,
+                        (0 | 2, 12 | 15) => 2,
+                        (3, 5 | 10) => 2,
+                        _ => t,
+                    };
                     let shift = if i % 4 == 3 { 0.09 } else { 0.32 };
                     place(
                         role,
@@ -118,7 +201,7 @@ pub(super) fn layout(seed: u64, districts: &[terrain::District]) -> Vec<Lot> {
                 let mut merchants = [0, 1, 2, 3, 6, 7, 8, 11];
                 shuffle(&mut merchants, key);
                 for (i, role) in merchants.into_iter().enumerate() {
-                    let (x, z, t) = [
+                    let (mut x, mut z, mut t) = [
                         (-12.95, -13.15, 1),
                         (-0.66, -11.10, 0),
                         (12.72, -12.22, 0),
@@ -128,6 +211,24 @@ pub(super) fn layout(seed: u64, districts: &[terrain::District]) -> Vec<Lot> {
                         (-13.32, 11.98, 2),
                         (-11.65, -0.48, 1),
                     ][i];
+                    // Corners turn in pairs. A broad quay, a deep northern loggia
+                    // or a narrow southern street leaves the fish counter lane open.
+                    if i % 2 == 0 {
+                        t = match style {
+                            0 => [0, 0, 2, 2],
+                            1 => [1, 3, 3, 1],
+                            2 => [0, 3, 2, 1],
+                            _ => [1, 0, 3, 2],
+                        }[i / 2];
+                    }
+                    match (style, i) {
+                        (0, 0..=2) => z = -13.65,
+                        (1, 6 | 7 | 0) => x = -13.55,
+                        (2, 4..=6) => z = 13.51,
+                        (3, 1) => z = -12.36,
+                        (3, 3) => x = 13.65,
+                        _ => (),
+                    }
                     place(
                         role,
                         x + offset(key, i) * 0.44,
@@ -143,13 +244,35 @@ pub(super) fn layout(seed: u64, districts: &[terrain::District]) -> Vec<Lot> {
                     let row = i / 2;
                     let hand = if i % 2 == 0 { -1. } else { 1. };
                     let setback = ((world::mix(key ^ i as u64) >> 6) % 21) as f32 / 10.;
+                    // Divide the lane into a green, facing yards or staggered
+                    // crofts. Keep the verge clear and keep opposite doors linked.
+                    let west = i % 2 == 0;
+                    let mut margin = match style {
+                        0 => [11.65, 9.40, 9.40, 11.65][row],
+                        1 => [9.40, 11.72, 11.72, 9.40][row],
+                        2 => {
+                            if (row < 2) == west {
+                                9.52
+                            } else {
+                                11.55
+                            }
+                        }
+                        _ => {
+                            if (row % 2 == 0) == west {
+                                11.36
+                            } else {
+                                9.60
+                            }
+                        }
+                    };
+                    margin += (setback - 1.) * 0.37;
                     place(
                         role,
-                        hand * (9.67 + 1.1 * setback),
+                        hand * margin,
                         [-15.96, -5.10, 5.10, 15.96][row] + offset(key, i + 8) * 0.18,
-                        if i == 0 {
+                        if row == 0 && (i == 0 || style == 1) {
                             0
-                        } else if i == 7 {
+                        } else if row == 3 && (i == 7 || style == 2) {
                             2
                         } else if hand < 0. {
                             1

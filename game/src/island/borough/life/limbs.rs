@@ -8,49 +8,23 @@ const MAT: f32 = 113.;
 const X: Vec3 = Vec3::X;
 const Z: Vec3 = Vec3::Z;
 
-pub(super) fn tuck(id: usize, p: &mut Vec3, size: Vec3, col: &mut Vec3) {
-    let q = *p / size;
-    let x = q.x.abs();
-    let y = q.y;
-    let sleeve = match id {
-        47 => {
-            y > 0.414
-                && y < 0.57
-                && x > 0.174
-                && q.z > 0.115
-                && (x > 0.298 || col.x > 0.34 && col.x > 1.68 * col.y)
-        }
-        48 => {
-            y > 0.35
-                && y < 0.51
-                && x > 0.18
-                && q.z > 0.10
-                && (x > 0.264 || col.x > 0.31 && col.x > 1.86 * col.y)
-        }
-        49 => y > 0.406 && y < 0.541 && x > 0.16 && q.z > 0.415,
-        // These three models have existing sleeves. Taper them into the new
-        // shoulder instead of moving a static hand along with the elbow.
-        18 | 20 => {
-            y > 0.393
-                && y < 0.685
-                && x > 0.189
-                && (q.z > 0.154 && y > 0.409 || x > 0.311 || y > 0.514 && x > 0.201)
-        }
-        19 => y > 0.412 && y < 0.679 && (x > 0.37 || x > 0.22 && y > 0.485),
-        _ => false,
-    };
-    if sleeve {
-        let target = vec3(
-            q.x.signum() * 0.106,
-            q.y,
-            if id == 49 { 0.34 } else { -0.045 },
-        );
-        *p = target * size;
-        *col *= 0.37;
-    }
+#[derive(Clone, Copy)]
+pub(super) struct Grip {
+    pub at: Vec3,
+    pub fingers: Vec3,
+    pub palm: Vec3,
+    pub curl: f32,
+}
+
+#[derive(Default)]
+pub(super) struct Action {
+    pub hips: Vec3,
+    pub trade: f32,
+    pub grips: Option<[Grip; 2]>,
 }
 
 pub(super) struct Rig {
+    pub action: Action,
     pub id: usize,
     pub role: usize,
     pub origin: Vec3,
@@ -129,11 +103,13 @@ impl Rig {
         let r = full * s;
         let leather = vec3(0.31, 0.185, 0.119);
         let brass = vec3(0.73, 0.501, 0.248);
-        let fabric = shirt.lerp(self.cloth, if self.id == 49 { 0.54 } else { 0.35 });
+        let fabric = shirt.lerp(self.cloth, if self.id == 49 { 0.39 } else { 0.21 });
         let glove = matches!(self.role, 2 | 5 | 9 | 13 | 14 | 15);
         let skin = if glove { leather * 1.36 } else { natural };
         let hip = Y * (h * 0.47);
-        let shoulder = hip + self.lean * (vec3(side * x, h * y + self.breath, z) - hip);
+        let shoulder = self.action.hips
+            + hip
+            + self.lean * (vec3(side * x, h * y + self.breath * (1. - self.sleep), z) - hip);
         let stride = self.stride * side;
         let idle = self.idle * side;
         let work = self.work;
@@ -143,7 +119,7 @@ impl Rig {
             + vec3(
                 side * if self.id == 48 { 0.15 } else { 0.11 },
                 -0.513 + idle * 0.013,
-                0.142 + idle * 0.019 - stride * 0.18,
+                0.105 + idle * 0.019 - stride * 0.256,
             ) * s;
         let welcome = self.greeting;
         let gesture = if side > 0. {
@@ -154,32 +130,43 @@ impl Rig {
         goal = goal.lerp(gesture, welcome);
         let w = self.stroke;
         let request = match self.role {
-            1 | 3 if side > 0. => vec3(
+            1 if side > 0. => vec3(
                 0.059 + 0.059 * idle,
                 shoulder.y - 0.123 + w * 0.061,
                 0.282 + 0.079 * w,
             ),
-            1 | 3 => vec3(-0.143, shoulder.y - 0.301, 0.345),
-            4 | 9 if side > 0. => vec3(
+            1 => vec3(-0.143, shoulder.y - 0.301, 0.345),
+            3 if side > 0. => vec3(0.249 - 0.11 * w, shoulder.y - 0.161 + w * 0.123, 0.307),
+            3 => vec3(-0.188, shoulder.y - 0.329, 0.328),
+            4 if side > 0. => vec3(
                 0.113 + 0.103 * w,
                 shoulder.y - 0.242 - w * 0.073,
                 0.31 + idle * 0.063,
             ),
-            4 | 9 => vec3(-0.139, shoulder.y - 0.214 + w * 0.05, 0.271),
-            5 | 14 | 15 if side > 0. => vec3(0.209, shoulder.y - 0.183 + w * 0.161, 0.298),
-            5 | 14 | 15 => vec3(-0.229, shoulder.y - 0.268 + 0.079 * w, 0.301),
+            4 => vec3(-0.139, shoulder.y - 0.214 + w * 0.05, 0.271),
+            5 if side > 0. => vec3(0.045 + 0.244 * w, shoulder.y - 0.183 + w * 0.161, 0.298),
+            5 => vec3(-0.229, shoulder.y - 0.268 + 0.079 * w, 0.301),
+            9 => vec3(
+                side * (0.119 + 0.127 * w),
+                shoulder.y - 0.244 + side * idle * 0.055,
+                0.342,
+            ),
+            14 if side > 0. => vec3(0.142 - w * 0.081, shoulder.y - 0.322 + w * 0.097, 0.329),
+            14 => vec3(-0.136, shoulder.y - 0.096 + 0.057 * idle, 0.345),
+            15 if side > 0. => vec3(0.097 + w * 0.184, shoulder.y - 0.128, 0.307),
+            15 => vec3(-0.184, shoulder.y - 0.189, 0.31),
             8 => vec3(
                 side * (0.173 + 0.051 * w),
                 shoulder.y - 0.179 + idle * 0.067,
                 0.312 + 0.074 * w,
             ),
-            0 | 10..=13 if side > 0. => vec3(
+            11 | 12 if side > 0. => vec3(0.219, shoulder.y - 0.258 + 0.129 * w, 0.303),
+            0 | 10 | 13 if side > 0. => vec3(
                 0.008 + 0.122 * w,
                 shoulder.y - 0.198 + 0.019 * idle,
                 0.301 + 0.06 * idle,
             ),
             0 | 10..=13 => vec3(-0.129, shoulder.y - 0.279, 0.305),
-            2 if side > 0. => vec3(0.28, shoulder.y - 0.028 - w * 0.34, 0.32 + w * 0.13),
             16 if side > 0. => vec3(0.184, shoulder.y - 0.12 - w * 0.12, 0.31 + w * 0.055),
             16 => vec3(-0.133, shoulder.y - 0.22, 0.333),
             6 => vec3(side * 0.226, 0.997 + 0.044 * w, 0.396 + w * 0.117),
@@ -190,9 +177,15 @@ impl Rig {
                 0.335 + 0.094 * w,
             ),
         };
-        goal = goal.lerp(request, work);
+        // Tools and the exchanged parcel specify a point on the palm.
+        // Solve back to the wrist before bending the elbow so both hands
+        // can touch the same prop even on bodies of different heights.
+        let target = self.action.grips.map(|g| g[usize::from(side > 0.)]);
+        let engage = work.max(self.action.trade);
+        let request = target.map_or(request, |g| g.at - (g.fingers * 0.052 + g.palm * 0.034) * r);
+        goal = goal.lerp(request, engage);
         goal = goal.lerp(
-            vec3(side * 0.113, shoulder.y - 0.339 * s, 0.159 * s),
+            vec3(side * 0.113, shoulder.y - 0.339 * s, 0.215 * s),
             self.sleep,
         );
         let upper = 0.295 * s;
@@ -210,6 +203,24 @@ impl Rig {
         let v = (wrist - elbow).normalize_or(Z);
         let steps = if self.near { 17 } else { 7 };
         let mut art = Art { m, fine: self.near };
+        // Fill the fixed sleeve opening even as the arm swings away from
+        // the chest. Keep the leaves on the warden's pauldrons exposed.
+        let (lift, width, rise, depth) = match self.id {
+            18 => (0.006, 0.058, 0.081, 0.083),
+            19 => (0.001, 0.048, 0.056, 0.057),
+            20 => (0.003, 0.067, 0.083, 0.083),
+            47 => (0.001, 0.052, 0.061, 0.060),
+            48 => (0.020, 0.061, 0.095, 0.095),
+            _ => (-0.011, 0.052, 0.050, 0.061),
+        };
+        let cap_start = art.m.vtx.len();
+        let centre = shoulder + self.lean * Y * (lift * h);
+        art.bead(centre, Y, rise * h, width * h, fabric, MAT);
+        let shape = vec3(1., 1., depth / width);
+        for v in &mut art.m.vtx[cap_start..] {
+            v.p = (centre + self.lean * ((Vec3::from(v.p) - centre) * shape)).into();
+            v.n = (self.lean * (Vec3::from(v.n) / shape).normalize_or(Y)).into();
+        }
         // A gathered shirt sleeve with a rolled cuff, a taper from elbow
         // to wrist and a fitted leather guard or a narrow woven wristband.
         art.lathe(
@@ -315,14 +326,18 @@ impl Rig {
                 MAT,
             );
         }
-        let open = (welcome * if side > 0. { 1. } else { 0.22 }) * (1. - work) * (1. - self.sleep);
-        let axis = v
+        let open =
+            (welcome * if side > 0. { 1. } else { 0.22 }) * (1. - engage) * (1. - self.sleep);
+        let mut axis = v
             .lerp(Z, open * 0.56)
-            .lerp(-Y, 0.38 * (1. - open) * (1. - work))
+            .lerp(-Y, 0.38 * (1. - open) * (1. - engage))
             .normalize_or(v);
         let inward = -X * side;
-        let grip = if self.role == 6 { -Y } else { -X * side };
-        let want = inward.lerp(Y, open).lerp(grip, work).lerp(-Z, self.sleep);
+        let mut want = inward.lerp(Y, open).lerp(-Z, self.sleep);
+        if let Some(g) = target {
+            axis = axis.lerp(g.fingers, engage).normalize_or(g.fingers);
+            want = want.lerp(g.palm, engage);
+        }
         let across = want.cross(axis).normalize_or(Z * side);
         let palm_up = axis.cross(across).normalize_or(inward);
         let palm = wrist + axis * (0.052 * r);
@@ -355,7 +370,7 @@ impl Rig {
                 .into();
         }
         if self.near {
-            let hold = if self.role != 8 { work } else { 0. };
+            let hold = target.map_or(if self.role != 8 { work } else { 0. }, |g| g.curl * engage);
             for i in 0..4 {
                 let t = 1.5 - i as f32;
                 let spread = 0.024 + 0.089 * open;
@@ -388,18 +403,21 @@ impl Rig {
                 skin,
             );
         }
-        let to_world = |p: Vec3| {
-            self.origin
-                + self.frame
-                    * vec3(
-                        p.x,
-                        p.y * (1. + self.sleep * (1.54 / h - 1.)),
-                        p.z * (1. - self.sleep * 0.59),
-                    )
-        };
+        // Use the same mattress compression and breathing as the chest.
+        let scale = vec3(
+            1. - self.sleep * 0.19,
+            1. + self.sleep * (1.54 / h - 1.),
+            1. - self.sleep * 0.6,
+        );
+        let to_world =
+            |p: Vec3| self.origin + self.frame * (p * scale + Z * self.breath * self.sleep);
         for vertex in &mut art.m.vtx[start..] {
             vertex.p = to_world(Vec3::from(vertex.p)).into();
-            vertex.n = (self.frame * Vec3::from(vertex.n)).into();
+            let mut n = Vec3::from(vertex.n);
+            if self.sleep > 0. {
+                n = (n / scale).normalize_or(Y);
+            }
+            vertex.n = (self.frame * n).into();
         }
         to_world(palm + palm_up * 0.034 * r)
     }

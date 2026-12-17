@@ -452,8 +452,9 @@ pub(super) fn populate(m: &mut Mesh, isle: atoll::Island) {
             if (p.y - root.y).abs() > 1.42 {
                 continue;
             }
-            let lane = sample(isle, x, z).trail;
-            if lane > 0.61 {
+            let lane = upland::path_wear(isle, x, z);
+            if lane >= upland::GRASS_TREAD || crate::island::garrison::sites::wild_grass_blocked(p)
+            {
                 continue;
             }
             let h = g.range(0.72, 1.27)
@@ -462,11 +463,11 @@ pub(super) fn populate(m: &mut Mesh, isle: atoll::Island) {
                 * (1. - lane * 0.89);
             let tint = hue * g.range(0.84, 1.20);
             let foot = p - Y * 0.036;
-            if lane > 0.33 || !g.chance(crate::island::bloom_patch(p, n.y, isle.seed)) {
+            if lane > 0.18 || !g.chance(crate::island::bloom_patch(p, n.y, isle.seed)) {
                 rye(
                     m,
                     foot,
-                    h * if lane > 0.33 { 0.24 } else { 0.42 },
+                    h * if lane > 0.18 { 0.24 } else { 0.42 },
                     wind,
                     tint,
                     false,

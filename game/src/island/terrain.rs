@@ -34,10 +34,16 @@ struct Point {
     mat: f32,
     ao: f32,
 }
+pub(super) mod lagoon;
+mod ramparts;
+pub(super) use ramparts::{fort_survey, FortSurvey};
+#[cfg(test)]
+pub(super) use ramparts::test_fort_survey;
 mod townsites;
 pub(super) use townsites::{districts,District};
 struct Field {
     boroughs:Vec<District>,
+    ramparts: Option<Arc<ramparts::Apron>>,
     v: Vec<Point>,
     t: Vec<[u32; 3]>,
     bins: Vec<Vec<u32>>,
@@ -391,7 +397,12 @@ fn shelf_vertex(mesh: &mut Mesh, geo: &Field, i: usize, v: &Point) -> u32 {
         }
     }
     if i < geo.shelf_vertices && geo.geo.generator >= 11 {
-        if let Some(beach) = geo.littoral.sample(v.p, v.n.y) {
+        if let Some(mut beach) = geo.littoral.sample(v.p, v.n.y) {
+            // The shore shader mixes a separate gravel map over the base
+            // material. Keep the sheltered sand fine even on volcanic seeds.
+            if geo.geo.generator >= 13 && lagoon::beach(v.p) {
+                beach.shingle = beach.shingle.min(0.10);
+            }
             beach.apply(&mut mesh.vtx[id as usize].motion);
         }
     }
@@ -933,6 +944,7 @@ fn ground(geo: &Geology, x: f32, z: f32) -> f32 {
     } else {
         h
     };
+    let h = if geo.generator >= 13 { lagoon::shelf(geo.seed, x, z, h) } else { h };
     let t = ramp(42., 80., x);
     let zc = 51. + 1.15 * ((x - 39.) * 0.17).sin() * t;
     let q = x.clamp(39., 91.);
@@ -973,6 +985,8 @@ pub fn preview(seed: u64, generator: u32, relief: u32, x: f32, z: f32) -> f32 {
         geo: Geology,
         sites: Arc<[super::temples::Site]>,
         districts: Vec<District>,
+        ramparts: Option<Arc<ramparts::Apron>>,
+        protected: Vec<Vec3>,
     }
     thread_local! {
         static LAST:std::cell::RefCell<Option<Chart>>=const {std::cell::RefCell::new(None)};
@@ -986,31 +1000,37 @@ pub fn preview(seed: u64, generator: u32, relief: u32, x: f32, z: f32) -> f32 {
             let installed = WORLD.try_read().ok().and_then(|guard| {
                 let f = guard.as_ref()?;
                 ((f.geo.seed, f.geo.generator, f.geo.relief) == (seed, generator, relief))
-                    .then(||(f.necropolis.clone(),f.boroughs.clone()))
+                    .then(||(f.necropolis.clone(),f.boroughs.clone(),f.ramparts.clone()))
             });
-            let (sites,districts) = installed.unwrap_or_else(|| {
+            let (sites,districts,ramparts) = installed.unwrap_or_else(|| {
                 if generator>=12 {
                     // The unvisited seed needs the same cave exclusions and
                     // graded platforms as a world loaded for play.
                     let f=Field::prepared(Geology::new(seed,generator,relief));
-                    return (f.necropolis,f.boroughs)
+                    return (f.necropolis,f.boroughs,f.ramparts)
                 }
                 if generator < 11 {
-                    return (Arc::from([]),vec![]);
+                    return (Arc::from([]),vec![],None);
                 }
                 let axis = Field::shelf_axis(generator);
                 let snap = |x: f32| axis[axis.partition_point(|v| *v < x).min(axis.len() - 1)];
                 (super::temples::plans(seed, generator, |p| ground(&geo, snap(p.x), snap(p.z)))
-                    .into(),vec![])
+                    .into(),vec![],None)
             });
-            *value = Some(Chart { geo, sites, districts });
+            let protected = super::caverns::reservation(seed, generator);
+            *value = Some(Chart { geo, sites, districts, ramparts, protected });
         }
         let chart = value.as_ref().unwrap();
+        // The outermost shelf vertices are replaced by the ungraded ocean
+        // in ocean::blend. A district apron can reach this seam.
+        if generator >= 12 && x.abs().max(z.abs()) >= ocean::EDGE {
+            return ocean::offshore(&chart.geo, x, z);
+        }
         let mut p = vec3(x, ground(&chart.geo, x, z), z);
         for site in chart.sites.iter() {
             p = super::temples::bed(*site, p)
         }
-        townsites::graded(p,&chart.districts,&chart.sites)
+        townsites::graded(p,&chart.districts,&chart.sites,&chart.protected,chart.ramparts.as_deref())
     })
 }
 
@@ -1159,6 +1179,7 @@ impl Field {
         let mut s = Self {
             geo,
             boroughs:Vec::new(),
+            ramparts:None,
             digest: std::sync::OnceLock::new(),
             open_walls: 0..0,
             drip_roots: Vec::new(),
@@ -1536,8 +1557,9 @@ impl Field {
             let [x, y, z] = v.p.to_array();
             let tone = strata(x, z, 5., self.geo.noise_seed(173));
             let slope = v.n.y + 0.12 * tone;
-            let dry = ramp(0.8, 2.6, y + tone * 0.55);
-            let rock = ramp(0.90, 0.64, slope);
+            let beach = self.geo.generator >= 13 && lagoon::beach(v.p);
+            let dry = if beach { 0. } else { ramp(0.8, 2.6, y + tone * 0.55) };
+            let rock = if beach { 0. } else { ramp(0.90, 0.64, slope) };
             let sand = vec3(0.92, 0.84, 0.67)
                 .lerp(vec3(0.65, 0.68, 0.55), ramp(-1., -16., y) * 0.8)
                 * (0.96 + tone * 0.09 + noise(x, z, 1.1, 5) * 0.03);
@@ -1974,6 +1996,9 @@ impl Field {
     }
 
     fn stone(&mut self, center: Vec3, radius: Vec3, rng: &mut Rng) {
+        if self.geo.generator >= 13 && lagoon::protected(center, radius.max_element() * 1.65 + 0.7) {
+            return;
+        }
         if self.overlaps_town(center, Vec3::splat(radius.max_element() * 1.65 + 0.7)) {
             return;
         }
@@ -2156,7 +2181,7 @@ mod tests {
         for sample in f.v.iter().take(559 * 559).step_by(107) {
             let p = sample.p;
             let y = preview(g.seed, g.generator, g.relief, p.x, p.z);
-            assert_eq!(p.y.to_bits(), y.to_bits());
+            assert_eq!(p.y.to_bits(), y.to_bits(), "seed {} at {p:?} chart {y}", g.seed);
         }
     }
 

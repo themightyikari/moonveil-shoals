@@ -1,4 +1,8 @@
 use super::*;
+mod awning;
+mod edging;
+mod material;
+pub(super) use awning::{fish_counter, market_light};
 pub(in crate::island) fn visible(eye: Vec3) -> Vec<(usize, u64)> {
     if world::active().generator < 12 {
         return vec![];
@@ -28,11 +32,30 @@ pub(in crate::island) fn visible(eye: Vec3) -> Vec<(usize, u64)> {
 pub(in crate::island) fn scene(m: &mut Mesh, i: usize, level: u64) {
     COUNTY.with_borrow(|c| {
         let b = &c.lots[i];
+        let finish = material::district(c.spec.unwrap_or_else(world::active).seed, b.district);
         for (j, a) in b.parts.iter().enumerate() {
             if !c.intact(b, j) {
                 continue;
             }
+            // Cache the anvil and bread oven with their supporting pieces.
+            // They stay in the shop while the owner is out or asleep.
+            if level < 2 && matches!((b.role, a.k), (2, 40) | (6, 347)) {
+                life::fixtures(
+                    m,
+                    b.role,
+                    b.at(vec3(0., 0., 1.15)),
+                    rotate(Vec3::Z, b.turn),
+                    level == 0,
+                );
+            }
+            if level < 2 && awning::fish_counter(b, a) {
+                awning::draw(m, a, level == 0);
+            }
+            let first = m.vtx.len();
             match a.k {
+                furnish::LADDER if matches!(b.role,11..=15|19|20) => {
+                    joinery::stone_flight(m,a.site(),plans::stair_courses());
+                }
                 k if (furnish::FIRST..furnish::END).contains(&k) => {
                     let spec = furnish::spec(a.k);
                     if level >= 1 && spec.mode == furnish::Mode::Prop {
@@ -54,9 +77,13 @@ pub(in crate::island) fn scene(m: &mut Mesh, i: usize, level: u64) {
                     w.push(22, a.p, a.r, Vec3::ZERO);
                     w.draw(m, 0)
                 }
-                // Fire rings, forges and their light sources update in firelight().
+                // The flame itself is drawn in firelight().
+                39 if level<2 && b.role==17 => edging::ring(m,a,level==0),
                 42..=79 if level < 2 => campart::draw(m, a.k - 42, a.p, a.r, 0., level == 0, 0),
-                151..=162 if level < 2 => {
+                151..=162 | 165 if level < 2 => {
+                    if (154..=156).contains(&a.k) && matches!(b.role,22|23) {
+                        edging::ring(m,a,level==0);
+                    }
                     let mut crop = garden::Plot::new(b.key(j), a.k, a.p, a.r, 0);
                     crop.growth = if c.log.crops.contains_key(&b.key(j)) {
                         0.24
@@ -67,6 +94,9 @@ pub(in crate::island) fn scene(m: &mut Mesh, i: usize, level: u64) {
                 }
                 _ => {}
             }
+            if (furnish::BUILD..=furnish::LADDER).contains(&a.k) {
+                finish.apply(&mut m.vtx[first..], a, b.anchor.y);
+            }
         }
     })
 }
@@ -75,6 +105,11 @@ pub(in crate::island) fn streets(mut pave: impl FnMut(terrain::District, &[[f32;
     // the square and every intersection are part of the same pavement.
     ensure();
     for d in terrain::districts() {
+        if world::active().generator>=13 {
+            let town = super::streets::plan(world::active().seed,d.kind);
+            pave(d,&town.blocks);
+            continue;
+        }
         let mut blocks = Vec::new();
         match d.kind {
             0 => {

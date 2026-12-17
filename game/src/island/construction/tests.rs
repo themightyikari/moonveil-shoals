@@ -1,5 +1,30 @@
 use super::*;
 
+#[test]
+#[ignore = "surveys generated dry vaults, run serially"]
+fn workbench_deck_follows_the_vault_floor() {
+    let old = world::active();
+    world::activate(world::Spec { seed: 693417, ..world::DEFAULT });
+    let mut columns = 0;
+    'search: for z in (-256..=256).step_by(2) {
+        for x in (-256..=256).step_by(2) {
+            let (x, z) = (x as f32, z as f32);
+            let Some(roof) = terrain::soffit(vec3(x, 0., z)) else { continue };
+            let floor = terrain::floor(x, z);
+            let top = terrain::height(x, z);
+            if floor < 0.7 || roof < floor + 2.5 || top < roof { continue }
+            let eye = vec3(x, floor + 1.62, z);
+            assert!((deck_ground(eye, x, z) - floor).abs() < 0.01);
+            assert!((ground_target(eye, -Vec3::Y).y - floor).abs() < 0.03);
+            assert_eq!(deck_ground(vec3(x, top + 1.62, z), x, z), top);
+            columns += 1;
+            if columns >= 24 { break 'search }
+        }
+    }
+    world::activate(old);
+    assert!(columns > 0, "missing dry vault coverage");
+}
+
 fn tile() -> Piece {
     Piece {
         toggled: false,
@@ -8,6 +33,23 @@ fn tile() -> Piece {
         r: 1,
         offset: Vec3::ZERO,
         legs: [1.08, 0.26, 0.68, 0.89],
+    }
+}
+
+#[test]
+fn bench_locations_follow_surviving_fittings_and_their_offsets() {
+    let floor = tile();
+    let mut desk = Piece { kind: 22, ..floor };
+    desk.offset = desk.position(Vec3::X);
+    assert_ne!(desk.offset, Vec3::ZERO);
+    let expected = desk.p + desk.offset;
+    let mut site = restore(&encode(&[floor, desk]));
+    assert_eq!(local_benches(&site).collect::<Vec<_>>(), [expected]);
+    site.pop();
+    assert!(local_benches(&site).next().is_none());
+    for kind in 94..=101 {
+        let worktop = Piece { kind, ..floor };
+        assert_eq!(local_benches(&[worktop]).next(), Some(floor.p));
     }
 }
 

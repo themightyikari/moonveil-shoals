@@ -9,7 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $exe = Get-Item -LiteralPath $Game
-if ($exe.VersionInfo.FileVersion -ne '0.45.2') { throw 'Expected a Shoals 45.2 release executable.' }
+if ($exe.VersionInfo.FileVersion -ne '0.45.4') { throw 'Expected a Shoals 45.4 release executable.' }
 $dest = (New-Item -ItemType Directory -Force -Path $OutDir).FullName
 $dxc = (Resolve-Path -LiteralPath $CompilerDirectory).Path
 function Assert-ReleaseFile([string]$Base,[string]$Name,[string]$Expected) {
@@ -21,7 +21,7 @@ Assert-ReleaseFile $dxc dxil.dll 058F2F52A680C38B223A5615B7DF969DEF21F77E577562E
 Assert-ReleaseFile $dxc LICENSE-LLVM.txt 729615317E28DD03907E46F0FC3B5E88F7853CEE61D1A1471D2749335516B46F
 Assert-ReleaseFile $dxc LICENSE-MS.txt 734F72F239FE7B07B4C7203F294C1A7CE27095687278BAB7E56D630D7C672963
 $art = Join-Path $exe.DirectoryName 'Shoals.dat'
-Assert-ReleaseFile $exe.DirectoryName 'Shoals.dat' 33A37BD7F48D5170483D892A6DF758DB73314FF622DADFF6B20FB4C06BC56F01
+Assert-ReleaseFile $exe.DirectoryName 'Shoals.dat' 8842853412CDEB9192F2C3D64150CE969A46716882E123271E8904E04412167C
 $opts = @('/Qp',"/DArtwork=$art","/DRoot=$root","/DGame=$($exe.FullName)","/DDXC=$dxc","/DOutDir=$dest")
 if ($StreamlineDirectory) {
     $sdk = (Resolve-Path -LiteralPath $StreamlineDirectory).Path

@@ -113,7 +113,8 @@ pub(super) fn plans(seed: u64, generator: u32, height: impl Fn(Vec3) -> f32) -> 
             let mut score = (p.distance(m.o) - 71.).abs() * 0.34 + rng.f32() * 4.;
             // The whole projection, including the outer retaining walls,
             // must stay inside the 512 m resident walking mesh.
-            if [-25., 25.]
+            if generator >= 13 && s.guard_radius(terrain::lagoon::CENTRE, 26.)
+                || [-25., 25.]
                 .into_iter()
                 .any(|x| s.at(x, 0., -49.).abs().max_element() > 249.)
                 || result

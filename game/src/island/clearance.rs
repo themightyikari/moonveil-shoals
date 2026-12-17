@@ -402,6 +402,10 @@ pub fn orbits(mesh: &Mesh) -> Vec<Orbit> {
 }
 
 pub(super) fn routes(mut lane: impl FnMut(Vec3, Vec3)) {
+    if world::active().generator >= 13 {
+        let cay = super::terrain::lagoon::CENTRE;
+        lane(cay + vec3(3., 0.3, 0.), cay + vec3(-21., 0.3, 0.));
+    }
     for i in 0..7 {
         let mut route = habitat::route(i);
         if let Some(p) = route.last() {
@@ -446,6 +450,10 @@ fn lanes() -> Tile {
     let mut paths = Tile::default();
     routes(|a, b| paths.lane(a, b, 1.));
     let spec = world::active();
+    if spec.generator >= 13 {
+        let cay = super::terrain::lagoon::CENTRE;
+        paths.lane(cay + vec3(14., 2., 0.), cay + vec3(4., 0., 0.), 1.8);
+    }
     if spec.generator >= 6 {
         // A running jump has a longer reach than a standing plunge. Reserve
         // the swept volume below both quays before growing the wall layer.

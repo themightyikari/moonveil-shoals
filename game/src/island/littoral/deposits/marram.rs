@@ -2,7 +2,7 @@
 //! tussocks share a wind direction and height envelope. Short heath
 //! replaces the dry straw in the sheltered gaps farther up the dune.
 use super::*;
-use crate::island::{atoll, upland};
+use crate::island::{atoll, garrison, upland};
 const FOLIAGE: f32 = 5.;
 fn ribbon_vertex(mesh: &mut Mesh, p: Vec3, n: Vec3, tint: Vec3, flex: f32, uv: [f32; 3]) -> u32 {
     let id = mesh.v(p, n, tint, FOLIAGE, flex);
@@ -202,6 +202,7 @@ pub(super) fn grow(s: &Survey, mesh: &mut Mesh) {
             || p.y < 0.66
             || normal.y < 0.79
             || terrain::in_temple(p)
+            || garrison::sites::wild_grass_blocked(p)
             || (p.y - terrain::floor(u, v)).abs() > 0.028
         {
             continue;
@@ -216,12 +217,6 @@ pub(super) fn grow(s: &Survey, mesh: &mut Mesh) {
         if !g.chance(density) {
             continue;
         }
-        if let Some(island) = atoll::near(seed, u, v) {
-            let (a, b) = island.local(p);
-            if upland::sample(island, a, b).trail > 0.32 {
-                continue;
-            }
-        }
         let lean = along * 0.57 - shoreward * 0.67;
         let straw = (0.84 - 0.56 * shelter + 0.28 * g.f32()).min(1.);
         let size = g.range(0.37, 0.82) * (0.8 + 0.29 * pockets);
@@ -229,16 +224,25 @@ pub(super) fn grow(s: &Survey, mesh: &mut Mesh) {
         for k in 0..(3 + g.below(4)) {
             let pos = p + along * g.sym() * 0.8 + shoreward * g.sym() * 0.4;
             let (q, n) = terrain::bed_contact(pos.x, pos.z);
+            // A child can land almost a metre from its colony. A clear
+            // parent does not guarantee the child is off the paved lane.
             if n.y < 0.80
                 || q.y < 0.62
                 || (q.y - pos.y).abs() > 0.35
                 || terrain::in_temple(q)
+                || garrison::sites::wild_grass_blocked(q)
                 || (q.y - terrain::floor(q.x, q.z)).abs() > 0.027
             {
                 continue;
             }
             if s.sample(q, n.y).is_none_or(|zone| zone.run < 0.30) {
                 continue;
+            }
+            if let Some(island) = atoll::near(seed, q.x, q.z) {
+                let (u, v) = island.local(q);
+                if upland::path_wear(island, u, v) >= upland::GRASS_TREAD {
+                    continue;
+                }
             }
             if shrub && k == 0 {
                 heath(mesh, q, size * 0.71, lean, &mut g);

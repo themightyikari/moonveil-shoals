@@ -12,13 +12,21 @@ impl County {
         })
     }
 
-    fn blocked(&self, eye: Vec3, h: f32) -> bool {
+    pub(super) fn blocked(&self, eye: Vec3, h: f32) -> bool {
         self.at_parts(eye, 0., |lot, j, a| {
             let d = eye - a.p;
             if d.x.abs().max(d.z.abs()) > 1.82 || d.y < 0.05 || d.y > h + 2.66 {
                 return false;
             }
             if a.k >= furnish::FIRST {
+                // The folding board projects from the bakery trough. Removing
+                // that part also removes both the worktop and this obstacle.
+                if lot.role == 6 && a.k == 347 && d.y - h < 0.968 {
+                    let q = local(d, a.r);
+                    if q.x.abs() < 0.642 && (0.30..1.185).contains(&q.z) {
+                        return true;
+                    }
+                }
                 return furnish::site_blocks(a.site(), self.open(lot, j), eye, h);
             }
             // Crops and floor lamps leave the aisle passable.
@@ -64,6 +72,7 @@ fn footprint(a: &Part) -> Vec3 {
             let r = campart::radius(a.k - 42) * 0.68;
             vec3(r, 1.12, r * 0.8)
         }
+        165 => construction::cultivation::size(165),
         151..=162 => vec3(0.51, 0.62, 0.51),
         _ => return furnish::extent(a.site()),
     };
@@ -89,6 +98,19 @@ pub(in crate::island) fn roof_at(p: Vec3) -> bool {
 pub(in crate::island) fn near(k: usize, p: Vec3, r: f32) -> bool {
     query(false, |c| {
         c.at_parts(p, r, |_, _, a| a.k == k && a.p.distance_squared(p) < r * r)
+    })
+}
+
+pub(in crate::island) fn nearest_bench(p: Vec3, r: f32) -> Option<f32> {
+    query(None, |c| {
+        let mut nearest = r * r;
+        c.at_parts(p, r, |_, _, part| {
+            if part.k == 26 {
+                nearest = nearest.min(part.p.distance_squared(p));
+            }
+            false
+        });
+        (nearest < r * r).then(|| nearest.sqrt())
     })
 }
 
@@ -213,6 +235,29 @@ mod tests {
     }
 
     #[test]
+    fn first_room_keeps_rain_out_until_the_roof_is_salvaged() {
+        for turn in 0..4 {
+            let mut c = county(PLAYER, turn);
+            let spawn = c.player_home().unwrap().spawn + Vec3::Y * 1.62;
+            let covered = |c: &County, eye: Vec3| {
+                c.at_parts(eye, 0., |_, _, a| {
+                    a.k >= furnish::BUILD && furnish::covers(a.site(), eye)
+                })
+            };
+            assert!(covered(&c, spawn));
+            assert!(covered(&c, Vec3::Y * 1.62), "seam over centre aisle");
+            assert!(!covered(&c, rotate(vec3(1.6, 1.62, 4.9), turn)));
+            assert!(!covered(&c, spawn + Vec3::Y * 7.));
+            for (i, a) in c.lots[0].parts.iter().enumerate() {
+                if matches!(a.k, 504..=523) {
+                    c.log.gone.insert(c.lots[0].key(i));
+                }
+            }
+            assert!(!covered(&c, spawn));
+        }
+    }
+
+    #[test]
     fn public_aisles_are_walkable_from_the_street_in_all_rotations() {
         for role in (0..16).chain([24]) {
             for turn in 0..4 {
@@ -320,9 +365,102 @@ mod tests {
 mod districts {
     use super::*;
     const HEIGHT: f32 = 1.62;
+    #[test]
+    fn watch_house_landings_stay_level_on_long_slopes() {
+        for seed in 0..16 {
+            let (w, d) = streets::shape(seed, 0).walls;
+            for bias in [-12., 12.] {
+                let s = terrain::test_fort_survey(9., |_, i| 9. + bias + i as f32 * 0.5);
+                for face in 1..=3 {
+                    let n = if face == 2 { 2 * w } else { d };
+                    for j in [1, n - 1] {
+                        let (_, level) = fort_bay(seed, &s, face, j);
+                        assert_eq!(level, 0.);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ramparts_support_a_walk_through_each_turn_and_step() {
+        use glam::Vec2;
+        for seed in [405, 408, 409, 693417] {
+            let shape = streets::shape(seed, 0);
+            let survey = terrain::test_fort_survey(10., |face, i| {
+                10. + 7. * (face as f32 + i as f32 * 0.91).sin()
+            });
+            let d = terrain::District {
+                p: vec3(0., 10., 0.),
+                rx: 65.,
+                rz: 65.,
+                turn: (seed % 4) as u8,
+                kind: 0,
+                island: 0,
+            };
+            let mut c = County {
+                lots: land::district_lots(seed, &[d]),
+                ..County::default()
+            };
+            for b in c.lots.iter_mut().filter(|l| l.role == 20) {
+                let face = (b.turn + 4 - d.turn) % 4;
+                let old = super::super::local(b.anchor - d.p, d.turn);
+                if face != 0 {
+                    curtain::fit(b, d, seed, &survey, Vec2::new(old.x, old.z), face);
+                }
+            }
+            for tower in c.lots.iter().filter(|l| l.role == 15) {
+                let p = tower.approach() + Vec3::Y * HEIGHT;
+                assert!(!c.blocked(p, HEIGHT), "watch house door {seed} at {p:?}");
+            }
+            for face in 1..=3 {
+                let n = if face == 2 {
+                    shape.walls.0 * 2
+                } else {
+                    shape.walls.1
+                };
+                let along = if face == 2 { Vec2::X } else { Vec2::Y };
+                let normal = [Vec2::Y, Vec2::X, -Vec2::Y, -Vec2::X][face as usize];
+                let sample = |x, y, z| d.p + rotate(vec3(x, 0.157 + y, z), d.turn);
+                let mut route = Vec::new();
+                for i in 1..n {
+                    let (q, y) = fort_bay(seed, &survey, face, i);
+                    for j in [-1, 0, 1] {
+                        let p = q + along * (j as f32 * 3.2);
+                        let (v, _) = fort_bay(seed, &survey, face, i + j);
+                        let k = p - normal * 3.2;
+                        let bend = (q - v).dot(normal) > 1.;
+                        if j < 0 && bend {
+                            route.push(sample(k.x, y, k.y));
+                        }
+                        route.push(sample(p.x, y, p.y));
+                        if j > 0 && bend {
+                            route.push(sample(k.x, y, k.y));
+                        }
+                    }
+                }
+                for deck in [0., 2.66] {
+                    for points in route.windows(2) {
+                        let mut y = points[0].y + deck;
+                        for i in 0..=32 {
+                            let eye = points[0].lerp(points[1], i as f32 / 32.).with_y(y + HEIGHT);
+                            y = c.footing(eye, -100.);
+                            assert!((y+HEIGHT-eye.y).abs() < 0.31 && !c.blocked(eye.with_y(y+HEIGHT),HEIGHT),
+                                "seed {seed}, face {face} deck {deck} at {eye:?} on {y}, blocked by {:?}", c.lots.iter().flat_map(|b|&b.parts).filter(|a|a.k >= furnish::FIRST && furnish::site_blocks(a.site(),false,eye.with_y(y+HEIGHT),HEIGHT)).collect::<Vec<_>>());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fn survey(seed: u64, d: terrain::District, c: &County) {
         let local: Vec<_> = c.lots.iter().filter(|l| l.district == d.kind).collect();
-        assert_eq!(local.len(), [49, 12, 16][d.kind]);
+        if d.rx.max(d.rz) > [34., 19., 21.][d.kind] {
+            assert_eq!(local.len(), streets::plan(seed, d.kind).sites.len());
+        } else {
+            assert_eq!(local.len(), [49, 12, 16][d.kind]);
+        }
         for (i, l) in local.iter().enumerate() {
             let check = |p| {
                 assert!(
@@ -399,6 +537,78 @@ mod districts {
     }
 
     #[test]
+    fn irregular_streets_keep_doors_stairs_and_farm_plots_clear() {
+        let mut shapes = BTreeSet::new();
+        for seed in (0..16).chain([41, 405, 408, 409, 693417, u64::MAX]) {
+            for kind in 0..3 {
+                let shape = streets::shape(seed, kind);
+                shapes.insert((kind, shape.form));
+                let (mut rx, mut rz) = (shape.extent.x, shape.extent.y);
+                let turn = ((seed % 4) as u8 + kind as u8) % 4;
+                if turn % 2 == 1 {
+                    std::mem::swap(&mut rx, &mut rz);
+                }
+                let d = terrain::District {
+                    p: vec3(38., 9., -121.),
+                    rx,
+                    rz,
+                    turn,
+                    kind,
+                    island: 0,
+                };
+                let c = County {
+                    lots: land::district_lots(seed, &[d]),
+                    ..County::default()
+                };
+                survey(seed, d, &c);
+                let keys = c.lots.iter().map(|l| l.id).collect::<BTreeSet<_>>();
+                assert_eq!(keys.len(), c.lots.len());
+                assert_eq!(c.lots.iter().filter(|l| l.tenant).count(), [18, 8, 5][kind]);
+                if kind == 0 {
+                    let gate = c.lots.iter().find(|l| l.role == 19).unwrap();
+                    let beyond = |role| {
+                        c.lots.iter().any(|l| {
+                            l.role == role
+                                && super::super::local(l.anchor - gate.anchor, d.turn).z > 10.
+                        })
+                    };
+                    assert!(beyond(9) && beyond(16) && beyond(4) && beyond(10));
+                }
+            }
+        }
+        assert_eq!(shapes.len(), 12);
+    }
+
+    #[test]
+    fn every_district_theme_leaves_stairs_and_shops_accessible() {
+        let mut traditions = BTreeSet::new();
+        for seed in [0, 1, 2, 3, 19, 41, 405, 408, 409, 693417, u64::MAX] {
+            for kind in 0..3 {
+                let (mut rx, mut rz) = [(33.7, 33.7), (19., 19.), (17., 21.)][kind];
+                let turn = ((seed % 4) as u8 + kind as u8) % 4;
+                if turn % 2 == 1 {
+                    std::mem::swap(&mut rx, &mut rz);
+                }
+                let d = terrain::District {
+                    p: vec3(-72., 11., 110.),
+                    rx,
+                    rz,
+                    turn,
+                    kind,
+                    island: 0,
+                };
+                let c = County {
+                    lots: land::layout(seed, &[d]),
+                    ..County::default()
+                };
+                survey(seed, d, &c);
+                traditions.insert((kind, land::tradition(seed, kind)));
+            }
+        }
+        assert_eq!(traditions.len(), 12);
+    }
+
+    #[test]
     fn three_town_layouts() {
         for (kind, seed) in [693417, 405, 408].into_iter().enumerate() {
             let (rx, rz) = [(33.7, 33.7), (19., 19.), (17., 21.)][kind];
@@ -435,7 +645,7 @@ mod districts {
                 ..world::DEFAULT
             });
             load(&Value::Null);
-            assert_eq!(census().0, 77);
+            assert_eq!(census().0, expected_total(seed));
             assert_eq!(homes().len(), 31);
             let home = player_home().unwrap();
             assert!(claim_bed(home.bed).is_ok());

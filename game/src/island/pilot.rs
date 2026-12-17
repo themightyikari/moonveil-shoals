@@ -2343,15 +2343,16 @@ impl WindowState {
         let mut pilot = Pilot::new();
         pilot.setup(smoke)?;
         let mut render = Render::new(gpu, cfg.width, cfg.height, view, pilot.book.current.cam)?;
-        // Only the first visit through the playtest shortcut starts here.
-        // Reopening worlds must preserve both the last view and the saved home.
+        // Choose the first view for a new world. Keep both the saved camera
+        // and home on return, including when launched by a world shortcut.
+        let first_beach = pilot.book.start_on_beach;
         let first_pacific = pilot.book.current.updated == 0
             && pilot.book.current.spec.generator >= 5
             && std::env::args().any(|a| a == "--first-pacific");
         let first_ruins = pilot.book.current.updated == 0
             && pilot.book.current.spec.generator >= 5
             && std::env::args().any(|a| a == "--first-ruins");
-        let first_moon = pilot.book.current.updated == 0
+        let first_moon = !first_beach && pilot.book.current.updated == 0
             && pilot.book.current.spec.generator >= 5
             && (std::env::args().len() == 1 || std::env::args().any(|s| s == "--first-moonveil"));
         let first_abyss = pilot.book.current.updated == 0
@@ -2360,7 +2361,7 @@ impl WindowState {
         let first_ember = pilot.book.current.updated == 0
             && pilot.book.current.spec.generator >= 5
             && std::env::args().any(|s| s == "--first-ember");
-        let landing = pilot.book.current.updated == 0
+        let landing = !first_beach && pilot.book.current.updated == 0
             && pilot.book.current.spec.generator >= 10
             && (std::env::args_os().len() == 1 || std::env::args().any(|s| matches!(s.as_str(),"--first-workshop"|"--first-town")));
         if landing {
@@ -2479,6 +2480,7 @@ impl WindowState {
             }
         } else if pilot.book.current.updated == 0
             && pilot.book.current.spec.generator >= 5
+            && !first_beach
             && std::env::args().any(|arg| arg == "--first-lagoon" || arg == "--first-kelp")
         {
             let index = if std::env::args().any(|arg| arg == "--first-lagoon") {
@@ -2500,6 +2502,7 @@ impl WindowState {
         }
         pilot.workshop.load(&pilot.book.current.settlement);
         render.sync_site(true);
+        pilot.land_on_beach(&mut render)?;
         pilot.restore(&render.blocks)?;
         if landing {
             pilot.workshop.choose(5,pilot.cam);
@@ -2541,6 +2544,7 @@ impl WindowState {
         }
         if pilot.book.current.updated == 0
             && pilot.book.current.spec.generator >= 5
+            && !first_beach
             && std::env::args().any(|arg| arg == "--first-lagoon")
         {
             pilot.tell("Q   Lagoon views      E   Next bay      L   Landmarks".into());
@@ -3621,7 +3625,8 @@ impl WindowState {
             self.render.ensure(start)?;
             self.frame()?;
         }
-        if std::env::args().any(|a| a == "--first-lagoon") && world::active().generator >= 5 {
+        let lagoon_check = std::env::args().any(|a| a == "--lagoon-check");
+        if std::env::args().any(|a| a == "--first-lagoon") && (5..13).contains(&world::active().generator) {
             let start = self.ctrl.cam;
             if !world::can_swim(start, &self.render.blocks) {
                 return Err("Lagoon start is obstructed".into());
@@ -3662,6 +3667,32 @@ impl WindowState {
             self.ctrl.travel(start);
             self.render.ensure(self.ctrl.cam)?;
             self.frame()?;
+        }
+        if lagoon_check || (world::active().generator >= 13
+            && std::env::args().any(|a| a == "--first-lagoon" || a == "--new-lagoon"))
+        {
+            let start = self.ctrl.cam;
+            let cay = terrain::lagoon::CENTRE;
+            if !start.motion.foot || start.eye.distance(cay) > 14. || !walking::valid(start)
+                || self.ctrl.book.current.home.eye.distance(start.eye) > 0.01 {
+                return Err(format!("Unsafe lagoon landing at {:?}", start.eye));
+            }
+            self.ctrl.key(KeyW, true, &self.w);
+            for _ in 0..960 {
+                self.ctrl.tick(1. / 60., &self.render.blocks);
+                if self.ctrl.cam.eye.x <= cay.x - 19. {
+                    break;
+                }
+            }
+            self.ctrl.key(KeyW, false, &self.w);
+            let exit = self.ctrl.cam;
+            if exit.motion.foot || exit.eye.x > cay.x - 19. || !world::can_swim(exit, &self.render.blocks) {
+                return Err(format!("Lagoon passage blocked at {:?}", exit.eye));
+            }
+            eprintln!("Walked from {:?} and swam out at {:?}", start.eye, exit.eye);
+            if lagoon_check {
+                return Ok(());
+            }
         }
         // Starting water depth varies by seed. Allow normal-speed ascent
         // plus 2 s for acceleration and the changing height of the waves.

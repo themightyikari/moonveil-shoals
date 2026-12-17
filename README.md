@@ -4,15 +4,23 @@
 
 <p align="center"><a href="https://themightyikari.github.io/moonveil-shoals/#town"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gullwatch/vista-castle.png"><img src="docs/gullwatch/castle.webp" alt="Flying over the tiled roofs of Gullwatch Castle toward the sea. Watch the town film." width="100%"></picture></a></p>
 
-**[Download Shoals 45.2 for Windows x64](https://github.com/themightyikari/moonveil-shoals/releases/download/v0.45.2/Moonveil-Shoals-45-Setup-x64.exe)**　 ·　 **[Setup with optional DLSS](https://github.com/themightyikari/moonveil-shoals/releases/download/v0.45.2/Moonveil-Shoals-45-Setup-x64-with-DLSS.exe)**　 ·　 [Release notes and checksums](https://github.com/themightyikari/moonveil-shoals/releases/tag/v0.45.2)
+**[Download Shoals 45.4 for Windows x64](https://github.com/themightyikari/moonveil-shoals/releases/download/v0.45.4/Moonveil-Shoals-45-Setup-x64.exe)**　 ·　 **[Setup with optional DLSS](https://github.com/themightyikari/moonveil-shoals/releases/download/v0.45.4/Moonveil-Shoals-45-Setup-x64-with-DLSS.exe)**　 ·　 [Release notes and checksums](https://github.com/themightyikari/moonveil-shoals/releases/tag/v0.45.4)
 
 You wake up in Gullwatch Castle with a chest under the window and a view of the town. Follow the lane to the smithy, take a boat out through the channel or head down to the beach. The first stone you pick up can go into a campfire. The first fish you catch can help you improve a workbench.
 
-Both installers contain the complete game. Choose **Standard** (315 MiB) or **optional DLSS** (343 MiB) if you want the extra NVIDIA runtime for a compatible RTX card. Setup asks before installing DLSS. Windows may show an unknown publisher warning because the installers are unsigned. Open **Moonveil Shoals** from Start. No compiler or separate content download is needed to play.
+Both installers contain the complete game. Choose **Standard** or **optional DLSS** if you want the extra NVIDIA runtime for a compatible RTX card. Setup asks before installing DLSS. Windows may show an unknown publisher warning because the installers are unsigned. Open **Moonveil Shoals** from Start. No compiler or separate content download is needed to play.
+
+## Castle walks and gardens in 45.4
+
+<p><a href="docs/gullwatch/wall45.png"><img width="49%" alt="The new ramparts along the shore of Gullwatch" src="docs/gullwatch/wall45.png"></a> <a href="docs/gullwatch/court45.png"><img width="49%" alt="A shaded court inside the walls on seed 693417" src="docs/gullwatch/court45.png"></a></p>
+
+Climb the stairs beside the outer wall. Follow the battlements as they bend along the hillside, then look down into the gardens. At street level the short branches of paving lead to stalls, seating and work areas. Shore grass keeps clear of the stone.
+
+Older worlds keep their streets and buildings. Create a new world with **N** to see these changes. Use **Shift+N** to visit the settlements, **O** to reopen another world and **Backspace** to save a screenshot.
 
 ## A morning in Gullwatch
 
-[Watch the 27-second walkthrough](https://themightyikari.github.io/moonveil-shoals/#town) or [browse the rooms](https://themightyikari.github.io/moonveil-shoals/#workshops). These are in-game scenes from seed **693417**. The camera passes through the gate, follows the high street and drops in on the baker before heading back over the water.
+[Watch the 27-second walkthrough](https://themightyikari.github.io/moonveil-shoals/#town) or [browse the rooms](https://themightyikari.github.io/moonveil-shoals/#workshops). This earlier film shows Shoals 45.2 on seed **693417**. The camera passes through the gate, follows the high street and drops in on the baker before heading back over the water.
 
 <table>
 <tr><td width="50%" valign="top"><a href="https://themightyikari.github.io/moonveil-shoals/#town"><img src="docs/gullwatch/square.webp" alt="The camera gliding into the spice market" width="100%"></a><br><strong>Market day</strong><br>Follow the painted signs to the stalls. Trade spare supplies while the shops are open. Come back after closing and the residents have gone to bed.</td><td width="50%" valign="top"><a href="https://themightyikari.github.io/moonveil-shoals/#workshops"><img src="docs/gullwatch/oven.webp" alt="The baker walking into view beside her oven" width="100%"></a><br><strong>Honeycrust</strong><br>Follow the braid and the green bodice to the bakery. The oven, flour, trays and bread racks are part of the shop.</td></tr>

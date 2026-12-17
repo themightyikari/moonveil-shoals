@@ -6,6 +6,7 @@ const REACH: f32 = 3.10;
 const AUTO: f32 = 1.52;
 const MANUAL: f32 = 2.56;
 const HIDE: f32 = 0.26;
+const FOLD: f32 = 0.52;
 
 // The surface is touchable even where the player's centre cannot fit.
 // Keep the last few centimetres clear of the sand contact itself.
@@ -32,6 +33,7 @@ enum Phase {
     Snap,
     Recover,
     BackOff,
+    Fold,
 }
 
 #[derive(Clone, Copy)]
@@ -46,6 +48,9 @@ pub(super) struct Alert {
     age: f32,
 }
 impl Alert {
+    pub(super) fn folding(&self) -> bool {
+        self.state == Phase::Fold
+    }
     fn new(s: &Site, state: Phase, aim: Vec3) -> Self {
         let Kind::Walker { side, up, species } = s.kind else {
             unreachable!()
@@ -138,6 +143,7 @@ impl Alert {
             }
             Phase::Recover if self.age >= self.recovery() => return (false, 0),
             Phase::BackOff if self.age >= 1.2 => return (false, 0),
+            Phase::Fold => return (self.age < FOLD, 0),
             _ => {}
         }
         // Crossing this instant, not the preceding warning, consumes the
@@ -169,6 +175,7 @@ impl Alert {
             Phase::Snap => (2., self.age / SNAP),
             Phase::Recover => (3., self.age / self.recovery()),
             Phase::BackOff => (4., self.age / 1.2),
+            Phase::Fold => (5., self.age / FOLD),
         };
         self.p
             .extend(8. + bin * 8. + phase + t.clamp(0., 0.999))
@@ -401,6 +408,9 @@ pub(in crate::island) fn strike(c: Camera, lock: Option<u64>, combo: usize) -> O
                     b.alerts.entry(id).or_insert(reaction);
                 }
                 if hits >= s.hull() {
+                    let mut fold = b.alerts.get(&id).copied()
+                        .unwrap_or_else(|| Alert::new(&s, Phase::Fold, hand(c)));
+                    fold.change(Phase::Fold);
                     b.harvest(
                         k,
                         id,
@@ -412,6 +422,7 @@ pub(in crate::island) fn strike(c: Camera, lock: Option<u64>, combo: usize) -> O
                             age: 0.,
                         }),
                     );
+                    b.alerts.insert(id, fold);
                     Some(format!("{}   /   Collect meat and shell", s.name()))
                 } else {
                     b.wounds.insert(id, hits);
@@ -508,7 +519,20 @@ pub(in crate::island) fn tick(dt: f32, c: Camera) -> u32 {
         }
         let to = hand(c);
         let mut damage = 0;
-        b.alerts.retain(|_, a| {
+        let Book { alerts, tiles, changed, dirty, .. } = b;
+        alerts.retain(|&id, a| {
+            if a.folding() {
+                let keep = a.advance(dt, to).0;
+                if !keep {
+                    // The ledger was updated on the blow. Retire the skin
+                    // at the end of the fold even if loot was already taken.
+                    dirty.extend(tiles.iter().filter_map(|(&k, tile)| {
+                        tile.sites.iter().any(|s| s.id == id).then_some(k)
+                    }));
+                    *changed = true;
+                }
+                return keep;
+            }
             if a.p.distance_squared(c.eye) > 64. {
                 return false;
             }
@@ -555,7 +579,7 @@ pub(in crate::island) fn telegraphs(out: &mut [[f32; 4]; 20]) {
     BOOK.with_borrow(|b| {
         // A cluster of fleeing neighbours must never hide the attacker’s
         // raised claws by consuming all the shader's temporary pose slots.
-        let priority = |a: &&Alert| matches!(a.state, Phase::Brace | Phase::Snap);
+        let priority = |a: &&Alert| matches!(a.state, Phase::Brace | Phase::Snap | Phase::Fold);
         let poses = b
             .alerts
             .values()
@@ -729,6 +753,11 @@ mod tests {
                 food: 0..0,
             };
             let initial = Alert::new(&s, Phase::Brace, face);
+            let mut defeated = initial;
+            defeated.change(Phase::Fold);
+            assert_eq!(defeated.advance(FOLD * 0.5, face), (true, 0));
+            assert_eq!((defeated.visual()[3] - 8.) % 8., 5.5);
+            assert_eq!(defeated.advance(FOLD * 0.5, face), (false, 0));
             assert!(initial.facing_side().cross(Y).dot(Vec3::X) > 0.999);
             let mut enemy = initial;
             assert_eq!(enemy.advance(enemy.windup(), face).1, 0);

@@ -40,6 +40,7 @@ fn stone_check(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Result<(),
     shot(p, r, out, "71-before", false)?;
     p.cam = cam;
     p.workshop.open = true;
+    review_bench(&mut p.workshop, cam, side * 9.);
     p.sheet(Some(dashboard::Sheet::Plans));
     shot(p, r, out, "72-landing", true)?;
     p.sheet(None);
@@ -131,10 +132,11 @@ fn stone_check(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Result<(),
     )?;
     eprintln!("STONE PASS seed {seed}  {:?}  lamp {:?}  stair {:?}  grate {:?}, saved and restored after submerged revisit",landing.p,point,step.p,grate.p);
     routes::crossing(cam)?;
-    // Place a kiln by the grating, fire brick, use the Workshop iron
+    // Place a kiln by the grating, fire brick, smelt with the old iron
     // recipe and press fittings using only materials in this temporary save.
     let rim = grate.p + up * 0.20;
     let stand = aim_from(cam, rim + up * walking::EYE - n * 1.34, rim + n * 0.56);
+    p.workshop.equip_hammer(stand);
     p.workshop.choose(222, stand);
     p.workshop.turn = (rot + 2) % 4;
     p.workshop
@@ -150,13 +152,11 @@ fn stone_check(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Result<(),
     p.cam = aim_from(cam, high + up * 1.41 - n * 0.22, grate.p + up * 1.0);
     shot(p, r, out, "80-fired", false)?;
     let w = &mut p.workshop;
-    w.bag.stone = 5;
-    w.progress.ore[1] = 1;
+    w.bag.stone = 8;
     for _ in 0..2 {
         w.bag.craft(0, stand.eye, &mut w.timber)?;
     }
-    let result = w.metal(4, stand.eye);
-    check(w.progress.ore[1] == 0 && w.bag.ingots == 1, result)?;
+    w.bag.craft(2, stand.eye, &mut w.timber)?;
     w.stone.craft(0, &mut w.bag, stand.eye)?;
     w.stone.craft(1, &mut w.bag, stand.eye)?;
     let brick = w.stone.goods[2];
@@ -175,6 +175,6 @@ fn stone_check(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Result<(),
         w.stone.craft(2, &mut w.bag, stand.eye).is_err() && w.stone == before,
         "Crafted without stone",
     )?;
-    eprintln!("KILN PASS seed {seed} charcoal, iron ore smelting, cut stone, 4 brick, 4 fittings");
+    eprintln!("KILN PASS seed {seed} charcoal, legacy smelting, cut stone, 4 brick, 4 fittings");
     Ok(())
 }

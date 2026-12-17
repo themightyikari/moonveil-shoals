@@ -12,6 +12,7 @@ mod effects;
 pub(super) use effects::gem as mineral;
 mod review;
 pub(super) mod sites;
+pub(super) mod stride;
 use combat::{Attack, Kind, Shot};
 pub(super) use review::{review, stage};
 const Y: Vec3 = Vec3::Y;
@@ -51,10 +52,14 @@ struct Pose {
     pub yaw: f32,
     pub gait: f32,
     pub speed: f32,
+    pub travel: Vec3,
+    pub turn_rate: f32,
+    pub ground: Option<fn(Vec3) -> f32>,
     pub age: f32,
     pub wind: f32,
     pub swing: f32,
     pub recovery: f32,
+    pub release: f32,
     pub attack: usize,
     pub contact: f32,
     pub impulse: Vec3,
@@ -97,8 +102,11 @@ struct Enemy {
     yaw: f32,
     gait: f32,
     speed: f32,
+    travel: Vec3,
+    turn_rate: f32,
     age: f32,
     state: Mode,
+    interrupted: Option<(Mode, f32, f32)>,
     left: f32,
     duration: f32,
     hp: u32,
@@ -156,8 +164,11 @@ impl Enemy {
             yaw: unit(k ^ 2) * TAU,
             gait: unit(k ^ 3) * TAU,
             speed: 0.,
+            travel: Vec3::ZERO,
+            turn_rate: 0.,
             age: unit(k) * 24.,
             state: Patrol,
+            interrupted: None,
             left: 0.,
             duration: 1.,
             hp: post.max_hp(),
@@ -229,6 +240,15 @@ impl Enemy {
         a
     }
     fn set(&mut self, state: Mode, seconds: f32) {
+        // An interruption stops damage immediately. Release the captured
+        // limb pose over the first few frames of the recoil or fall.
+        if matches!(state, Flinch | Dead) {
+            if matches!(self.state, Wind | Swing | Recover) {
+                self.interrupted = Some((self.state, self.phase(), self.age));
+            }
+        } else {
+            self.interrupted = None;
+        }
         self.state = state;
         self.left = seconds;
         self.duration = seconds.max(0.001);
@@ -238,6 +258,8 @@ impl Enemy {
     }
     fn pose(&self) -> Pose {
         let t = self.phase();
+        let (mode, action, release) = self.interrupted.map_or((self.state, t, 0.),
+            |(mode, phase, age)| (mode, phase, (self.age - age) / 0.18));
         Pose {
             kind: self.kind(),
             style:self.post.style,
@@ -245,18 +267,22 @@ impl Enemy {
             yaw: self.yaw,
             gait: self.gait,
             speed: self.speed,
+            travel: self.travel,
+            turn_rate: self.turn_rate,
+            ground: Some(terrain::footing),
             age: self.age,
-            wind: if self.state == Wind { t } else { 0. },
-            swing: if self.state == Swing {
-                t.max(0.001)
+            wind: if mode == Wind { action } else { 0. },
+            swing: if mode == Swing {
+                action.max(0.001)
             } else {
                 0.
             },
-            recovery: if self.state == Recover {
-                t.max(0.001)
+            recovery: if mode == Recover {
+                action.max(0.001)
             } else {
                 0.
             },
+            release,
             attack: self.move_id,
             contact: self.action().step(),
             impulse: self.impulse,
@@ -289,19 +315,10 @@ impl Enemy {
             return false;
         }
         self.p = p;
-        self.gait += delta.length()
-            * if h > 2.4 {
-                3.4
-            } else if h < 1.5 {
-                5.8
-            } else {
-                4.7
-            };
         true
     }
     fn drive(&mut self, vel: Vec3, dt: f32, player: Vec3, others: &[(u64, Vec3, f32)]) {
         if vel.length_squared() < 0.0001 {
-            self.speed *= (-dt * 14.).exp();
             return;
         }
         let mut dp = vel * dt;
@@ -331,7 +348,6 @@ impl Enemy {
                 avoid(p, r + radius + 0.12)
             }
         }
-        let old = self.p;
         if !self.move_to(dp) && !self.in_attack() {
             let tangent = Y.cross(dp) * self.side;
             if !self.move_to(tangent + dp * 0.26) {
@@ -344,10 +360,10 @@ impl Enemy {
         } else {
             self.blocked = 0.
         }
-        self.speed += (flat(self.p - old).length() / dt - self.speed) * (1. - (-dt * 15.).exp());
     }
     fn sense(&mut self, dt: f32, c: Camera, torch: bool, playing: bool) {
         self.age += dt;
+        self.guard += ((self.state == Guard) as u8 as f32 - self.guard) * (1. - (-14. * dt).exp());
         self.strain=(self.strain-dt*0.38).max(0.);
         self.sight -= dt;
         for v in [
@@ -419,7 +435,6 @@ impl Enemy {
         occupied: bool,
         torch: bool,
     ) {
-        self.guard += ((self.state == Guard) as u8 as f32 - self.guard) * (1. - (-14. * dt).exp());
         if self.hp == 0 || self.in_attack() {
             return;
         }
@@ -665,6 +680,8 @@ impl Band {
         for i in 0..self.members.len() {
             let e = &self.members[i];
             if e.hp == 0 || e.p.distance_squared(player) > 28. * 28. {
+                let (p, yaw) = (e.p, e.yaw);
+                self.members[i].animate_stride(dt, p, yaw);
                 continue;
             }
             let call = if !e.sees && play && c.motion.foot {
@@ -681,6 +698,7 @@ impl Band {
                 None
             };
             let e = &mut self.members[i];
+            let (p, yaw) = (e.p, e.yaw);
             if let Some(at) = call {
                 e.last = at;
                 e.alert = 2.1;
@@ -708,6 +726,7 @@ impl Band {
             } else {
                 e.think(dt, player, &self.formation, lanes[0], torch);
             }
+            e.animate_stride(dt, p, yaw);
         }
         self.warning = message;
         if play && c.motion.foot {

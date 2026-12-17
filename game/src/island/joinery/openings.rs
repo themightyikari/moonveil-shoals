@@ -24,7 +24,9 @@ impl Yard<'_> {
             for y in [0.136, head - 0.15] {
                 self.slab((w + 0.115) * s, y, 0., 0.254, 0.18, 0.39, trim.lit(1.22))
             }
-            if t < 7 {
+            if kind == 0 {
+                self.bound_post(s * 1.51, HIGH)
+            } else if t < 7 {
                 self.post(s * 1.526, 0., 0., HIGH - 0.059, 0.131, 0.258, trim)
             }
             if t == 3 || t == 5 {
@@ -274,6 +276,56 @@ impl Yard<'_> {
             }
         }
     }
+    // The building pass is opaque. Set small, faceted lights into the
+    // transom and tracery only, leaving the main sightlines open.
+    fn light(&mut self, corners: [Vec3; 4]) {
+        let centre = (corners[0] + corners[1] + corners[2] + corners[3]) * 0.25;
+        for side in [-1., 1.] {
+            let apex = centre + Z * (0.021 * side);
+            let colours = [
+                STEEL.lit(1.52),
+                COPPER.lit(0.88),
+                COPPER.lit(1.18),
+                STEEL.lit(1.16),
+            ];
+            for i in 0..4 {
+                let a = corners[i];
+                let b = corners[(i + 1) % 4];
+                let points = if side > 0. {
+                    [a, b, apex]
+                } else {
+                    [b, a, apex]
+                };
+                self.face(points, colours[i], X, 0.);
+            }
+        }
+    }
+
+    fn arch_sash(&mut self, w: f32, top: f32, trim: Finish) {
+        // A bentwood arch straddles the ironwork. The two faces join
+        // inside the reveal, behind the applied jambs.
+        let point = |i: usize, inset: f32| {
+            let (s, c) = (PI * i as f32 / 10.).sin_cos();
+            vec3(
+                (w + 0.009 - inset) * c,
+                top - 0.55 + (0.55 - inset) * s,
+                -0.108,
+            )
+        };
+        for i in 0..10 {
+            self.prism(
+                [
+                    point(i, 0.),
+                    point(i + 1, 0.),
+                    point(i + 1, 0.065),
+                    point(i, 0.065),
+                ],
+                Z * 0.216,
+                trim,
+            );
+        }
+    }
+
     pub(super) fn window(&mut self, t: usize) {
         let w = [0.63, 0.69, 0.75, 0.98, 1.00, 1.14, 0.476, 0.82, 0.77, 0.29][t];
         let top = if t == 7 { 2.26 } else { 2.03 };
@@ -294,8 +346,14 @@ impl Yard<'_> {
             let (l, r) = if s > 0. { (rough, BAY) } else { (-BAY, -rough) };
             self.field(kind, l, r, 0., cap);
             self.post(s * (w + 0.059), 0., low, top, 0.118, 0.347, trim);
-            if t < 6 {
+            if t == 0 {
+                self.bound_post(s * 1.51, HIGH);
+            } else if t < 6 {
                 self.post(s * 1.526, 0., 0., cap, 0.147, 0.245, trim)
+            }
+            if t == 2 {
+                let x = X * (s * (w + 0.059));
+                self.inlay(x + Y * (low + 0.038), x + Y * (top - 0.038), 0.177, 2);
             }
         }
         self.field(kind, -rough, rough, 0., low);
@@ -315,7 +373,31 @@ impl Yard<'_> {
                 self.rail(-BAY, BAY, y, 0., 0.132, 0.214, trim)
             }
         }
+        if matches!(t, 0..=3 | 6 | 8) {
+            // The return steps back from the jamb on both faces.
+            let edge = match t {
+                0 | 1 => PINE,
+                2 => OAK,
+                3 => ASH,
+                _ => IRON,
+            };
+            for sign in [-1., 1.] {
+                self.slab(
+                    sign * (w - 0.016),
+                    (top + low) * 0.5,
+                    0.,
+                    0.042,
+                    top - low,
+                    0.151,
+                    edge,
+                );
+            }
+            for y in [low + 0.02, top - 0.02] {
+                self.slab(0., y, 0., w * 2., 0.048, 0.144, edge);
+            }
+        }
         match t {
+            0 => self.bound_post(0., HIGH),
             1 => {
                 for s in [-1., 1.] {
                     for i in 0..7 {
@@ -337,15 +419,26 @@ impl Yard<'_> {
                     }
                 }
             }
-            2 | 4 => self.lattice(
-                -w,
-                w,
-                low,
-                top,
-                0.,
-                if t == 4 { 0.161 } else { 0.294 },
-                if t == 4 { TEAK } else { STEEL },
-            ),
+            2 | 4 => {
+                if t == 2 {
+                    self.arch_sash(w, top, trim);
+                    self.inlay(
+                        Y * (top + 0.043) - X * w,
+                        Y * (top + 0.043) + X * w,
+                        0.187,
+                        3,
+                    );
+                }
+                self.lattice(
+                    -w,
+                    w,
+                    low,
+                    top,
+                    0.,
+                    if t == 4 { 0.161 } else { 0.294 },
+                    if t == 4 { TEAK } else { STEEL },
+                )
+            }
             5 => {
                 // A shallow striped rain hood and contrasting scalloped edge.
                 for i in 0..13 {
@@ -378,7 +471,26 @@ impl Yard<'_> {
             6 => {
                 self.post(0., 0., low, top, 0.058, 0.133, trim);
                 for s in [-1., 1.] {
-                    for q in [0., 0.43] {
+                    // Two fitted shoulders and the pointed lights beneath.
+                    let peak = Y * top;
+                    let corner = vec3(w * s, top - 0.411, 0.);
+                    let band = 0.252;
+                    let mut pane = [peak, corner, corner - Y * band, peak - Y * band];
+                    if s > 0. {
+                        pane.reverse();
+                    }
+                    self.light(pane);
+                    self.prism(
+                        [
+                            peak + vec3(s * 0.003, 0.034, -0.129),
+                            vec3(s * (w + 0.016), top + 0.034, -0.129),
+                            corner + vec3(s * 0.016, 0.001, -0.129),
+                            peak + vec3(s * 0.024, -0.014, -0.129),
+                        ],
+                        Z * 0.258,
+                        trim.lit(0.91),
+                    );
+                    for q in [0., band] {
                         self.rod(
                             vec3(0., top - q, 0.),
                             vec3(w * s, top - q - 0.411, 0.),
@@ -403,6 +515,31 @@ impl Yard<'_> {
             9 => self.rail(-w - 0.058, w + 0.058, low + 0.26, 0., 0.043, 0.042, IRON),
             _ => {
                 let n = if t == 3 { 4 } else { 3 };
+                let bar = if t == 3 { 1.733 } else { 1.481 };
+                if t == 3 {
+                    for j in 0..n {
+                        let x = -w + j as f32 * 2. * w / n as f32;
+                        let next = x + 2. * w / n as f32;
+                        self.light([
+                            vec3(x, bar, 0.),
+                            vec3(next, bar, 0.),
+                            vec3(next, top, 0.),
+                            vec3(x, top, 0.),
+                        ]);
+                    }
+                    for side in [-1., 1.] {
+                        for (sign, z) in [(-1., 0.079), (1., 0.105)] {
+                            self.stock(
+                                vec3(-sign * 1.458, 0.11, side * z),
+                                vec3(sign * 1.093, low - 0.068, side * z),
+                                Y * 0.049,
+                                Z * 0.021,
+                                0.008,
+                                ASH,
+                            );
+                        }
+                    }
+                }
                 for j in 1..n {
                     self.post(
                         -w + 2. * w * j as f32 / n as f32,
@@ -417,7 +554,7 @@ impl Yard<'_> {
                 self.rail(
                     -w,
                     w,
-                    if t == 3 { 1.733 } else { 1.481 },
+                    bar,
                     0.,
                     0.066,
                     0.074,

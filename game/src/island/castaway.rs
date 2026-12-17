@@ -12,6 +12,7 @@ const Y: Vec3 = Vec3::Y;
 const Z: Vec3 = Vec3::Z;
 const TORCH: usize = 41;
 const MACHETE: usize = 36;
+use super::homestead::HAMMER;
 const ROLL_TIME: f32 = 0.60;
 const HURT_TIME: f32 = 0.44;
 const TOOL_TIME: f32 = 0.42;
@@ -933,6 +934,17 @@ impl Frame {
         }
         let tip = self.shifted(Y * reach);
         match k {
+            HAMMER => {
+                // Oak-handled shipwright's hammer with a brass eye, a
+                // polished striking face and a tapered cross peen.
+                tip.slab(m, Vec3::ZERO, vec3(0.046, 0.047, 0.071), STEEL);
+                tip.slab(m, Vec3::ZERO, vec3(0.048, 0.049, 0.015), GOLD);
+                tip.shaft(m, -Z * 0.067, -Z * 0.106, 0.034, 0.047, STEEL, BRASS);
+                tip.shaft(m, -Z * 0.106, -Z * 0.121, 0.047, 0.045, STEEL * 1.8, BRASS);
+                tip.child(Z * 0.057, Mat3::from_rotation_x(PI * 0.5))
+                    .shape(m, &[(0., 0.042, 0.043, 0.), (0.078, 0.048, 0.009, 0.)], 8, STEEL, BRASS);
+                tip.shaft(m, Y * 0.045, Y * 0.058, 0.021, 0.019, TAN, BRASS);
+            }
             TORCH => {
                 self.tube(m, Y * (reach - 0.147), Y * reach, 0.027, 0.052, BROWN);
                 for j in 0..6 {
@@ -1048,7 +1060,7 @@ impl Frame {
 }
 
 fn equipped(t: Option<usize>) -> Option<usize> {
-    t.filter(|k| matches!(*k,0..=3|34..=38|TORCH))
+    t.filter(|k| matches!(*k,0..=3|34..=38|TORCH|HAMMER))
 }
 include!("castaway/motion.rs");
 
@@ -1349,7 +1361,7 @@ impl Actor {
             }
             return None;
         };
-        if !c.motion.foot && !matches!(k, TORCH | MACHETE | 0 | 34) {
+        if !c.motion.foot && !matches!(k, TORCH | MACHETE | HAMMER | 0 | 34) {
             return None;
         }
         let action = self.action();
@@ -2222,7 +2234,7 @@ mod tests {
                 assert_eq!(a.spin, 0.)
             }
         }
-        for id in [0, 1, 34, 35, 36, 37, TORCH] {
+        for id in [0, 1, 34, 35, 36, 37, TORCH, HAMMER] {
             a.swing();
             a.tick(0.09, c);
             let mut m = Mesh::default();

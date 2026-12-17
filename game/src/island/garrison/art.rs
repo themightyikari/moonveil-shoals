@@ -2,7 +2,7 @@
 //! The two joints and their blend are assigned in bind space only once per LOD.
 //! Attack clocks are supplied by the same state machine that computes contact.
 use super::super::{Camera, Mesh};
-use super::{Pose, HEIGHT};
+use super::Pose;
 use glam::{vec3, Mat3, Vec3};
 use std::{
     f32::consts::{PI, TAU},
@@ -14,6 +14,7 @@ const Y: Vec3 = Vec3::Y;
 const Z: Vec3 = Vec3::Z;
 const SKIN: f32 = 20.25;
 const FIRE: f32 = 110.;
+mod limbs;
 include!("art/storm.rs");
 static RES: std::sync::LazyLock<[&[u8]; 27]> = std::sync::LazyLock::new(|| [
     crate::artwork::bytes(18),
@@ -83,29 +84,30 @@ fn joints(k: usize, p: Vec3) -> (usize, usize, f32) {
                 }
                 return (0, 1, ramp((y - 0.44) * 7.));
             }
-            if z > 0.142 && y > 0.137 && x > 0.115 {
-                return (0, 3 + i, ramp((z - 0.142) * 6.));
+            if z > 0.15 && y > 0.137 && x > 0.115 {
+                return (0, 3 + i, ramp((z - 0.15) * 6.));
             }
-            if z > 0.06 && y > 0.18 {
-                return (0, 9 + i, ramp((x - 0.17) * 5.) * ramp((0.142 - z) * 13.));
-            }
-            let leg = if z < -0.27 {
+            let leg = if z < -0.24 {
                 0
-            } else if z < -0.10 {
+            } else if z < -0.02 {
                 1
             } else {
                 2
             };
+            let thigh = 5 + 2 * leg + i;
+            if x > 0.38 && y < 0.29 {
+                return (thigh, thigh + 6, ramp((0.29 - y) * 7.));
+            }
             (
                 0,
-                5 + 2 * leg + i,
-                ramp((x - 0.17) * 5.).max(ramp((0.25 - y) * 6.)),
+                thigh,
+                ramp((x - 0.17) * 5.),
             )
         }
         2 | 7 => {
             let cat = k == 2;
             let tail = if cat { -0.79 } else { -0.58 };
-            if z < tail - 0.122 || (z < tail + 0.10 && y > 0.45) || z < tail && y > 0.255 {
+            if z < tail - 0.122 || (z < tail + 0.10 && y > 0.45) || z < tail && y > 0.255 && x < 0.10 {
                 return (0, 2, ramp((tail + 0.10 - z) * 4.5));
             }
             if z > 0.38 && y > 0.46 {
@@ -113,14 +115,19 @@ fn joints(k: usize, p: Vec3) -> (usize, usize, f32) {
             }
             let leg = if z > 0. { 3 + i } else { 5 + i };
             let hip = ramp((0.63 - y) * 4.1) * ramp((z.abs() - 0.025) * 7.);
-            if y < 0.33 && z.abs() > 0.12 {
-                (leg, leg + 4, ramp((0.33 - y) * 7.))
+            if y < 0.18 && z.abs() > 0.12 {
+                (leg + 4, leg + 8, ramp((0.18 - y) * 14.))
+            } else if y < 0.34 && z.abs() > 0.12 {
+                (leg, leg + 4, ramp((0.34 - y) * 7.))
             } else {
                 (0, leg, hip)
             }
         }
         _ => {
             let golem = k == 3 || k == 6;
+            if y > 0.78 && x < 0.15 {
+                return (1, 14, ramp((y - 0.78) * 10.) * ramp((0.15 - x) * 17.));
+            }
             if k == 4 && y > 0.58 && z < -0.035 && x > 0.158 {
                 return (1, 8 + i, ramp((x - 0.158) * 5.));
             }
@@ -160,8 +167,14 @@ fn joints(k: usize, p: Vec3) -> (usize, usize, f32) {
                 return (2 + i, 4 + i, ramp((x - elbow + 0.042) / 0.084));
             }
             let rise = if golem { 0.54 } else { 0.51 };
+            if y < 0.15 {
+                return (10 + i, 12 + i, ramp((0.15 - y) * 13.));
+            }
+            if y < 0.31 {
+                return (6 + i, 10 + i, ramp((0.31 - y) * 6.25));
+            }
             if y < rise {
-                let w = ramp((rise - y) * 6.) * ramp((x - 0.018) * 22.);
+                let w = ramp((rise - y) * 6.) * ramp((x - 0.018) * 22.).max(ramp((0.40 - y) * 12.));
                 return (0, 6 + i, w);
             }
             (0, 1, ramp((y - rise) * 6.3))
@@ -176,7 +189,7 @@ fn shape(k: usize, lod: usize) -> &'static Shape {
         std::array::from_fn(|_| {
             let n = u32::from_le_bytes(bytes[0..4].try_into().unwrap()) as usize;
             let m = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
-            let v: Vec<Point> = bytes[8..8 + 12 * n]
+            let mut v: Vec<Point> = bytes[8..8 + 12 * n]
                 .chunks_exact(12)
                 .map(|r| {
                     let pos = |t: usize| i16::from_le_bytes([r[t], r[t + 1]]) as f32 / if model>=12 {14500.}else{20600.};
@@ -187,12 +200,13 @@ fn shape(k: usize, lod: usize) -> &'static Shape {
                         fit_handle(model - 22, &mut p, &mut n);
                     }
                     let rgb = vec3(r[9] as f32, r[10] as f32, r[11] as f32) / 255.;
-                    let (a,b,w)=if model>=12{
-                        let side=usize::from(p.x>0.);
-                        if p.y>0.31 && p.x.abs()>0.125 && p.y<0.87{
-                            let upper=ramp((p.x.abs()-0.125)*9.);
-                            if upper<1.{(1,2+side,upper)}else{(2+side,4+side,ramp((p.x.abs()-0.236)*10.))}
-                        }else{joints(0,p)}
+                    let (a,b,w)=if model>=22 {
+                        (0, 0, 0.)
+                    }else if (12..=14).contains(&model) {
+                        p.z -= WYRM_HIP[model - 12];
+                        wyrm_skin(model - 12, p)
+                    }else if model >= 15 {
+                        limbs::frontier_skin(model, p)
                     }else if model>=8{
                         let side=usize::from(p.x>0.);
                         let x=p.x.abs();
@@ -230,6 +244,20 @@ fn shape(k: usize, lod: usize) -> &'static Shape {
                     }
                 })
                 .collect();
+            if model < 22 {
+                // Decimation clips different amounts off individual soles.
+                // Keep the same rest height at both LOD boundaries.
+                let mut sole = [f32::INFINITY; 17];
+                for point in &v {
+                    sole[point.b] = sole[point.b].min(point.p.y);
+                }
+                for point in &mut v {
+                    let floor = sole[point.b];
+                    if floor < 0.055 {
+                        point.p.y -= floor * ramp((0.17 - point.p.y) * 10.);
+                    }
+                }
+            }
             bytes = &bytes[8 + 12 * n..];
             let mut i: Vec<u16> = bytes[..m * 2]
                 .chunks_exact(2)
@@ -285,7 +313,7 @@ impl Joint {
     }
 }
 struct Rig {
-    joint: [Joint; 12],
+    joint: [Joint; 17],
     k: usize,
     run: f32,
     prepare: f32,
@@ -295,7 +323,8 @@ struct Rig {
     glow: f32,
 }
 impl Rig {
-    fn new(a: &Pose) -> Self {
+    fn timed(a: &Pose) -> Self {
+        let active = 1. - ramp(a.release);
         let flying = a.swing > 0.;
         let resting = a.recovery > 0.;
         let contact = if a.contact > 0. { a.contact } else { 0.42 };
@@ -321,17 +350,20 @@ impl Rig {
         } else {
             (a.swing * PI).sin().max(0.)
         };
-        let glow = (a.wind * 0.87 + lift).clamp(0., 1.);
-        let mut s = Self {
-            joint: [Joint::ID; 12],
+        let glow = active * (0.87 * prepare + cast * (1. - finish)).clamp(0., 1.);
+        Self {
+            joint: [Joint::ID; 17],
             k: a.kind,
-            run: (a.speed * 0.43).clamp(0., 1.) * (1. - a.dead),
-            prepare,
-            cast,
-            finish,
-            lift,
+            run: a.stepping() * (0.33 + 0.67 * (a.speed * 0.32).min(1.)),
+            prepare: prepare * active,
+            cast: cast * active,
+            finish: finish * active,
+            lift: lift * active,
             glow,
-        };
+        }
+    }
+    fn new(a: &Pose) -> Self {
+        let mut s = Self::timed(a);
         match a.kind {
             1 => s.scorpion(a),
             2 | 7 => s.hunter(a),
@@ -354,10 +386,11 @@ impl Rig {
                 self.joint[1] = self.joint[1].bend(vec3(0., 0.38, -0.57),
                     rx(-0.46 * jolt + 0.74 * buckle) * rz(0.66 * slump));
                 self.joint[2] = self.joint[1].bend(vec3(0., 0.85, -0.37), rx(-0.69 * sag));
-                for j in 3..11 {
+                for j in 3..17 {
                     let side = if j % 2 == 0 { 1. } else { -1. };
+                    let flinch = if j < 5 { 0.19 * jolt } else { 0. };
                     self.joint[j] = self.joint[j].bend(vec3(side * 0.17, 0.23, 0.),
-                        rz(side * (0.15 * jolt + 0.89 * slump)) * ry(-side * 0.27 * buckle));
+                        rz(side * (flinch + 0.89 * slump)) * ry(-side * 0.27 * buckle));
                 }
             }
             2 | 7 => {
@@ -367,10 +400,13 @@ impl Rig {
                 for j in 3..7 {
                     let sign = if j < 5 { 1. } else { -1. };
                     let hip = vec3(0., 0.49, 0.39 * sign);
-                    let fold = rx(sign * (0.46 * sag + 0.23 * jolt));
-                    self.joint[j] = self.joint[j].bend(hip, fold);
-                    self.joint[j + 4] = self.joint[j + 4].bend(hip, fold)
-                        .bend(hip - Y * 0.23, rx(-sign * 1.13 * sag));
+                    let fold = rx(sign * (0.46 * buckle + 0.23 * jolt * buckle));
+                    let thigh = Joint::ID.bend(hip, fold);
+                    let shin = thigh.bend(hip - Y * 0.23, rx(-sign * 1.13 * buckle));
+                    self.joint[j] = thigh.compose(self.joint[j]);
+                    for limb in [j + 4, j + 8] {
+                        self.joint[limb] = shin.compose(self.joint[limb]);
+                    }
                 }
             }
             _ => {
@@ -379,7 +415,7 @@ impl Rig {
                 let trunk = rz(-0.34 * x + 0.09 * slump)
                     * ry(-0.46 * x) * rx(0.29 * z + 0.47 * sag - 0.35 * slump);
                 let hip = Y * 0.485;
-                for j in [1, 2, 3, 4, 5, 8, 9] {
+                for j in [1, 2, 3, 4, 5, 8, 9, 14] {
                     self.joint[j] = Joint::ID.bend(hip, trunk).compose(self.joint[j]);
                 }
                 for i in 0..2 {
@@ -391,8 +427,13 @@ impl Rig {
                             .compose(self.joint[j]);
                     }
                     let thigh = vec3(0.092 * side, 0.445, 0.);
-                    self.joint[6 + i] = self.joint[6 + i].bend(thigh,
-                        rx(-sag * (0.48 + 0.25 * side)) * rz(side * 0.26 * slump));
+                    let fold = Joint::ID.bend(thigh, rx(-buckle * (0.48 + 0.25 * side))
+                        * rz(side * 0.26 * slump));
+                    let shin = fold.bend(thigh - Y * 0.195, rx(0.89 * buckle));
+                    self.joint[6 + i] = fold.compose(self.joint[6 + i]);
+                    for j in [10 + i, 12 + i] {
+                        self.joint[j] = shin.compose(self.joint[j]);
+                    }
                 }
             }
         }
@@ -402,7 +443,8 @@ impl Rig {
         let k = self.k;
         let golem = k == 3 || k == 6;
         let staff = k == 5;
-        let pulse = (a.age * 2.4).sin();
+        let pulse = (a.age * if golem { 1.53 } else { 2.4 }).sin()
+            * (1. - ramp(a.dead * 2.));
         let (w, c, f) = (self.prepare, self.cast, self.finish);
         let r = self.run;
         let strike = a.attack;
@@ -423,15 +465,20 @@ impl Rig {
             0.
         };
         let brace = if golem { 0.03 } else { 0.015 };
-        let crouch = brace * w + 0.015 * shield + 0.02 * f;
-        let bounce = if staff {
+        let land = (c - f).max(0.);
+        let crouch = brace * w + 0.015 * shield + 0.02 * f + 0.059 * a.stagger
+            + if overhead || stomp { 0.067 * land } else { 0.026 * land };
+        let bounce = if a.hovering() {
             0.054 + 0.022 * pulse
         } else {
-            0.017 * r * (a.gait * 2.).sin()
+            -0.012 + 0.005 * pulse - r * (0.027 + 0.023 * (a.gait * 2.).cos())
         };
+        let sway = if golem { 0.047 } else { 0.028 };
+        let transfer = -sway * a.gait.sin() * r;
+        let load = if stomp { 0.069 * w } else { 0. };
         let weight = Joint::ID.slide(
             Y * (bounce - crouch)
-                + X * (0.021 * r * a.gait.sin() + if stomp { 0.069 * w } else { 0. }),
+                + X * (transfer + load) + Z * (0.069 * c - 0.037 * w - 0.042 * f),
         );
         self.joint[0] = weight;
         let incline = if overhead {
@@ -445,31 +492,30 @@ impl Rig {
         };
         let trunk = weight.bend(
             Y * 0.495,
-            ry(twist + 0.079 * r * a.gait.sin())
-                * rx(incline + if a.style==13 {0.21+0.034*(a.age*2.3).sin()} else {0.03} + 0.09 * r - 0.22 * a.hurt + 0.016 * pulse),
+            ry(twist - 0.125 * r * a.gait.cos())
+                * rz(-transfer - 0.085 * a.travel.x * r)
+                * rx(incline + if a.style==13 {0.21+0.034*(a.age*2.3).sin()} else {0.03} + 0.12 * r * a.travel.z - 0.22 * impact(a) + 0.016 * pulse),
         );
         self.joint[1] = trunk;
+        let glance = (1. - self.glow) * (1. - r) * (1. - ramp(a.dead * 2.));
+        self.joint[14] = trunk.bend(Y * 0.76,
+            ry(0.17 * (a.age * 1.25).sin() * glance - 0.32 * twist)
+                * rx(-0.34 * incline + 0.039 * pulse + 0.19 * a.stagger));
         for i in 0..2 {
             let s = 2. * i as f32 - 1.;
             let primary = i == 0;
-            let reach = a.gait.sin() * s * r;
-            let knee = (s * a.gait.cos()).max(0.) * r;
-            let hip = if golem { 0.132 } else { 0.081 };
-            let leg = weight
-                .bend(vec3(s * hip, 0.435, 0.), rx(-0.38 * reach))
-                .slide(Y * (knee * 0.062 - bounce * (1. - 0.8 * knee) + crouch * 0.95));
-            self.joint[6 + i] = if stomp && primary {
-                leg.bend(vec3(s * hip, 0.405, 0.), rx(-0.76 * w))
-                    .slide(Y * (0.13 * w))
-            } else if staff {
-                leg.slide(Y * bounce)
-            } else {
-                leg
-            };
+            let reach = self.boot(a, i, weight, stomp) * (1. - self.glow);
             let (sx, sy, ex, ey) = match a.style{
                 1=>(0.179,0.733,0.286,0.586),
                 2|4=>(0.128,0.72,0.222,0.623),
                 3=>(0.15,0.706,0.228,0.578),
+                11=>(0.124,0.702,0.238,0.619),
+                12=>(0.178,0.681,0.274,0.541),
+                13=>(0.139,0.705,0.295,0.701),
+                14=>(0.155,0.716,0.267,0.608),
+                15=>(0.153,0.623,0.244,0.495),
+                16=>(0.162,0.731,0.273,0.623),
+                17=>(0.217,0.651,0.358,0.563),
                 _=>match k {
                 0 => (0.151, 0.759, 0.307, 0.748),
                 4 => (0.148, 0.702, 0.272, 0.564),
@@ -524,6 +570,8 @@ impl Rig {
                     0.38 + 0.72 * shield,
                 )
             };
+            let neutral = if primary || golem { 0.27 } else { 0.38 + 0.72 * a.guard };
+            let flex = neutral + (flex - neutral) * (w + c).min(1.);
             if a.style==13{
                 // Long, outstretched bind pose. Lead with a dragging arm, then
                 // rotate the shoulder toward the victim on the rush.
@@ -535,10 +583,10 @@ impl Rig {
                     *rz(-s*(1.4-0.31*w*lead));
                 let wrist=rx(-0.14-0.22*sway-0.32*w)*ry(-s*(0.19+0.17*c));
                 self.joint[2+i]=trunk.bend(sh,advance);
-                self.joint[4+i]=trunk.bend(el,wrist).bend(sh,advance);
+                self.joint[4+i]=self.joint[2+i].bend(el,wrist);
                 continue
             }
-            let rest = if a.style==1||a.style==3 { 0.145 }else if k == 0 {
+            let rest = if a.style >= 11 { 0.37 } else if a.style==1||a.style==3 { 0.145 }else if k == 0 {
                 1.17
             } else if golem {
                 0.26
@@ -546,13 +594,12 @@ impl Rig {
                 0.43
             };
             let bend = if primary && !golem { 0.23 } else { 0.05 };
-            let tilt = rest - 0.19 * (up.abs().min(1.));
+            let tilt = rest - 0.13 * (up.abs().min(1.)) + s * a.travel.x * r * 0.11;
             let drive =
-                ry(-s * across) * rx(-up - bend + 0.23 * reach + 0.041 * pulse) * rz(-s * tilt);
+                ry(-s * across) * rx(-up - bend + 0.39 * reach + 0.041 * pulse) * rz(-s * tilt);
             self.joint[2 + i] = trunk.bend(sh, drive);
-            self.joint[4 + i] = trunk
-                .bend(el, rz(s * tilt) * rx(-flex) * rz(-s * tilt))
-                .bend(sh, drive);
+            self.joint[4 + i] = self.joint[2 + i]
+                .bend(el, rz(s * tilt) * rx(-flex) * rz(-s * tilt));
             if k == 4 {
                 let spread = 0.22 * (a.age * 2.47).sin() + 0.62 * w - 0.48 * c;
                 self.joint[8 + i] =
@@ -575,11 +622,14 @@ impl Rig {
         } else {
             0.
         };
-        let lift = 0.012 * (2. * a.gait).cos() * pace + 0.006 * (a.age * 3.4).sin();
-        let root = Joint::ID.slide(Y * (height + lift - pull));
+        let lift = -0.026 * (2. * a.gait).cos() * pace + 0.009 * (a.age * 3.4).sin();
+        let landing = if leap { 0.073 * f } else { 0. };
+        let root = Joint::ID.slide(Y * (height + lift - pull - landing - 0.064 * a.stagger)
+            + Z * (0.084 * c - 0.052 * w - 0.055 * f) - X * a.travel.x * pace * 0.042);
         let spine = root.bend(
             Y * 0.56,
-            ry(sway) * rx(-0.086 * w + 0.09 * c - 0.17 * a.hurt + 0.038 * pace * a.gait.sin()),
+            ry(sway + 0.045 * pace * a.gait.sin())
+                * rx(-0.086 * w + 0.09 * c - 0.17 * impact(a) + 0.054 * pace * a.gait.sin()),
         );
         self.joint[0] = spine;
         let nod = if leap {
@@ -591,44 +641,26 @@ impl Rig {
         };
         self.joint[1] = spine.bend(
             vec3(0., 0.66, 0.43),
-            rx(nod - 0.22 * a.guard) * ry((1. - self.glow) * 0.089 * (a.age * 2.2).sin()),
+            rx(nod - 0.22 * a.guard) * ry((1. - self.glow) * 0.089 * (a.age * 2.2).sin()
+                + if a.attack == 2 && !cat { -0.52 * w + 0.12 * c } else { 0. }),
         );
         self.joint[2] = spine.bend(
             vec3(0., 0.56, if cat { -0.74 } else { -0.58 }),
-            ry(0.46 * (a.age * 3.2 + a.gait * 0.25).sin()) * rx(0.13 + 0.21 * w - 0.48 * a.guard),
+            ry(0.37 * (a.age * 3.2).sin() + 0.25 * pace * a.gait.sin() - 0.51 * sway)
+                * rx(0.13 + 0.21 * w - 0.48 * a.guard - 0.24 * self.lift),
         );
         for i in 0..4 {
-            let s = if i % 2 == 0 { -1. } else { 1. };
-            let fore = i < 2;
-            let q = if fore { 1. } else { -1. };
-            let run = a.gait.sin() * pace * s * q;
-            let step = (a.gait.cos() * s * q).max(0.) * pace;
-            let p = vec3(s * 0.156, 0.49, if fore { 0.357 } else { -0.435 });
-            let raise = if leap {
-                q * 0.92 * self.lift
-            } else if swipe && i == 0 {
-                1.57 * w + 1.08 * c - 0.72 * f
-            } else {
-                0.
-            };
-            let shoulder = spine
-                .bend(p, rx(-run * 0.55 - raise))
-                .slide(Y * (pull - lift + 0.084 * step));
-            self.joint[3 + i] = shoulder;
-            self.joint[7 + i] = shoulder.bend(
-                p - Y * 0.24,
-                rx(q * (step * 0.65 + 0.27 * w) - 0.21 * raise),
-            );
+            self.paw(a, spine, i);
         }
     }
     fn scorpion(&mut self, a: &Pose) {
         let (w, c, f) = (self.prepare, self.cast, self.finish);
         let sting = a.attack == 1;
         let spit = a.attack == 2;
-        let lash = if sting {
+        let lash = 0.11 * (a.age * 2.8).sin() * (1. - self.glow) + if sting {
             1.18 * c - 0.26 * f - 0.32 * w
         } else {
-            0.11 * (a.age * 2.8).sin() + 0.26 * w
+            0.26 * w
         };
         let lift = if spit {
             -0.64 * w - 0.26 * c
@@ -637,7 +669,9 @@ impl Rig {
         };
         let root = Joint::ID
             .bend(vec3(0., 0.33, -0.23), rx(lift - 0.16 * a.hurt))
-            .slide(Y * (a.gait * 2.).sin() * 0.02 * self.run);
+            .slide(Y * (0.019 * (a.gait * 2.).sin() * self.run
+                + 0.008 * (a.age * 2.75).sin() - 0.035 * w - 0.042 * a.stagger)
+                + Z * (0.052 * c - 0.04 * w - 0.035 * f));
         self.joint[0] = root;
         self.joint[1] = root.bend(
             vec3(0., 0.38, -0.57),
@@ -655,17 +689,22 @@ impl Rig {
             };
             self.joint[3 + i] = root.bend(
                 vec3(sign * 0.186, 0.288, 0.118),
-                ry(sign * reach) * rx(-0.46 * w + 0.14 * c + 0.084 * sign * a.gait.cos()),
+                ry(sign * reach) * rx(-0.46 * w + 0.14 * c
+                    + sign * (0.084 * self.run * a.gait.cos() + 0.052 * (a.age * 2.9).sin())),
             );
             for j in 0..3 {
-                let phase = a.gait + PI * (j + i) as f32;
-                self.joint[5 + 2 * j + i] = Joint::ID.slide(
-                    vec3(
-                        sign * 0.04 * phase.cos(),
-                        0.09 * phase.sin().max(0.),
-                        0.084 * phase.cos(),
-                    ) * self.run,
-                )
+                let phase = PI * (j + i) as f32 + 0.19 * j as f32;
+                let leg = 5 + 2 * j + i;
+                let tip = vec3(sign * if j == 2 { 0.48 } else { 0.56 }, 0.,
+                    [-0.35, -0.09, 0.125][j]);
+                let mut step = a.foot(tip, phase, 0.59, 0.083);
+                step.y += a.ground_at(tip + step);
+                let knee = vec3(sign * 0.43, 0.27, tip.z - 0.04);
+                self.joint[leg] = root.bend(vec3(sign * 0.17, 0.23, tip.z),
+                    ry(-sign * step.z * 1.79) * rz(sign * step.y * 2.5));
+                self.joint[leg + 6] = limbs::segment(knee, tip, self.joint[leg].at(knee), tip + step);
+                let offset = tip + step - self.joint[leg + 6].at(tip);
+                self.joint[leg + 6] = self.joint[leg + 6].slide(offset);
             }
         }
     }
@@ -746,7 +785,11 @@ impl Outfit<'_> {
         } else {
             0.84 - 0.48 * w + 0.88 * c + 0.33 * f
         };
-        let base = ry(spin) * rx(pitch) * rz(0.17 - 0.13 * c);
+        let swing = rig.run * (1. - rig.glow) * a.gait.cos();
+        let recoil = impact(a);
+        let base = ry(spin + 0.09 * swing - 0.27 * a.impulse.x * recoil)
+            * rx(pitch + 0.11 * swing + 0.31 * a.stagger - 0.16 * recoil)
+            * rz(0.17 - 0.13 * c - 0.23 * a.guard);
         let dir = base * Y;
         let edge = base * Z;
         let width = base * X;
@@ -843,7 +886,11 @@ impl Outfit<'_> {
         } else {
             vec3(0.422, 0.748, 0.001)
         });
-        let boss = palm + Z * 0.098;
+        let brace = a.guard.max(if a.attack == 2 { w } else { 0. });
+        let angle = ry(0.46 * (1. - brace) - 0.31 * c + 0.11 * swing)
+            * rx(0.054 + 0.18 * brace - 0.22 * recoil);
+        let face = angle * Z;
+        let boss = palm + face * 0.098;
         self.shaft(
             palm,
             boss,
@@ -853,16 +900,16 @@ impl Outfit<'_> {
             SKIN,
         );
         self.shaft(
-            boss - Z * 0.009,
-            boss + Z * 0.008,
+            boss - face * 0.009,
+            boss + face * 0.008,
             0.123,
             0.112,
             bronze,
             SKIN,
         );
         self.shaft(
-            boss + Z * 0.008,
-            boss + Z * 0.055,
+            boss + face * 0.008,
+            boss + face * 0.055,
             0.108,
             0.001,
             steel * 0.37,
@@ -870,11 +917,11 @@ impl Outfit<'_> {
         );
         for j in 0..8 {
             let (sn, co) = (TAU * j as f32 / 8.).sin_cos();
-            let pin = boss + (X * co + Y * sn) * 0.094 + Z * 0.017;
+            let pin = boss + angle * (X * co + Y * sn) * 0.094 + face * 0.017;
             self.crystal(
                 pin,
                 0.007,
-                Z,
+                face,
                 if a.guard > 0.2 {
                     vec3(0.06, 0.93, 1.63)
                 } else {
@@ -883,9 +930,9 @@ impl Outfit<'_> {
             );
         }
         self.crystal(
-            boss + Z * 0.061,
+            boss + face * 0.061,
             0.034,
-            Z,
+            face,
             if a.guard > 0.2 {
                 vec3(0.06, 0.93, 1.63)
             } else {
@@ -894,7 +941,7 @@ impl Outfit<'_> {
         );
     }
 }
-pub(super) fn draw(m: &mut Mesh, c: Camera, a: Pose) {
+pub(super) fn draw(m: &mut Mesh, c: Camera, mut a: Pose) {
     let k = a.kind;
     let d = c.eye.distance(a.p);
     let lod = if d < 7.9 {
@@ -904,13 +951,15 @@ pub(super) fn draw(m: &mut Mesh, c: Camera, a: Pose) {
     } else {
         2
     };
+    if lod == 2 || a.dead > 0. {
+        a.ground = None;
+    }
     if (8..=10).contains(&a.style){wyrm(m,&a,lod);return}
     let model = shape(if a.style>=11 {a.style as usize+4}else if (1..=4).contains(&a.style){7+a.style as usize}else{k},lod);
     let rig = Rig::new(&a);
-    let h = HEIGHT[k]*match a.style {1|3=>1.12,11=>1.17,12=>0.87,13=>0.99,14=>1.08,15=>1.03,16=>1.16,17=>1.34,5=>1.27,6=>1.10,7=>1.19,2|4=>0.88,_=>1.};
+    let h = a.height();
     let topple = ramp((a.dead - 0.15) / 0.39);
     let collapse = ramp((a.dead - 0.78) / 0.22);
-    let react = impact(&a);
     let tilt = if matches!(k, 1 | 2 | 7) { 0.19 } else if a.impulse.z > 0. { 1.44 } else { -1.57 };
     let side = if a.impulse.x < 0. { 1. } else { -1. };
     let fall = topple - (PI * ramp((a.dead - 0.54) / 0.13)).sin() * 0.053;
@@ -918,13 +967,13 @@ pub(super) fn draw(m: &mut Mesh, c: Camera, a: Pose) {
         * rz(if matches!(k, 1 | 2 | 7) {
             side * fall * 1.61
         } else {
-            side * 0.24 * fall - 0.081 * react * a.impulse.x
+            side * 0.24 * fall
         })
-        * rx(tilt * fall + react * 0.087 * a.impulse.z);
+        * rx(tilt * fall);
     let offset = if a.style==11{(0.32+0.18*(a.age*2.51).sin()) * (1. - topple)}else{0.};
     let root = Joint {
         r: rot,
-        t: a.p + Y * offset + ry(a.yaw) * a.impulse * (h * (0.083 * react + 0.16 * topple)),
+        t: a.p + Y * offset + ry(a.yaw) * a.impulse * (h * 0.16 * topple),
     };
     let base = m.vtx.len() as u32;
     m.vtx.reserve(model.v.len());
@@ -934,7 +983,10 @@ pub(super) fn draw(m: &mut Mesh, c: Camera, a: Pose) {
     for v in &model.v {
         let left = rig.joint[v.a];
         let right = rig.joint[v.b];
-        let pos = left.at(v.p).lerp(right.at(v.p), v.w);
+        let mut pos = left.at(v.p).lerp(right.at(v.p), v.w);
+        if a.ground.is_none() && a.dead == 0. {
+            pos.y = pos.y.max(0.);
+        }
         let n = (left.r * v.n)
             .lerp(right.r * v.n, v.w)
             .try_normalize()
@@ -973,6 +1025,8 @@ fn impact(a: &Pose) -> f32 {
     ramp((1. - a.hurt) / 0.21) * ramp(a.hurt / 0.74)
 }
 
+#[cfg(test)]
+mod checks;
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -221,6 +221,17 @@ impl Plot {
     }
 }
 static FOOTPRINTS: RwLock<Vec<Plot>> = RwLock::new(Vec::new());
+// Snapshot the rotated planting beds once for the meadow pass. Their
+// footprints remain stable as crops grow and irrigation levels change.
+pub(super) fn bed_bounds() -> Vec<(Vec3, Vec3)> {
+    FOOTPRINTS
+        .read()
+        .unwrap()
+        .iter()
+        .filter(|bed| bed.crop())
+        .map(|bed| (bed.p, bed.bounds()))
+        .collect()
+}
 pub(super) fn room(eye: Vec3, body: f32) -> bool {
     !FOOTPRINTS
         .read()

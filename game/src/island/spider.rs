@@ -173,7 +173,6 @@ impl Hunter {
                 .up
                 .lerp(up, 1. - (-17. * dt / n as f32).exp())
                 .normalize_or_zero();
-            self.gait += hop.length() * 5.9;
             done = true;
         }
         done
@@ -383,11 +382,14 @@ impl Hunter {
             }
         }
         let actual = flat(self.p - previous) / dt;
-        if let Some(direction) = actual.try_normalize() {
-            self.plan.stride = vec3(Y.cross(forward).dot(direction), 0., forward.dot(direction));
-        }
         let speed = if lunge { 0. } else { actual.length() };
         self.speed += (speed - self.speed) * (1. - (-dt * 17.).exp());
+        if !lunge && speed > 0. {
+            let facing = heading(self.yaw);
+            self.plan.stride = vec3(Y.cross(facing).dot(actual), 0., facing.dot(actual)) / speed;
+            let length = self.scale * self.stride_length();
+            self.gait = (self.gait + TAU * speed * dt / length).rem_euclid(TAU);
+        }
         if lunge {
             if !walked {
                 self.plan.obstructed = true

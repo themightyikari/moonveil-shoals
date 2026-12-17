@@ -62,7 +62,7 @@ This software contains source code provided by NVIDIA Corporation.
 
 ## DirectX Shader Compiler
 
-Moonveil Shoals 45.2 includes the x64 `dxcompiler.dll` and `dxil.dll` from [Microsoft.Direct3D.DXC 1.9.2602.17](https://www.nuget.org/packages/Microsoft.Direct3D.DXC/1.9.2602.17). The accompanying notices ship beside those files in `compiler/LICENSE-LLVM.txt` and `compiler/LICENSE-MS.txt`. [DirectX Shader Compiler source](https://github.com/microsoft/DirectXShaderCompiler)
+Moonveil Shoals 45.4 includes the x64 `dxcompiler.dll` and `dxil.dll` from [Microsoft.Direct3D.DXC 1.9.2602.17](https://www.nuget.org/packages/Microsoft.Direct3D.DXC/1.9.2602.17). The accompanying notices ship beside those files in `compiler/LICENSE-LLVM.txt` and `compiler/LICENSE-MS.txt`. [DirectX Shader Compiler source](https://github.com/microsoft/DirectXShaderCompiler)
 
 ## Rust dependencies
 
@@ -189,3 +189,33 @@ cargo tree --target x86_64-pc-windows-msvc -e normal --prefix none -f "{p}|{l}|{
 
 The country table in `assets/ipcountry.bin` comes from [DB-IP](https://db-ip.com) and is licensed
 under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); see `assets/README.md`.
+
+## Stylized grass
+
+The meadow renderer adapts blade curves from `stylizedGrassMeshes/grass.glb`
+and the two-sided colour treatment from `shaderSTYLIZEDGRASS/grass.gdshader`
+by StayAtHomeDev. The following license covers both assets.
+
+```
+MIT License
+
+Copyright (c) 2023 StayAtHomeDev
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

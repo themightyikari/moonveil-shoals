@@ -516,10 +516,15 @@ impl Desk {
                 "Arrows   Choose       Enter   Select       Esc   Back"
             },
         );
+        let editing = self.variant.is_some();
+        if !editing {
+            ui.button(x + 210., y + 526., 184., 32., if pad { "Y   Hammer" } else { "0   Hammer" },
+                Action::Build(Build::Tool(homestead::HAMMER)), work.held_tool() == homestead::HAMMER);
+        }
         ui.button(
             x + 14.,
             y + 526.,
-            380.,
+            if editing { 380. } else { 189. },
             32.,
             if self.variant.is_some() {
                 "Discard edits"

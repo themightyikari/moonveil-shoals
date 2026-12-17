@@ -3,6 +3,7 @@
 //! that same line back to the perch, even if the player turns or rolls.
 use super::*;
 use crate::island::{clearance, construction, foragers, stone, Mesh};
+use crate::util::smoothstep;
 use std::f32::consts::PI;
 
 const REST: f32 = 135.;
@@ -126,27 +127,57 @@ impl Pass {
     fn pose(self, pose: &mut Pose) {
         let d = self.face();
         let side = Vec3::Y.cross(d).try_normalize().unwrap_or(Vec3::Z);
-        let twist = ((self.age - self.returning()) / 0.23).clamp(0., 1.) * PI;
+        let up = d.cross(side);
+        let t = self.age - self.windup();
+        let launch = smoothstep(-0.24, 0., t);
+        let advance = smoothstep(0., self.rush(), t);
+        let flare = advance * (1. - smoothstep(self.contact(), self.contact() + 0.29, self.age));
+        let gather = launch * (1. - advance);
+        let twist = smoothstep(0., 0.23, self.age - self.returning()) * PI;
         let (s, c) = twist.sin_cos();
-        let dir = d * c + side * s;
+        let pitch = if self.ray { 0.18 } else { 0.32 };
+        let dir = (d * c + side * s + up * pitch * (gather - flare)).normalize_or(d);
         let weight = (self.age * 6.)
             .min(1.)
             .min(((self.finish() - self.age) * 7.).max(0.));
         let prior = vec3(pose[1][0], pose[1][1], pose[1][2]);
         // Interpolate turn around a vertical axis rather than passing
         // through a zero vector when a creature started facing away.
-        let n = prior.lerp(dir, weight).try_normalize().unwrap_or(dir);
+        let arc = if prior.dot(dir) < -0.9 { side * (PI * weight).sin() } else { Vec3::ZERO };
+        let n = (prior.lerp(dir, weight) + arc).normalize_or(dir);
         pose[0] = self.p().extend(self.size).into();
-        pose[1] = n.extend(pose[1][3]).into();
+        // Complete an extra stroke in the dash. The bat snaps its wings
+        // together earlier, while the ray rolls the wave to the tips.
+        let stroke = smoothstep(0., self.rush() * if self.ray { 1. } else { 0.72 }, t);
+        pose[1] = n.extend(pose[1][3] + TAU * stroke + gather * 0.49).into();
         let call = (self.age / self.windup()).min(1.);
         let alert = if self.ready() {
             0.58 + 0.42 * (call * PI * 2.5).sin().abs()
         } else {
             0.
         };
-        pose[2][0] = s * 0.91 + (1. - self.advance()) * (self.age * 7.).sin() * 0.36;
-        pose[2][1] = 1.28 + self.advance() * 0.91;
-        pose[2][2] = 1. + alert * weight;
+        pose[2][0] = s * 0.91 + (1. - self.advance()) * (self.age * 7.).sin() * 0.36
+            - 0.24 * gather + 0.19 * flare;
+        pose[2][1] = 1.12 + gather * 0.83 + 1.14 * flare + s * 0.54;
+        pose[2][2] = 1. + alert * weight * (1. - smoothstep(0.04, 0.34, self.age - self.contact()));
+    }
+
+    fn fall(self, pose: &mut Pose, hit: f32, distance: f32) {
+        let t = ((self.age - hit) / (self.finish() - hit)).clamp(0., 1.);
+        let fold = smoothstep(0.06, 0.79, t);
+        let kick = (PI * t * 3.).sin() * (1. - t).powi(2);
+        let drop = if self.ray { 0.34 } else { 0.66 };
+        let start = self.start.lerp(self.end, distance);
+        let p = start - Vec3::Y * drop * t * t - self.face() * (0.18 * fold);
+        let dir = (self.face() - Vec3::Y * (fold * 0.84 + 0.19 * kick)).normalize_or(self.face());
+        let resting_phase = if self.ray { 0.87 } else { -1.04 };
+        let delta = resting_phase - pose[1][3];
+        let phase = pose[1][3] + delta.sin().atan2(delta.cos()) * fold;
+        pose[0] = p.extend(self.size).into();
+        pose[1] = dir.extend(phase).into();
+        pose[2][0] = (if self.slot & 1 == 0 { 1. } else { -1. }) * (2.32 * fold + 0.31 * kick);
+        pose[2][1] = 1.83 - 1.42 * fold;
+        pose[2][2] = 1. - fold;
     }
 }
 
@@ -158,8 +189,14 @@ pub(super) struct Guard {
     peace: f32,
 }
 impl Guard {
-    pub(super) fn pose(&self, id: u64, lamp: Option<Vec3>, pose: &mut Pose) {
+    pub(super) fn pose(&self, id: u64, lamp: Option<Vec3>, pose: &mut Pose) -> bool {
         if let Some(p) = self.pass.filter(|a| a.id() == id) {
+            if let Some((hit, distance)) = p.fled {
+                if !crate::island::quarry::land_alive(u64::MAX - id) {
+                    p.fall(pose, hit, distance);
+                    return true;
+                }
+            }
             p.pose(pose);
         } else if let Some(l) = lamp {
             let [x, y, z, _] = pose[0];
@@ -168,6 +205,7 @@ impl Guard {
                 pose[2][2] = -weight;
             }
         }
+        false
     }
 }
 fn chest(c: Camera) -> Vec3 {
@@ -559,6 +597,26 @@ mod tests {
             size: 0.31,
             age: 0.,
             fled: None,
+        }
+    }
+    #[test]
+    fn defender_flares_at_contact_and_drops_from_the_point_of_impact() {
+        for mut p in [pass(true), pass(false)] {
+            let mut pose = [[0.; 4]; 3];
+            pose[1][2] = 1.;
+            p.age = p.contact();
+            p.pose(&mut pose);
+            assert!(Vec3::from_slice(&pose[0]).abs_diff_eq(p.end, 0.0001));
+            assert!(pose[2][1] > 2.);
+            p.break_off();
+            let (hit, distance) = p.fled.unwrap();
+            p.fall(&mut pose, hit, distance);
+            assert!(Vec3::from_slice(&pose[0]).abs_diff_eq(p.end, 0.0001));
+            p.age = p.finish() - 0.04;
+            p.fall(&mut pose, hit, distance);
+            assert!(pose[0][1] < p.end.y - 0.20);
+            assert!(pose[2][0].abs() > 2.);
+            assert!(Vec3::from_slice(&pose[1]).is_normalized());
         }
     }
     #[test]

@@ -12,6 +12,7 @@ use crate::{
     util::TAU,
 };
 use wgpu::BindingResource as R;
+mod sharks;
 
 type Matrix = [[f32; 4]; 4];
 #[repr(C)]
@@ -41,6 +42,7 @@ pub(in crate::island) struct School {
     lists: Vec<Vec<FishInstance>>,
     indices: Vec<u32>,
     levels: lod::Selector,
+    sharks: HashMap<u64, sharks::Frame>,
 }
 
 impl School {
@@ -239,6 +241,7 @@ impl School {
             lists,
             indices,
             levels: lod::Selector::default(),
+            sharks: HashMap::new(),
         }
     }
 
@@ -315,8 +318,13 @@ impl School {
                     swimmer.replay(&mut actor, time, self.stride[slot], fish);
                 }
             }
+            if swimmer.visitor.is_none() && matches!(swimmer.id, SpeciesId::Shark | SpeciesId::Megalodon)
+                && distance < 40. {
+                sharks::pose(&mut self.sharks, fish.key, slot + lod, &mut actor, history.is_some());
+            }
             self.lists[slot + lod].push(actor);
         }
+        sharks::finish(&mut self.sharks, &mut self.lists);
         self.program.upload(gpu, &self.lists);
     }
     pub(in crate::island) fn costs(&self) -> [u64; 5] {

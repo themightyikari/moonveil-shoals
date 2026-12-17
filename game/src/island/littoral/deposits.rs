@@ -18,6 +18,7 @@ impl Contact {
         if n.y < 0.75
             || (p.y - pos.y).abs() > 0.27
             || terrain::in_temple(p)
+            || crate::island::garrison::sites::wild_grass_blocked(p)
             || (p.y - terrain::floor(p.x, p.z)).abs() > 0.11
         {
             return None;

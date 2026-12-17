@@ -108,6 +108,7 @@ impl Arms {
         a
     }
     pub fn equipment(&self, k: usize) -> [u8; 4] {
+        if k == homestead::HAMMER { return [0, 1, 0, 0]; }
         let i = match k {
             36 => self.active,
             34 => 7,

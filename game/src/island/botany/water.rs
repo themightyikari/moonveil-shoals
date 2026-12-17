@@ -36,6 +36,22 @@ struct Patch {
     spread: f32,
 }
 impl Patch {
+    // The coastal pass also plants dry ground beyond an atoll's original
+    // radius. A district can extend onto that ground after grading. Reserve
+    // the leaning crown and the satellite palms of a family at both LODs.
+    fn dry_land_reserved(&self, districts: &[terrain::District]) -> bool {
+        if self.p.y <= 0. {
+            return false;
+        }
+        let reach = if self.form == Form::Palm {
+            (self.h * 0.75).max(2.27 + self.h * 0.52)
+        } else {
+            self.spread * 1.5
+        };
+        over_terrace(districts, self.p, reach)
+            || self.p.with_y(0.).distance(terrain::lagoon::CENTRE) < 18. + reach
+    }
+
     fn center(&self) -> Vec3 {
         self.p + Y * (self.h * 0.5)
     }
@@ -3259,6 +3275,7 @@ pub fn tile(i: i32, j: i32, detail: bool) -> Mesh {
     }
     let center = vec3(i as f32 * 64. + 32., 0., j as f32 * 64. + 32.);
     let nursery = reef_schools(spec.seed, i, j);
+    let districts = tree_terraces();
     let mut field = Vec::with_capacity(300);
     // A 12 m guard band includes even the tallest neighbouring kelp
     // envelopes at the closest approach of a perimeter fish route.
@@ -3288,6 +3305,11 @@ pub fn tile(i: i32, j: i32, detail: bool) -> Mesh {
                     spec.generator >= 5,
                     &nursery,
                 ) {
+                    if spec.generator >= 13 && a.p.y > 0.
+                        && (a.dry_land_reserved(&districts) || crate::island::garrison::sites::street(a.p))
+                    {
+                        continue;
+                    }
                     field.push(a);
                 }
             }
@@ -3438,6 +3460,33 @@ mod tests {
             h: height,
             r: 1.37,
             spread: 2.11,
+        }
+    }
+
+    #[test]
+    fn streamed_palms_clear_the_whole_terrace_and_cay() {
+        // The court of 693417 and the farm apron of 405 both reached
+        // beyond the native atoll. Use the actual world-oriented bounds.
+        for (seed, p, rx, rz, turn) in [
+            (693417, vec3(34.424744, 1.35, -115.32193), 56.1, 33.7, 1),
+            (405, vec3(-207.77654, 1.35, 3.4534), 41.7, 43.3, 3),
+        ] {
+            let d = terrain::District { p, rx, rz, turn, kind: 0, island: 0 };
+            let mut palm = stalk(seed, 10.);
+            palm.form = Form::Palm;
+            palm.spread = 5.1;
+            palm.r = 5.1;
+            for offset in [Vec3::ZERO, Vec3::X * rx, -Vec3::Z * rz, Vec3::Z * (rz + 4.)] {
+                palm.p = p + offset;
+                assert!(palm.dry_land_reserved(&[d]), "seed {seed}, root {:?}", palm.p);
+            }
+            palm.p = p + Vec3::Z * (rz + 15.);
+            assert!(!palm.dry_land_reserved(&[d]));
+            palm.p = terrain::lagoon::CENTRE + vec3(12., 1., 0.);
+            assert!(palm.dry_land_reserved(&[d]));
+            let mut underwater = stalk(seed, 2.);
+            underwater.p = p.with_y(-4.);
+            assert!(!underwater.dry_land_reserved(&[d]));
         }
     }
 

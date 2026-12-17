@@ -7,7 +7,10 @@ use std::collections::BTreeSet;
 const CELL: f32 = 5.2;
 pub(super) const FIRE: usize = 39;
 pub(super) const FORGE: usize = 40;
-pub(super) const HOT: [usize; 10] = [0, 1, 34, 35, 36, 37, 38, 39, 41, 9];
+// The hammer is equipment, separate from the Remove plan and the ten
+// blueprint actions. Only the selected plan is stored as a recipe ID.
+pub(super) const HAMMER: usize = furnish::END + 10;
+pub(super) const HOT: [usize; 10] = [0, 1, 34, 35, 36, 37, 38, 39, 41, HAMMER];
 pub(super) const EXT: [&str; 8] = [
     "Pickaxe",
     "Hoe",

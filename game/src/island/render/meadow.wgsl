@@ -21,6 +21,7 @@ fn meadow_spin(v:vec2<f32>,d:vec2<f32>)->vec2<f32>{
     let seed=fract(v.pigment.w);
     let onBank=v.pigment.w>=2.;
     let woody=v.pigment.w>=1. && !onBank;
+    let blade=v.paint.w<.5 && !onBank && !woody;
     let end=78.+24.*seed;
     let cover=1.-smoothstep(end*.72,end,dist);
     let height=v.root.w*cover;
@@ -41,6 +42,8 @@ fn meadow_spin(v:vec2<f32>,d:vec2<f32>)->vec2<f32>{
     let wave=sin(along*.49-t*1.82+1.1*sin(across*.34-.4*t));
     let crest=sin(.88*along+across*.39-t*2.62+wave);
     let strength=mix(.24+g.weather.x*.49,g.wind.z,g.solar.w);
+    // A gust reaches the entire patch before it ripples individual tips.
+    // Keep the phase tied to each blade so it survives changes of mesh.
     let gust=(.092+.41*strength)*(.49+.44*wave+.23*crest);
     let quiver=sin(4.13*t+along*3.76-seed*13.+offset.x*4.48+v.pos.z*2.2);
     let swing=flow*(.074+gust+.025*quiver)+side*(.05*crest+.022*quiver);
@@ -52,9 +55,11 @@ fn meadow_spin(v:vec2<f32>,d:vec2<f32>)->vec2<f32>{
     let treading=fromEye*inverseSqrt(.002+dot(fromEye,fromEye))*contact*.48;
     // Keep all leaves and canes of a woody crown together under a gust.
     // The much softer grasses fold aside when the walker passes through.
-    let bend=select(swing+treading, .28*swing+.14*treading, woody)*grow*grow;
+    let give=select(1.,.88+.26*seed+.23*wave,blade);
+    let bend=select(give*swing+treading, .28*swing+.14*treading, woody)*grow*grow;
     let planar=(offset+lean+bend)*height;
-    let grade=clamp(-dot(incline,offset)/up,-.14,.14);
+    let extent=select(.14,.29,blade);
+    let grade=clamp(-dot(incline,offset)/up,-extent,extent);
     let droop=.42*dot(bend,bend)+select(1.,.19,woody)*(.34*contact*grow+.11*grow*abs(gust));
     let y=(v.pos.y+grade*(1.-smoothstep(.01,.46,grow))-droop)*height;
     var p=anchor+vec3<f32>(planar.x,y,planar.y);
@@ -77,7 +82,14 @@ fn meadow_spin(v:vec2<f32>,d:vec2<f32>)->vec2<f32>{
     var ink=v.pigment.xyz;
     let isGrain=tissue>1.5 && tissue<2.5;
     let petals=tissue>2.5 && tissue<7.5;
-    if tissue>9.5 {
+    if blade {
+        // StayAtHomeDev's grass.gdshader (MIT). The instance pigment
+        // already includes the world-space noise, sampled once per root.
+        // Use longitudinal UV for the other tint, even on single triangles.
+        let sheath=vec3<f32>(.73,.87,.79);
+        let shoot=vec3<f32>(1.17,1.16,.94);
+        ink*=mix(sheath,shoot,v.paint.y);
+    } else if tissue>9.5 {
         ink=mix(vec3<f32>(.28,.21,.131),vec3<f32>(.50,.39,.261),seed);
     } else if isGrain {
         ink=mix(ink,vec3<f32>(.86,.71,.39),.25+.35*seed);
@@ -95,16 +107,19 @@ fn meadow_spin(v:vec2<f32>,d:vec2<f32>)->vec2<f32>{
     ink=mix(ink,pale,select(age*.146*seed,0.,petals||isGrain||tissue>7.5));
     let rime=smoothstep(13.3,19.4,anchor.y+seed*1.3)*smoothstep(.17,.89,grow);
     ink=mix(ink,vec3<f32>(.81,.9,.96),.92*rime);
-    let base=mix(.26,1.04,smoothstep(.02,.79,grow));
+    let base=mix(select(.26,.49,blade),1.04,smoothstep(.02,.79,grow));
     let shade=select(select(base,.74+.29*grow,onBank),.98,petals)*v.paint.z;
     return MeadowPoint(g.vp*vec4<f32>(p,1.),p-g.eye.xyz,n,ink*ink*shade,
         vec4<f32>(v.paint.xy,grow,tissue));
 }
 @fragment fn fs_meadow(i:MeadowPoint)->@location(0) vec4<f32>{
     let p=i.local+g.eye.xyz;
-    let n=normalize(i.n);
     let s=g.sun.xyz;
     let v=normalize(-i.local);
+    let leafNormal=normalize(i.n);
+    // Both sides of a narrow blade catch skylight. Face the visible
+    // side toward the eye for highlights on the rolling strip.
+    let n=select(leafNormal,-leafNormal,i.paint.w<.5 && dot(leafNormal,v)<0.);
     let lum=g.sun.w;
     let scale=length(fwidth(i.paint.xy));
     let detail=1.-smoothstep(.061,.83,scale);
@@ -162,7 +177,7 @@ fn meadow_spin(v:vec2<f32>,d:vec2<f32>)->vec2<f32>{
     let diffuse=.39+.61*abs(dot(n,s));
     let back=pow(max(.0,dot(v,-s)),3.);
     let rim=pow(1.-clamp(abs(dot(n,v)),0.,1.),2.);
-    let fill=mix(vec3<f32>(.23,.29,.37),vec3<f32>(.35,.46,.56),max(n.y,0.));
+    let fill=mix(vec3<f32>(.23,.29,.37),vec3<f32>(.35,.46,.56),max(leafNormal.y,0.));
     let amb=fill*mix(vec3<f32>(.19,.32,.61),vec3<f32>(1.),smoothstep(.03,.28,lum));
     let direct=(.07+.93*shade)*sunny*(.12+.88*lum);
     let transmission=(.11+.59*back+.12*rim)*smoothstep(.06,.89,i.paint.z);

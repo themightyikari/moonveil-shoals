@@ -29,7 +29,7 @@ impl Progress{
  pub(in crate::island) fn pending(&self,id:u64)->bool { self.shops.pending(id) }
  pub fn save(&self)->Value{
     json!({"ore":self.ore,"cash":self.coins,"copper":self.copper,"wood":self.wood,"fang":self.fang,"level":self.level,"pick":self.pick,"axe":self.axe,"silver":self.silver,"lined":self.lined,"rested":self.rested,"comfort":self.comfort,"talk":self.talk,
-    "shops":self.shops.save(),"veins":self.veins.iter().map(|v|(v.p.to_array(),v.kind,v.left)).collect::<Vec<_>>()})
+    "shops":self.shops.save(),"shipments":self.shops.shipments(),"veins":self.veins.iter().map(|v|(v.p.to_array(),v.kind,v.left)).collect::<Vec<_>>()})
  }
  pub fn load(v:&Value)->Self{
     let n=|k:&str|v[k].as_u64().unwrap_or(0).min(1000000) as u32;
@@ -38,12 +38,16 @@ impl Progress{
     let talk=std::array::from_fn(|i:usize| (v["talk"][i].as_u64().unwrap_or(0)%3)as usize);
     let mut p=Self{ore:serde_json::from_value(v["ore"].clone()).unwrap_or_default(),coins:n("cash"),copper:n("copper"),wood:n("wood"),fang:n("fang"),level:n("level").min(2),pick:n("pick").min(2),axe:n("axe").min(2),silver:v["silver"]==true,lined:v["lined"]==true,rested:v["rested"].as_f64().unwrap_or_default().clamp(0.,1800.) as f32,comfort:n("comfort").min(10),talk,..Default::default()};
     p.shops=Ledger::load(&v["shops"]);
+    p.shops.load_shipments(&v["shipments"]);
     for row in v["veins"].as_array().into_iter().flatten().take(360){
         if let Ok((xyz,kind,left))=serde_json::from_value::<([f32;3],usize,u8)>(row.clone()){
             let pos=Vec3::from_array(xyz);if kind<3&&left<=4&&pos.is_finite()&&pos.abs().max_element()<256.{p.veins.push(Lode{p:pos,kind,left});}
         }
     }
     p
+ }
+ pub(in crate::island::pilot) fn deliveries(&mut self, c:Camera, day:u32)->bool {
+    life::settle(c,day,&mut self.shops,&self.talk)
  }
  pub fn seed(&mut self){
     if self.towns_checked && !self.veins.is_empty() { return }

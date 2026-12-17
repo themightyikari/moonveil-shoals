@@ -31,6 +31,20 @@ const KELP: f32 = 7.;
 const LIGHT: f32 = 8.;
 const SHELL: f32 = 9.;
 
+// Trees can reach across the edge of a graded terrace even when their
+// roots lie outside the street mask. Take one immutable survey per pass.
+fn tree_terraces() -> Vec<terrain::District> {
+    if world::active().generator >= 13 {
+        terrain::districts()
+    } else {
+        Vec::new()
+    }
+}
+
+fn over_terrace(districts: &[terrain::District], p: Vec3, reach: f32) -> bool {
+    districts.iter().any(|d| d.distance(p) <= reach)
+}
+
 // Each planting has a stable address. A rejection, a changed crown or a
 // different visiting order cannot consume a neighbour's random sequence.
 // Generator 1 retains the pilot's original continuous streams exactly.
@@ -313,11 +327,13 @@ fn palm(m: &mut Mesh, p: Vec3, h: f32, lean: Vec3, g: &mut Rng) {
 }
 
 fn palm_mesh(m: &mut Mesh, p: Vec3, h: f32, lean: Vec3, g: &mut Rng) {
+    let reach = (h * 0.396).clamp(2.65, 5.6);
     if crate::island::temples::reserved(p)
         || crate::island::temples::reserved(p + lean * h)
         || crate::island::garrison::sites::street(p)
         || crate::island::garrison::sites::street(p + lean * h)
-        || crate::island::littoral::sample(p,1.).is_some_and(|b| b.scrub < 0.36)
+        || over_terrace(&tree_terraces(), p + lean * h, reach * 1.2)
+        || (!cay_dune(p) && crate::island::littoral::sample(p,1.).is_some_and(|b| b.scrub < 0.36))
         || ecology::reserved(p + Y * h * 0.45, h * 0.74)
     {
         return;
@@ -342,7 +358,6 @@ fn palm_mesh(m: &mut Mesh, p: Vec3, h: f32, lean: Vec3, g: &mut Rng) {
         )
     });
     let high = trunk(1.);
-    let reach = (h * 0.396).clamp(2.65, 5.6);
     let lime = rgb([0xb8c744, 0xa3c546, 0xabbd52, 0x95be54][g.below(4)]);
     let dry = g.below(3);
     for leaf in 0..13 {
@@ -637,6 +652,31 @@ fn strand(m: &mut Mesh, trunks: &mut Vec<Vec3>) {
     }
 }
 
+fn cay_dune(p: Vec3) -> bool {
+    let d = p - terrain::lagoon::CENTRE;
+    world::active().generator >= 13 && p.y >= 1.28 && d.z.abs() >= 5. && d.length_squared() < 17.*17.
+}
+
+// The two spits frame the open cut. Keep trunks, low leaves and falling
+// timber away from the route through the shallows.
+fn cay_grove(m: &mut Mesh, trunks: &mut Vec<Vec3>) {
+    let seed = world::active().seed;
+    for i in 0..10 {
+        let mut g = Rng::new(world::key(seed, 0x6361_795f_7061_6c6d, 0, 0, i));
+        let side = if i % 2 == 0 { 1. } else { -1. };
+        let radius = ray(side * (0.55 + 0.46 * (i / 2) as f32 + g.sym() * 0.11));
+        let site = terrain::lagoon::CENTRE + radius * g.range(12.4, 13.6);
+        let (p, n) = terrain::bed_contact(site.x, site.z);
+        if !cay_dune(p) || n.y < 0.76 || trunks.iter().any(|q| q.distance_squared(p) < 11.) {
+            continue;
+        }
+        let lean = -radius * g.range(0.16, 0.35) + ray(g.f32() * TAU) * 0.12;
+        let height = g.range(4.6, 7.8);
+        palm(m, p, height, lean, &mut g);
+        trunks.push(p);
+    }
+}
+
 fn canopy(m: &mut Mesh, g: &mut Rng) {
     let mut trunks: Vec<Vec3> = Vec::new();
     for i in 0..520 {
@@ -666,6 +706,9 @@ fn canopy(m: &mut Mesh, g: &mut Rng) {
     }
     if world::active().generator >= 5 {
         strand(m, &mut trunks);
+    }
+    if world::active().generator >= 13 {
+        cay_grove(m, &mut trunks);
     }
     // Low mounds at different elevations break up the tall crowns and
     // make the understorey readable between the trunks from sea level.

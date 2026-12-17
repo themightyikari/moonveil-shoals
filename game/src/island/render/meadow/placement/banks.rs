@@ -100,12 +100,12 @@ pub(super) fn populate(
                             &roads,
                             vec3(u, p.y - isle.o.y, v),
                             grade,
-                            upland::sample(isle, u, v).trail,
+                            upland::path_wear(isle, u, v),
                         )
                     } else {
                         0.
                     };
-                    if trail > 0.67 || coast.sample(p, grade).is_some() {
+                    if trail >= upland::GRASS_TREAD || coast.sample(p, grade).is_some() {
                         continue;
                     }
                     let flow = vnoise2(u * 0.139 + p.y * 0.082, v * 0.17, seed);
@@ -142,7 +142,7 @@ pub(super) fn populate(
                         || (q.y - p.y).abs() > 0.014
                         || coast.sample(q, up.y).is_some()
                         || crate::island::temples::reserved(q)
-                        || crate::island::garrison::sites::street(q)
+                        || crate::island::garrison::sites::wild_grass_blocked(q)
                     {
                         continue;
                     }

@@ -256,6 +256,12 @@ impl Boar {
         self.elapsed += dt;
         self.flinch = (self.flinch - 3.7 * dt).max(0.);
     }
+    fn scale(&self) -> f32 {
+        0.86 + noise(self.id ^ 27) * 0.30
+    }
+    fn stride(&self) -> f32 {
+        0.69 + 0.17 * self.pace.min(6.8)
+    }
     fn walk(&mut self, pace: f32, dt: f32, fences: &[(Vec3, Vec3)]) -> bool {
         let travel = pace * dt;
         let step = self.p + heading(self.yaw) * travel;
@@ -267,8 +273,8 @@ impl Boar {
         {
             self.p = p;
             self.up = self.up.lerp(n, dt * 6.).normalize_or_zero();
-            self.gait += travel * if pace > 3. { 5.7 } else { 7.5 };
             self.pace = pace.abs();
+            self.gait = (self.gait + TAU * travel / (self.scale() * self.stride())).rem_euclid(TAU);
             true
         } else {
             false
@@ -889,14 +895,22 @@ impl Pose {
 }
 impl Boar {
     fn draw(&self, m: &mut Mesh, detail: bool) {
+        let start = m.vtx.len();
         let run = self.pace.min(2.) * 0.5;
-        let breathe = (self.age * 3.2).sin();
+        let breathe = (self.age * 3.2).sin()
+            * if self.state == Mood::Fallen { 0. } else { 1. };
         let gallop = ((self.pace - 2.) * 0.54).clamp(0., 1.);
-        let bounce = (self.gait * 2.).cos() * -0.025 * run + breathe * 0.008 + 0.022 * gallop;
+        let brace = match self.state {
+            Mood::Paw => (self.elapsed * 5.).min(1.) * 0.048,
+            Mood::Catch => (1. - self.elapsed * 3.6).max(0.) * 0.087,
+            _ => self.flinch * 0.035,
+        };
+        let bounce = (self.gait * 2.).cos() * -0.025 * run + breathe * 0.008
+            + 0.047 * gallop * (self.gait - 1.2).cos() - brace;
         let arch = match self.state {
             Mood::Stumble => 0.045 + 0.103 * self.flinch,
             Mood::Paw => -0.075 + 0.028 * (self.elapsed * 15.).sin(),
-            Mood::Dash => -0.07 + gallop * 0.064 * (self.gait * 1.7).sin(),
+            Mood::Dash => -0.07 + gallop * 0.094 * self.gait.sin(),
             Mood::Catch => -0.16 * (1. - (self.elapsed * 2.6).min(1.)),
             _ => 0.015 * breathe,
         };
@@ -914,17 +928,19 @@ impl Boar {
             0.
         };
         let roll = Mat3::from_rotation_x(self.side * fall * 1.45);
-        let scale = 0.86 + noise(self.id ^ 27) * 0.30;
+        let scale = self.scale();
         let frame = Mat3::from_cols(fwd, self.up, side);
         let pose = Pose {
             root: self.p
                 + frame
                     * ((Y * 0.53 - roll * Y * 0.53) * scale
-                        + vec3(-0.21 * fall, -0.17 * fall - 1.25 * sink, 0.)),
+                        + vec3(-0.21 * fall, -0.17 * fall, 0.)),
             frame: frame * roll,
             scale,
         };
-        let body = pose.hinge(vec3(-0.08 * self.flinch, 0.58 + bounce, 0.), arch);
+        let mut body = pose.hinge(vec3(-0.08 * self.flinch, 0.58 + bounce, 0.), arch);
+        body.frame *= Mat3::from_rotation_x(0.058 * run * self.gait.sin()
+            + self.side * (0.15 * self.flinch - 0.28 * brace));
         let rust = vec3(0.24, 0.088, 0.038).lerp(vec3(0.54, 0.28, 0.113), noise(self.id ^ 37));
         let flank = rust.lerp(vec3(0.18, 0.14, 0.114), noise(self.id ^ 29) * 0.65)
             + vec3(0.29, 0.124, 0.037) * self.flinch.powi(2);
@@ -1018,6 +1034,14 @@ impl Boar {
             mane,
             small,
         );
+        if self.state == Mood::Fallen {
+            let body = &mut m.vtx[start..];
+            let low = body.iter().map(|v| (Vec3::from(v.p) - self.p).dot(self.up))
+                .fold(f32::INFINITY, f32::min);
+            for v in body {
+                v.p = (Vec3::from(v.p) - self.up * (low + 1.25 * sink)).to_array();
+            }
+        }
     }
 }
 fn parcel(m: &mut Mesh, p: Vec3, t: f32) {
@@ -1228,6 +1252,20 @@ mod tests {
         assert!(h.spoils.contains_key(&id));
         assert!(h.collect(id).is_none());
         assert_eq!((h.meat, h.hide), (3, 1));
+    }
+    #[test]
+    fn fallen_boars_settle_against_the_bank_at_both_levels() {
+        let up = vec3(0., 0.8, 0.6);
+        let mut b = Boar::new(17, Vec3::ZERO, up);
+        b.enter(Mood::Fallen, 1.33);
+        b.anim(0.52);
+        for detail in [false, true] {
+            let mut m = Mesh::default();
+            b.draw(&mut m, detail);
+            let low = m.vtx.iter().map(|v| Vec3::from(v.p).dot(up))
+                .fold(f32::INFINITY, f32::min);
+            assert!(low.abs() < 0.001);
+        }
     }
     #[test]
     fn both_model_levels_have_finite_vertices_and_outward_normals() {

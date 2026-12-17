@@ -10,6 +10,7 @@ mod helm;
 #[cfg(test)]
 mod tests;
 use helm::navigable;
+pub(super) use helm::landing_clear;
 pub(super) mod review;
 
 const Y: Vec3 = Vec3::Y;

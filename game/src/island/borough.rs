@@ -9,9 +9,14 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 mod land;
+mod curtain;
+pub(in crate::island) use curtain::fort_bay;
+mod streets;
+pub(in crate::island) use streets::{grass_reservations,shape,town_exit};
 pub(in crate::island) mod life;
 mod physics;
 mod plans;
+pub(super) use plans::round_course;
 mod use_site;
 pub(super) use physics::*;
 mod art;
@@ -163,7 +168,9 @@ impl Lot {
     fn near(&self, p: Vec3, r: f32) -> bool {
         let d = (self.anchor - p).abs();
         d.x.max(d.z)
-            < r + if matches!(self.role, 21..=23) {
+            < r + if self.role == 21 {
+                3.75
+            } else if matches!(self.role, 22..=23) {
                 2.7
             } else {
                 5.2
@@ -359,6 +366,7 @@ pub(super) fn firelight(m: &mut Mesh, c: Camera, personal: &[(Vec3, bool)]) {
                     39 | 40 => sources.push((p.p, p.k == 40)),
                     72..=79 => lamps.push(p.p + Vec3::Y * campart::lamp(p.k - 42)),
                     411 => lamps.push(p.p + Vec3::Y * 0.29),
+                    _ if art::fish_counter(l, p) => lamps.push(art::market_light(p)),
                     _ => {}
                 }
             }
@@ -424,6 +432,15 @@ pub(super) fn survey(district: usize, role: usize) -> Option<(Vec3, Vec3, Vec<Si
             })
     })
 }
+pub(super) fn courtyard(seed: u64, d: terrain::District) -> Option<(Vec3,Vec3)> {
+    let town = streets::plan(seed,d.kind);
+    let (_,p,t) = *town.sites.get(town.court_start)?;
+    Some((d.p + rotate(vec3(p.x,0.,p.y),d.turn),rotate(Vec3::Z, t+d.turn)))
+}
+pub(super) fn expected_total(seed:u64)->usize{
+    if world::active().generator<13 {return 77;}
+    (0..3).map(|k|streets::plan(seed,k).sites.len()).sum()
+}
 pub(super) fn census() -> (usize, usize, u64) {
     ensure();
     COUNTY.with_borrow(|b| {
@@ -443,7 +460,11 @@ pub(super) fn district_visit(c: Camera, n: usize) -> Option<(Camera, &'static st
     ensure();
     let d = terrain::districts().into_iter().find(|d| d.kind == n)?;
     let front = rotate(Vec3::Z, d.turn);
-    let p = d.p + front * [24.4, 4.9, 5.9][n];
+    let p = if world::active().generator>=13{
+        let (x,z)=town_exit(d);
+        let depth=if n==0 {z-15.45}else if n==1{8.55}else{z-0.94};
+        d.p + front * depth + Vec3::Y.cross(front)*x
+    }else{d.p + front * [24.4, 4.9, 5.9][n]};
     Some((garrison::sites::visit(c, p, d.p + Vec3::Y * 1.4), TOWNS[n]))
 }
 pub(super) fn reserved(p: Vec3) -> bool {

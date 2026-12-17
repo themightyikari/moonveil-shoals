@@ -165,6 +165,7 @@ fn sail_check(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Result<(), 
         let id = if k == 261 {
             let site = (hull.p - hull.forward() * 5.).with_y(0.54);
             let aimed = aim_from(p.cam, site, hull.p);
+            review_bench(&mut p.workshop, aimed, -hull.forward() * 10.);
             p.workshop.choose(k, aimed);
             let stock = p.workshop.timber;
             p.workshop.use_at(aimed)?;

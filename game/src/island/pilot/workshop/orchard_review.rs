@@ -98,6 +98,7 @@ fn garden_check(p: &mut Pilot, r: &mut Render, out: &wgpu::Texture) -> Result<()
     p.workshop.bag.stone = 24;
     p.workshop.camp.first = true;
     p.cam = dry;
+    review_bench(&mut p.workshop, dry, side * 9.);
     p.sheet(Some(dashboard::Sheet::Plans));
     p.desk.tab = 21;
     p.desk.focus = 1;

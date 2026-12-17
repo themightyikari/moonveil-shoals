@@ -17,4 +17,4 @@ body:
     id: build
     attributes:
       label: Build, seed and area
-      placeholder: "45.2, 693417, Gullwatch"
+      placeholder: "45.4, 693417, Gullwatch"

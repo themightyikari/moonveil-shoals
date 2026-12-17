@@ -153,6 +153,7 @@ impl Waterline {
 }
 pub(super) struct Render {
     pub(super) combat_focus: Option<glam::Vec3>,
+    pub(super) under_roof: bool,
     cover: occlusion::Cache,
     cover_counts: [u64; 3],
     surface_counts: [u64; 2],
@@ -442,6 +443,7 @@ impl Render {
         let painter = Painter::new();
         let mut r = Self {
             combat_focus: None,
+            under_roof: false,
             fx: fx::Post::new(&gpu, format, w, h),
             stream: None,
             waiting: false,
@@ -745,6 +747,11 @@ impl Render {
         let t = &self.t;
         let size = t.scene.size();
         let mut state = cam.uniform(size.width, size.height);
+        // A chase camera can be outside the eaves while the player is inside.
+        // Check the optical origin as well so the very first frame is covered.
+        if cam.eye.y > -0.5 && (cam.rain > 0. || cam.eye.y > 11. || self.under_roof) {
+            state.shelter = super::construction::dry_span(cam.eye, self.under_roof);
+        }
         if let Some(p)=self.combat_focus {state.focus=(p-cam.eye).extend(1.).to_array();}
         fx::apply_jitter(&mut state, self.fx.jitter, size.width, size.height);
         // Use the transform the cached depth was actually rendered with.

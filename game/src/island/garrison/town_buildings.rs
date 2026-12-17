@@ -152,18 +152,106 @@ impl Paving {
             }
         }
     }
+
+    // The fish faces the counter as you arrive from the beach. The square
+    // replaces four courses of paving in each direction, like the compass.
+    fn fish(&self, m: &mut Mesh, rng: &mut Rng) {
+        let pattern = [
+            b".............",
+            b".............",
+            b".....+++.....",
+            b"....+##+.....",
+            b"...####+...#+",
+            b"..#######.##+",
+            b".##.#######+.",
+            b"+###########.",
+            b".++++++++.##+",
+            b"...###+....#+",
+            b".....+.......",
+            b".............",
+            b".............",
+        ];
+        let coord = |i| (16. + 4. * i as f32 / pattern.len() as f32) / 3.;
+        let point = |i, j| self.at(coord(i), coord(j));
+        for (j, row) in pattern.iter().enumerate() {
+            for (i, tile) in row.iter().enumerate() {
+                let color = match tile {
+                    b'#' => vec3(0.88, 0.79, 0.59),
+                    b'+' => vec3(0.81, 0.45, 0.13),
+                    _ => QUAY_BLUE,
+                };
+                self.ashlar(
+                    m,
+                    [
+                        point(i, j),
+                        point(i, j + 1),
+                        point(i + 1, j + 1),
+                        point(i + 1, j),
+                    ],
+                    color,
+                    0,
+                    rng,
+                );
+            }
+        }
+    }
+}
+
+const QUAY_BLUE: Vec3 = vec3(0.10, 0.275, 0.304);
+const QUAY_SAND: Vec3 = vec3(0.71, 0.589, 0.384);
+
+// A diagonal step pairs an outside corner with an inside one a course
+// away. Draw only the outside tip inwards, where both edges are exposed.
+// This leaves straight kerbs, square junctions and all mortar seams fixed,
+// even when the neighbouring course has a different running bond.
+fn kerb_offset(road: &[bool], side: usize, x: usize, z: usize) -> (f32, f32) {
+    if x < 2 || z < 2 || x + 1 >= side || z + 1 >= side {
+        return (0., 0.);
+    }
+    let cells = |i: usize| [road[i - side - 1], road[i - side], road[i - 1], road[i]];
+    let i = z * side + x;
+    let adjacent = cells(i);
+    if adjacent.into_iter().filter(|&v| v).count() != 1 {
+        return (0., 0.);
+    }
+    let [_, se, nw, ne] = adjacent;
+    let east = se || ne;
+    let north = nw || ne;
+    let inside = |j| cells(j).into_iter().filter(|&v| v).count() == 3;
+    if !inside(if east { i + 1 } else { i - 1 }) && !inside(if north { i + side } else { i - side })
+    {
+        return (0., 0.);
+    }
+    // Leave enough angle at the tip for the largest random chamfer.
+    const EASE: f32 = 0.42 / 3.;
+    (
+        if east { EASE } else { -EASE },
+        if north { EASE } else { -EASE },
+    )
 }
 
 fn pave_streets(m: &mut Mesh, d: terrain::District, blocks: &[[f32; 4]]) {
+    pave_courses(m, d, blocks, world::active().generator >= 13);
+}
+
+fn pave_courses(m: &mut Mesh, d: terrain::District, blocks: &[[f32; 4]], ease: bool) {
     // One cell is a third of a metre, the depth of a masonry course. First
     // join all the footprints, then find the outside kerb of their union.
-    const SIDE: usize = 224;
-    const MIDDLE: usize = SIDE / 2;
-    let coord = |i: usize| (i as f32 - MIDDLE as f32) / 3.;
-    let mut road = vec![false; SIDE * SIDE];
-    let mut bounds = [SIDE, SIDE, 0, 0];
+    // Reserve a clear neighbourhood for every edge query, including the
+    // extended farm approach on long castles such as seed 693417.
+    let middle = blocks
+        .iter()
+        .flatten()
+        .map(|v| (v.abs() * 3.).ceil() as usize + 6)
+        .max()
+        .unwrap_or(0)
+        .max(30);
+    let side = middle * 2;
+    let coord = |i: usize| (i as f32 - middle as f32) / 3.;
+    let mut road = vec![false; side * side];
+    let mut bounds = [side, side, 0, 0];
     for rect in blocks {
-        let [x0, z0, x1, z1] = rect.map(|v| (MIDDLE as f32 + (v * 3.).round()) as usize);
+        let [x0, z0, x1, z1] = rect.map(|v| (middle as f32 + (v * 3.).round()) as usize);
         bounds = [
             bounds[0].min(x0),
             bounds[1].min(z0),
@@ -171,26 +259,51 @@ fn pave_streets(m: &mut Mesh, d: terrain::District, blocks: &[[f32; 4]]) {
             bounds[3].max(z1),
         ];
         for z in z0..z1 {
-            road[z * SIDE + x0..z * SIDE + x1].fill(true);
+            road[z * side + x0..z * side + x1].fill(true);
         }
     }
     let [xmin, zmin, xmax, zmax] = bounds;
     let paving = Paving::new(d);
-    let mut cut = vec![(0u8, 0u8); SIDE * SIDE];
+    let corner = |x: usize, z: usize| {
+        let (dx, dz) = if ease {
+            kerb_offset(&road, side, x, z)
+        } else {
+            (0., 0.)
+        };
+        paving.at(coord(x) + dx, coord(z) + dz)
+    };
+    let quay = middle + 18; // east lane and cross street meet at (6, 6)
+    let border = quay - 2..quay + 2;
+    let market = d.kind == 1
+        && (quay - 3..quay + 3).all(|z| (quay - 3..quay + 3).all(|x| road[z * side + x]));
+    let mut cut = vec![(0u8, 0u8); side * side];
     for z in zmin..zmax {
         for x in xmin..xmax {
-            let i = z * SIDE + x;
+            let i = z * side + x;
             if !road[i] {
                 continue;
             }
             let exposed = u8::from(!road[i - 1])
-                | (u8::from(!road[i + SIDE]) << 1)
+                | (u8::from(!road[i + side]) << 1)
                 | (u8::from(!road[i + 1]) << 2)
-                | (u8::from(!road[i - SIDE]) << 3);
-            let radius = |u: usize| u.abs_diff(MIDDLE).min((u + 1).abs_diff(MIDDLE));
+                | (u8::from(!road[i - side]) << 3);
+            let radius = |u: usize| u.abs_diff(middle).min((u + 1).abs_diff(middle));
             let ring = radius(x).max(radius(z));
             let finish = if exposed != 0 {
                 2
+            } else if market && border.contains(&x) && border.contains(&z) {
+                0
+            } else if market
+                && (border.contains(&x) && z >= quay + 2
+                    || border.contains(&z) && (middle + 9..quay - 2).contains(&x))
+            {
+                // A pair of blue courses follows the route in both directions.
+                let lane = if x < quay - 2 { z } else { x };
+                if lane == quay - 2 || lane == quay + 1 {
+                    5
+                } else {
+                    6
+                }
             } else if d.kind == 1 {
                 match ring {
                     0..=3 => 0, // space for the compass
@@ -205,7 +318,10 @@ fn pave_streets(m: &mut Mesh, d: terrain::District, blocks: &[[f32; 4]]) {
         }
     }
     if d.kind == 1 {
-        paving.compass(m, coord(MIDDLE + 4));
+        paving.compass(m, coord(middle + 4));
+    }
+    if market {
+        paving.fish(m, &mut Rng::new(0x46495348));
     }
     let mut rng = Rng::new(world::key(
         world::active().seed,
@@ -221,7 +337,7 @@ fn pave_streets(m: &mut Mesh, d: terrain::District, blocks: &[[f32; 4]]) {
     };
     for z in zmin..zmax {
         for x in xmin..xmax {
-            let i = z * SIDE + x;
+            let i = z * side + x;
             let (finish, exposed) = cut[i];
             if finish == 0 {
                 continue;
@@ -230,12 +346,14 @@ fn pave_streets(m: &mut Mesh, d: terrain::District, blocks: &[[f32; 4]]) {
                 2 => body.lerp(vec3(0.223, 0.244, 0.257), 0.55),
                 3 => vec3(0.59, 0.405, 0.214),
                 4 => vec3(0.23, 0.305, 0.345),
+                5 => QUAY_BLUE,
+                6 => QUAY_SAND,
                 _ => body,
             };
             // Longer coping stones follow the kerb. Running bond in the
             // interior varies in length and offset from one row to the next.
             let vertical = exposed & 5 != 0;
-            let stride = if vertical { SIDE } else { 1 };
+            let stride = if vertical { side } else { 1 };
             let mut end = i;
             while cut[end] == (finish, exposed) {
                 cut[end] = (0, 0);
@@ -250,24 +368,33 @@ fn pave_streets(m: &mut Mesh, d: terrain::District, blocks: &[[f32; 4]]) {
             };
             let count = (length / span).round().max(1.) as usize;
             let first = if vertical { z } else { x };
-            let mut start = coord(first);
+            // A change of exposure always ends a run at a turning point.
+            // Only its two ends can move. The joints in between stay straight.
+            let ends = |u| {
+                if vertical {
+                    [corner(x, u), corner(x + 1, u)]
+                } else {
+                    [corner(u, z), corner(u, z + 1)]
+                }
+            };
+            let mut start = ends(first);
             for j in 1..=count {
                 let next = if j == count {
-                    coord(first + cells)
+                    ends(first + cells)
                 } else {
-                    coord(first) + (j as f32 + rng.range(-0.205, 0.205)) * length / count as f32
+                    let split = coord(first)
+                        + (j as f32 + rng.range(-0.205, 0.205)) * length / count as f32;
+                    if vertical {
+                        [paving.at(coord(x), split), paving.at(coord(x + 1), split)]
+                    } else {
+                        [paving.at(split, coord(z)), paving.at(split, coord(z + 1))]
+                    }
                 };
-                let (x0, z0, x1, z1) = if vertical {
-                    (coord(x), start, coord(x + 1), next)
+                let row = if vertical {
+                    [start[0], next[0], next[1], start[1]]
                 } else {
-                    (start, coord(z), next, coord(z + 1))
+                    [start[0], start[1], next[1], next[0]]
                 };
-                let row = [
-                    paving.at(x0, z0),
-                    paving.at(x0, z1),
-                    paving.at(x1, z1),
-                    paving.at(x1, z0),
-                ];
                 let tint = rng.range(-0.021, 0.021);
                 paving.ashlar(m, row, shade + vec3(tint, 0., -tint), exposed, &mut rng);
                 start = next;
@@ -329,7 +456,13 @@ fn paved_approach(m: &mut Mesh, d: terrain::District) {
             if k == end {
                 exposed |= 2;
             }
-            let tint = if exposed != 0 {
+            let tint = if d.kind == 1 {
+                if j == 0 || j == 3 {
+                    QUAY_BLUE
+                } else {
+                    QUAY_SAND
+                }
+            } else if exposed != 0 {
                 vec3(0.324, 0.318, 0.299)
             } else {
                 vec3(0.445, 0.395, 0.331)
@@ -342,6 +475,85 @@ fn paved_approach(m: &mut Mesh, d: terrain::District) {
 
 #[cfg(test)]
 #[test]
+fn diagonal_kerbs_follow_the_lane_and_enclose_the_paving() {
+    let d = terrain::District {
+        p: Vec3::ZERO,
+        rx: 19.,
+        rz: 19.,
+        turn: 0,
+        kind: 2,
+        island: 1,
+    };
+    for slope in [1., -1., 0.35, -0.15] {
+        let blocks: Vec<_> = (-12..=12)
+            .map(|i| {
+                let x = i as f32 / 3.;
+                let z = x * slope;
+                [x - 1., z - 1., x + 1., z + 1.]
+            })
+            .collect();
+        let mut original = Mesh::default();
+        let mut eased = Mesh::default();
+        pave_courses(&mut original, d, &blocks, false);
+        pave_courses(&mut eased, d, &blocks, true);
+        assert_eq!(original.idx.len(), eased.idx.len());
+        assert_eq!(original.vtx.len(), eased.vtx.len());
+
+        let mut area = 0f64;
+        let mut boundary = 0f64;
+        let mut checked = 0;
+        for tri in eased.idx.chunks_exact(3) {
+            let [a, b, c] = [0, 1, 2].map(|i| Vec3::from(eased.vtx[tri[i] as usize].p));
+            let up = (b - a).cross(c - a).y;
+            if c.y < 0. {
+                // Each kerb skirt has one triangle with its top edge b -> a.
+                assert_eq!(up, 0.);
+                if b.y > 0. {
+                    boundary += b.cross(a).y as f64;
+                    if slope.abs() == 1. && a.x.abs() < 2. {
+                        // The original edge jumps from five to six courses.
+                        // The eased tips should stay within 6 cm of the inside line.
+                        let offset = (a.z - slope * a.x).abs() - 5. / 3.;
+                        assert!((-0.001..0.06).contains(&offset), "{a:?}");
+                        checked += 1;
+                    }
+                }
+            } else {
+                assert!(up > 0., "{a:?} {b:?} {c:?}");
+                area += up as f64;
+            }
+        }
+        assert!((area - boundary).abs() < 0.001, "{area} {boundary}");
+        if slope.abs() == 1. {
+            assert!(checked >= 20);
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn castle_approach_keeps_a_clear_kerb_beyond_sixty_metres() {
+    let d = terrain::District {
+        p: vec3(0., 5., 0.),
+        rx: 40.,
+        rz: 61.,
+        turn: 3,
+        kind: 0,
+        island: 1,
+    };
+    let mut mesh = Mesh::default();
+    pave_courses(
+        &mut mesh,
+        d,
+        &[[-1.4, 54., 1.4, 60.1], [-1.4, -60.1, 1.4, -54.]],
+        true,
+    );
+    for sign in [-1., 1.] {
+        assert!(mesh.vtx.iter().any(|v| v.p[0] * sign > 59.8));
+    }
+}
+
+#[test]
 fn crossing_streets_and_compass_cover_the_square_only_once() {
     let blocks = [
         [-7., -7., 7., 7.],
@@ -351,7 +563,12 @@ fn crossing_streets_and_compass_cover_the_square_only_once() {
     for turn in 0..4 {
         let mut mesh = Mesh::default();
         let d = terrain::District {
-            p: vec3(-126.55, 3.76, 126.98), rx: 19., rz: 19., turn, kind: 1, island: 1,
+            p: vec3(-126.55, 3.76, 126.98),
+            rx: 19.,
+            rz: 19.,
+            turn,
+            kind: 1,
+            island: 1,
         };
         pave_streets(&mut mesh, d, &blocks);
         let mut area = 0f64;

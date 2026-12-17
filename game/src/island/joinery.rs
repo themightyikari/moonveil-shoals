@@ -358,6 +358,31 @@ pub(super) fn pier_base(m: &mut Mesh, p: Vec3, height: f32) {
     }
 }
 
+/// The stone stair has four courses in the source. Subdivide each into
+/// player strides while keeping the open space beneath the flight clear.
+pub(super) fn stone_flight(m:&mut Mesh,s:Site,courses:usize) {
+    use super::furnish::{FIRST_TREAD, RISE, RUN, TREADS, stair_height};
+    let mut yard=Yard::new(m,s);
+    let per=TREADS/courses;
+    for j in 0..TREADS{
+        let z=FIRST_TREAD-j as f32*RUN;
+        let top=(j+1) as f32*RISE;
+        let rock=if (j/per)%2==0 {STONE}else{BASALT.lit(1.56)};
+        yard.slab(0.,top-0.071,z,1.016,0.142,RUN-0.003,rock);
+        yard.slab(0.,top-0.149,z-0.017,0.902,0.056,RUN,MORTAR);
+        yard.slab(0.,top-0.023,z+0.067,1.02,0.046,0.025,MARBLE);
+    }
+    let heel=|x,z|vec3(x,stair_height(z)-0.209,z);
+    for i in 0..courses {
+        let a=1.19-2.38*i as f32/courses as f32;
+        let b=a-2.38/courses as f32;
+        for x in [-0.39,0.39]{
+            yard.stock(heel(x,a),heel(x,b),X*0.104,Y*0.101,0.011,BASALT);
+            yard.slab(x,stair_height(a)-0.206,a,0.219,0.23,0.042,IRON);
+        }
+    }
+}
+
 /// The walk surface is the datum of each tread. The last one is flush with
 /// the gallery at 2.66 m. Keep the sides low to allow dismounting either way.
 pub(super) fn gallery_ladder(m: &mut Mesh, s: Site) {

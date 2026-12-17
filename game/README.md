@@ -4,7 +4,7 @@ For a release build, see [packaging the Windows installers](../packaging/README.
 
 ## Run a source build
 
-Install [Shoals 45.2 for Windows](https://github.com/themightyikari/moonveil-shoals/releases/tag/v0.45.2) for the matching game artwork. The source compiles without the installer. Running the game or the art tests needs its **Shoals.dat** alongside the executable or at the path in **MOONVEIL_ART_FILE**. Both installers provide the same data. The [artwork inventory](../ASSETS.md) explains why some models ship only in the game. No developer account, GPU add-on or separate asset purchase is required.
+Install [Shoals 45.4 for Windows](https://github.com/themightyikari/moonveil-shoals/releases/tag/v0.45.4) for the matching game artwork. The source compiles without the installer. Running the game or the art tests needs its **Shoals.dat** alongside the executable or at the path in **MOONVEIL_ART_FILE**. Both installers provide the same data. The [artwork inventory](../ASSETS.md) explains why some models ship only in the game. No developer account, GPU add-on or separate asset purchase is required.
 
 The simulation tests change the active world. Run them serially so another test cannot switch the world mid-assertion. The game directory supplies this default for Cargo.
 

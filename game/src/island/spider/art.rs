@@ -112,6 +112,10 @@ fn bead(m: &mut Mesh, p: Vec3, axes: Mat3, size: Vec3, tint: Vec3, kind: f32) {
 }
 
 impl Hunter {
+    pub(super) fn stride_length(&self) -> f32 {
+        0.78 + 0.143 * self.speed.min(4.5)
+    }
+
     fn pose(&self, m: &mut Mesh, tier: usize) {
         let form = &forms()[tier];
         let side = self.up.cross(heading(self.yaw)).normalize_or(X);
@@ -153,13 +157,14 @@ impl Hunter {
         } else {
             0.
         };
-        let speed = ease(self.speed * 0.97) * (1. - fold);
+        let speed = ease(self.speed / 0.46) * (1. - ease(dying * 7.))
+            * (1. - charge);
         let punch = if self.mode == Mode::Pounce {
             (PI * action).sin().max(0.)
         } else {
             0.
         };
-        let breath = (3.1 * t).sin() * 0.012;
+        let breath = (3.1 * t).sin() * 0.012 * (1. - fold);
         let held = if self.mode == Mode::Stagger {
             ease(self.left * 4.3)
         } else {
@@ -207,7 +212,7 @@ impl Hunter {
         } else {
             0.34
         };
-        let root = self.p + Y * (scale * (punch * peak - 0.52 * melt));
+        let root = self.p + Y * (scale * punch * peak);
         let offset = pivot + Y * bounce + X * (0.14 * side_hit * recoil)
             - Z * (0.16 * recoil + if bound { 0.18 * raise } else { 0.064 * raise });
         let body = |p: Vec3| offset + pitch * (p - pivot);
@@ -225,7 +230,11 @@ impl Hunter {
             Attack::Bound => vec3(0.67, 0.18, 1.64),
         };
         let glow = vec3(0.13, 0.94, 0.28).lerp(signal, venom) * (1. - fold);
-        let pinch = (0.12 * raise + 0.08 * punch + 0.025 * (t * 4.6).sin()) * (1. - fold);
+        let contact = if bound { 0.48 } else { 0.22 };
+        let bite = if self.mode == Mode::Pounce && !sweep {
+            ease(action / contact) * (1. - ease((action - contact) / 0.38))
+        } else { 0. };
+        let pinch = (0.128 * raise - 0.061 * bite + 0.025 * (t * 4.6).sin()) * (1. - fold);
         // Opposite legs are half a stride out of phase. The support group
         // straightens on the rear and flexes under the abdomen in recovery.
         let strides: [(Vec3, Vec3); 9] = std::array::from_fn(|i| {
@@ -235,7 +244,7 @@ impl Hunter {
             let sign = if i <= 4 { -1. } else { 1. };
             let leg = (i - 1) % 4;
             let phase = self.gait + leg as f32 * (PI + 0.24) + if i > 4 { PI } else { 0. };
-            let (s, c) = phase.sin_cos();
+            let (along, clearance) = crate::island::garrison::stride::footfall(phase, 0.58);
             let swing = if leg == 0 {
                 1.
             } else if leg == 1 {
@@ -245,8 +254,8 @@ impl Hunter {
             };
             // Walking backwards or sideways must redirect the foot's push
             // and return, instead of running uphill while sliding sideways.
-            let stride = (vec3(sign * 0.052 * s.abs(), 0.31 * s.max(0.), 0.)
-                - self.plan.stride * 0.29 * c)
+            let stride = (vec3(sign * 0.052, 0.29, 0.) * clearance
+                + self.plan.stride * self.stride_length() * along)
                 * speed;
             let warning = if sweep {
                 let lead = sign == self.plan.side;
@@ -287,9 +296,9 @@ impl Hunter {
             let tuck = vec3(-sign * 0.44, 0.46, if leg < 2 { -0.32 } else { 0.30 }) * curl
                 + vec3(0.135 * sign, 0.31, 0.091) * twitch;
             let knee = vec3(
-                sign * (0.04 * s * speed + 0.13 * crouch - 0.087 * fold),
-                (0.14 * speed * s + 0.28 * raise * swing) - 0.22 * curl + 0.18 * twitch,
-                0.11 * c * speed,
+                sign * (0.062 * clearance * speed + 0.13 * crouch - 0.087 * fold),
+                (0.19 * speed * clearance + 0.28 * raise * swing) - 0.22 * curl + 0.18 * twitch,
+                -0.19 * along * speed,
             );
             (stride + warning + leap + tuck, knee)
         });
@@ -304,7 +313,8 @@ impl Hunter {
             let (step, knee) = strides[v.leg];
             let mut p =
                 body(v.p).lerp(v.p, v.drive) + knee * v.joint * (1. - v.drive) + step * v.drive;
-            p += vec3(v.p.x.signum() * pinch, -0.48 * pinch, 1.06 * pinch) * v.palp;
+            p += vec3(v.p.x.signum() * pinch, -0.48 * pinch - 0.073 * bite,
+                0.83 * pinch + 0.192 * bite) * v.palp;
             p.y = p.y.max(0.001) * (1. - 0.7 * fold);
             let n = axes * (pitch * v.n).lerp(v.n, v.drive).normalize_or(Y);
             let color =
@@ -343,6 +353,15 @@ impl Hunter {
                     Vec3::splat(1.9),
                     EYES,
                 );
+            }
+        }
+        if self.mode == Mode::Fold {
+            let body = &mut m.vtx[start as usize..];
+            let low = body.iter().map(|v| (Vec3::from(v.p) - self.p).dot(self.up))
+                .fold(f32::INFINITY, f32::min);
+            let shift = self.up * (low + scale * 0.52 * melt);
+            for v in body {
+                v.p = (Vec3::from(v.p) - shift).to_array();
             }
         }
     }
@@ -416,6 +435,21 @@ pub(super) fn draw(web: &Web, m: &mut Mesh, c: Camera) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn both_venomfang_forms_settle_on_the_bank_before_fading() {
+        let up = vec3(0.12, 1., -0.29).normalize();
+        for cave in [false, true] {
+            let mut h = Hunter::new(ID, Vec3::ZERO, up, cave);
+            h.enter(Mode::Fold, 0.68);
+            for level in 0..3 {
+                let mut shell = Mesh::default();
+                h.pose(&mut shell, level);
+                let low = shell.vtx.iter().map(|v| Vec3::from(v.p).dot(up))
+                    .fold(f32::INFINITY, f32::min);
+                assert!(low.abs() < 0.001);
+            }
+        }
+    }
     #[test]
     fn venomfang_all_lods_articulate_and_render_valid_triangles() {
         let mut h = Hunter::new(ID, Vec3::ZERO, Y, false);

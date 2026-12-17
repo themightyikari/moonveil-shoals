@@ -64,6 +64,26 @@ struct Event {
     p: Vec3,
     meat: u32,
     flash: f32,
+    fall: f32,
+}
+const SHARK_FALL: f32 = 0.93;
+
+#[derive(Default, Clone, Copy)]
+pub(super) struct SharkPose {
+    pub attack: Option<(f32, bool)>,
+    pub hurt: f32,
+    pub fall: Option<f32>,
+}
+pub(super) fn shark_pose(key: u64) -> SharkPose {
+    POOL.with_borrow(|b| {
+        let id = tag(key, SWIM);
+        let event = b.marks.get(&id).copied().unwrap_or_default();
+        SharkPose {
+            attack: b.rush.filter(|r| r.id == id).map(|r| (r.age, r.spent)),
+            hurt: event.flash / 0.34,
+            fall: (event.fall > 0.).then_some(1. - event.fall / SHARK_FALL),
+        }
+    })
 }
 #[derive(Clone, Copy)]
 struct Rush {
@@ -141,6 +161,9 @@ impl Pool {
         e.flash = 0.34;
         if e.damage >= a.hp {
             e.dead = true;
+            if a.shark {
+                e.fall = SHARK_FALL;
+            }
             if a.name == "Tern" {
                 e.p.y = -0.08
             }
@@ -198,6 +221,7 @@ impl Pool {
         self.rest = (self.rest - dt).max(0.);
         self.marks.retain(|&id, e| {
             e.flash = (e.flash - dt).max(0.);
+            e.fall = (e.fall - dt).max(0.);
             e.remaining -= dt;
             if e.remaining <= 0. && e.dead && reef(id) {
                 sync = true
@@ -578,6 +602,7 @@ impl Pool {
                         p,
                         meat: if dead { meat.min(6) } else { 0 },
                         flash: 0.,
+                        fall: 0.,
                     },
                 );
             }

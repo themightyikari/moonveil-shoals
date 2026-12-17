@@ -836,7 +836,7 @@ impl Plan {
         let cluster = climate(m, u, v, 8.1, 702);
         let fine = climate(m, u, v, 3.7, 391);
         let bank = climate(m, u, v, 11.7, 7809);
-        let trail = ramp(1.56 + fine * 0.58, 0.49 + cluster * 0.23, distance);
+        let trail = track_profile(distance, fine, cluster);
         let center = |i: usize| xy(self.anchors[i]).distance(p);
         let near_peak = center(2);
         let near_gully = center(5);
@@ -1019,6 +1019,21 @@ pub(in crate::island) fn anchor(m: Island, k: usize) -> Vec3 {
 pub(super) fn sample(m: Island, u: f32, v: f32) -> Site {
     with_plan(m, |plan| plan.sample(vec2(u, v)).1)
 }
+fn track_profile(distance: f32, fine: f32, cluster: f32) -> f32 {
+    ramp(1.56 + fine * 0.58, 0.49 + cluster * 0.23, distance)
+}
+// Per-root path query, without recomputing relief and habitat.
+pub(in crate::island) fn path_wear(m: Island, u: f32, v: f32) -> f32 {
+    let distance = with_plan(m, |plan| plan.path(vec2(u, v)).0);
+    if distance > 2.14 {
+        return 0.;
+    }
+    track_profile(
+        distance,
+        climate(m, u, v, 3.7, 391),
+        climate(m, u, v, 8.1, 702),
+    )
+}
 pub(super) fn height(m: Island, generator: u32, u: f32, v: f32) -> f32 {
     with_plan(m, |plan| plan.relief(vec2(u, v), generator))
 }
@@ -1172,6 +1187,23 @@ mod tests {
         }
         assert_eq!(styles.len(), 10);
         assert_eq!(subregions.len(), 15);
+    }
+
+    #[test]
+    fn grass_and_terrain_use_the_same_tread_at_the_centre_and_verge() {
+        for generator in [10, 11, 12, 13, 14] {
+            for island in atoll::islands_for(693417, generator) {
+                let line = trail(island, 0);
+                for pair in line.windows(2) {
+                    let centre = pair[0].lerp(pair[1], 0.5);
+                    let side = (pair[0] - pair[1]).cross(Vec3::Y).normalize_or_zero();
+                    for offset in [-2.3, -1.28, 0., 1.12, 2.37] {
+                        let p = centre + side * offset;
+                        assert_eq!(path_wear(island, p.x, p.z), sample(island, p.x, p.z).trail);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

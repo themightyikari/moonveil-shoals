@@ -847,6 +847,9 @@ impl Pilot {
         }
         husbandry::tick(dt);
         w.bag.clock(dt, self.cam);
+        if w.progress.deliveries(self.cam, w.bag.day) && w.save_at.is_none() {
+            w.save_at = Some(self.clock + 0.45);
+        }
         let hp = w.herd.hp;
         let ready = w.camp.advance(dt, self.cam.rain, &w.bag);
         w.garden.advance_scaled(

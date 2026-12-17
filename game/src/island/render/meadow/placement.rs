@@ -4,6 +4,7 @@
 //! and only become bare along their actual tread.
 use super::*;
 mod banks;
+pub(super) mod greens;
 mod scrub;
 use crate::island::littoral;
 use crate::island::upland::{
@@ -49,6 +50,21 @@ fn color(ink: u32) -> Vec3 {
         (ink & 255) as f32,
     ) / 255.
 }
+
+// Vary how far each patch runs through its existing seeded scatter sequence.
+fn root_density(kind: Kind, mat: f32) -> f32 {
+    let extra = match kind {
+        Grassland | Wildflowers | AlpineMeadow | Savanna => 0.14,
+        FernGully | PineRidge | PalmBay | OrchidWood | CloudForest => 0.29,
+        _ => 0.,
+    };
+    1. + extra * ramp(0.24, 0.78, mat)
+}
+
+fn grass_soil(y: f32, up: f32, center: f32, track: f32) -> bool {
+    y >= 0.44 && up >= 0.71 && (y - center).abs() <= 1.39 && track < 0.69
+}
+
 fn species(kind: Kind, meadow: f32, damp: f32, bloom: f32, g: &mut Rng) -> usize {
     let sample = g.f32();
     let moisture = match kind {
@@ -112,8 +128,25 @@ fn root_plant(
     tint: Vec3,
     g: &mut Rng,
 ) {
-    let (sin, cos) = (g.f32() * TAU).sin_cos();
-    if crate::island::garrison::sites::street(p) {return}
+    let angle = g.f32() * TAU;
+    if crate::island::garrison::sites::wild_grass_blocked(p) {
+        return;
+    }
+    sprout(patch, counts, id, p, n, h, tint, angle, g);
+}
+
+fn sprout(
+    patch: &mut Patch,
+    counts: &mut [usize; FAMILIES],
+    id: usize,
+    p: Vec3,
+    n: Vec3,
+    h: f32,
+    tint: Vec3,
+    angle: f32,
+    g: &mut Rng,
+) {
+    let (sin, cos) = angle.sin_cos();
     let p = p - Vec3::Y * (0.007 + 0.022 * h).min(0.035);
     let pose = [
         [p.x, p.y, p.z, h],
@@ -160,9 +193,21 @@ fn scatter(
     scrub::thicket(patch, isle, i, j, u, v, seed, counts, coast);
     let limits = corners.map(|site| palette(site.kind).3);
     let maximum = limits.into_iter().fold(0., f32::max);
-    let pasture=corners.iter().any(|s|matches!(s.kind,Grassland|Wildflowers|Savanna));
-    let cover=if isle.cave!=0 && pasture{1.55}else{1.32};
-    let attempts = (cover * maximum * STEP * STEP + g.f32()) as usize;
+    let pasture = corners
+        .iter()
+        .any(|s| matches!(s.kind, Grassland | Wildflowers | Savanna));
+    let cover = if isle.cave != 0 && pasture {
+        1.55
+    } else {
+        1.32
+    };
+    let clump = vnoise2(u * 0.17, v * 0.26, seed ^ 0x11df);
+    let density = corners
+        .iter()
+        .map(|s| root_density(s.kind, clump))
+        .sum::<f32>()
+        * 0.25;
+    let attempts = (cover * maximum * density * STEP * STEP + g.f32()) as usize;
     let shift = (g.f32(), g.f32());
     for k in 0..attempts {
         // A scrambled additive sequence avoids a square lattice at a
@@ -201,7 +246,12 @@ fn scatter(
         }
         let s = isle.point(x, z, 0.);
         let (q, n) = terrain::bed_contact(s.x, s.z);
-        if q.y < 0.44 || n.y < 0.71 || (q.y - floor).abs() > 1.39 {
+        if !grass_soil(q.y, n.y, floor, track) {
+            continue;
+        }
+        // Bilinear cover is only a density estimate. At a bend the
+        // 1.44 m survey can average a bare tread into a grassy verge.
+        if track > 0. && upland::path_wear(isle, x, z) >= upland::GRASS_TREAD {
             continue;
         }
         let slope = ramp(0.70, 0.94, n.y);
@@ -248,7 +298,12 @@ fn scatter(
             * (0.49 + 0.51 * slope)
             * (1. - 0.33 * wind);
         let edge = 0.19 + 0.81 * grazing;
-        let h = (scale * tall * edge * habit * g.range(0.68, 1.30)).clamp(0.085, 1.26);
+        let growth = if id < 6 && !dune {
+            1. + 0.19 * ramp(0.20, 0.78, 0.57 * local + 0.43 * clump) * grazing * slope
+        } else {
+            1.
+        };
+        let h = (scale * tall * edge * habit * growth * g.range(0.68, 1.30)).clamp(0.085, 1.26);
         let fresh = (0.14 + 0.49 * flow + 0.29 * local + 0.22 * bank - 0.26 * wet).clamp(0., 1.);
         // Drying progresses through whole swathes over tens of metres.
         // Keep the undergrowth beneath trees cooler than exposed plains.
@@ -301,7 +356,7 @@ pub(super) fn populate(out: &mut Vec<Patch>, isle: atoll::Island, counts: &mut [
             if terrain::height(q.x, q.z) < -0.9 {
                 continue;
             }
-            let (kind,site) = upland::cover(isle, u, v);
+            let (kind, site) = upland::cover(isle, u, v);
             field[address(i, j)] = Bed {
                 kind,
                 moisture: site.moisture,
@@ -343,6 +398,21 @@ pub(super) fn populate(out: &mut Vec<Patch>, isle: atoll::Island, counts: &mut [
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn patches_favour_sheltered_soil_and_keep_the_tread_bare() {
+        assert!(grass_soil(1.8, 0.94, 1.7, 0.13));
+        assert!(!grass_soil(0.31, 1., 0.31, 0.));
+        assert!(!grass_soil(8., 0.50, 8., 0.));
+        assert!(!grass_soil(3., 1., 1., 0.));
+        assert!(!grass_soil(2., 1., 2., 0.72));
+        for k in [Dunes, SaltScrub, Crags, CliffGarden, Limestone] {
+            assert_eq!(root_density(k, 1.), 1.);
+        }
+        for k in [Grassland, Savanna, CloudForest, FernGully] {
+            assert_eq!(root_density(k, 0.), 1.);
+            assert!((1.1..1.31).contains(&root_density(k, 1.)));
+        }
+    }
     // Rebuilding three contact fields replaces shared state in the island
     // simulator, so this test must run separately from the ordinary suite.
     #[test]

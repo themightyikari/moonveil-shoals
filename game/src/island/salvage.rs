@@ -332,6 +332,9 @@ pub(super) fn clear_stream() {
     BOOK.with_borrow_mut(|b| {
         b.tiles.retain(|&k, _| k == RESIDENT);
         b.dirty.retain(|&k| k == RESIDENT);
+        if b.alerts.values().any(hunt::Alert::folding) {
+            b.dirty.insert(RESIDENT);
+        }
         b.alerts.clear();
     })
 }

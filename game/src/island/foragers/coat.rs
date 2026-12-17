@@ -346,15 +346,20 @@ impl Pose {
         bounce: f32,
     ) {
         let gallop = ((animal.pace - 2.) * 0.54).clamp(0., 1.);
-        let walk = animal.pace.min(1.55) / 1.55;
+        let walk = (animal.pace / 0.53).min(1.);
         let (n, s) = if detail { (12, 8) } else { (6, 6) };
         let tip = vec3(0.065, 0.041, 0.034);
         for side in [-1., 1.] {
             for end in [-1., 1.] {
-                let trot = animal.gait + if end == side { 0. } else { PI };
-                let sprint = animal.gait + if end > 0. { 0. } else { PI } + side * 0.49;
-                let stride = trot.sin() * (1. - gallop) + sprint.sin() * gallop;
-                let phase = trot.cos() * (1. - gallop) + sprint.cos() * gallop;
+                // At a walk each hind leg leads its foreleg. The gallop
+                // gathers the forelegs together, with one hoof leading.
+                let stagger = (1. - animal.pace * 0.52).max(0.);
+                let trot = (if end == side { 0. } else { PI })
+                    + if end < 0. { stagger * 1.4 } else { 0. };
+                let sprint = (if end > 0. { 0. } else { PI }) + side * 0.51;
+                let phase = animal.gait + trot + (sprint - trot) * gallop;
+                let (stride, clearance) = crate::island::garrison::stride::footfall(
+                    phase, 0.58 - 0.21 * gallop);
                 let paw = if animal.state == Mood::Paw && end > 0. && side > 0. {
                     (animal.elapsed * 15.).sin()
                 } else {
@@ -366,15 +371,19 @@ impl Pose {
                     0.
                 };
                 let hip = vec3(end * 0.36, 0.522 + bounce, side * 0.164);
-                let lift = phase.max(0.) * (0.093 + 0.071 * gallop) * walk + paw.max(0.) * 0.15;
+                let fold = if animal.state == Mood::Fallen {
+                    (animal.elapsed * 3.7 - 0.13 * side * animal.side).clamp(0., 1.)
+                } else { 0. };
+                let lift = clearance * (0.103 + 0.078 * gallop) * walk
+                    + paw.max(0.) * 0.15 + fold * 0.184;
                 let toe = vec3(
                     end * (0.396 + brace * 0.092)
-                        + stride * (0.207 + 0.112 * gallop) * walk
+                        + stride * animal.stride() * walk - end * 0.148 * fold
                         + paw * 0.149,
                     0.058 + lift,
                     hip.z,
                 );
-                let knee = hip.lerp(toe, 0.51) + Vec3::X * end * (0.062 + lift * 0.31);
+                let knee = hip.lerp(toe, 0.51) - Vec3::X * end * (0.062 + lift * 0.31);
                 self.bone(m, hip, knee, 0.131, 0.112, flank * 0.83, n);
                 self.bone(m, knee, toe, 0.064, 0.058, flank * 0.44, s);
                 if detail {

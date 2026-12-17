@@ -372,21 +372,23 @@ impl Desk {
     pub(super) fn gear(&self, ui: &mut Controls, x: f32, y: f32, work: &Workshop, pad: bool) {
         let mut pick = self.focus;
         for (i, &k) in PACK.iter().enumerate() {
-            let a = x + 25. + 126. * (i % 4) as f32;
-            let b = y + 119. + 109. * (i / 4) as f32;
+            let a = x + 25. + 102. * (i % PACK_COLUMNS) as f32;
+            let b = y + 119. + 109. * (i / PACK_COLUMNS) as f32;
             let on = self.focus == i;
-            if slot(ui, a, b, 119., 102., Action::Desk(Cmd::Row(i)), on) && !pad {
+            if slot(ui, a, b, 95., 102., Action::Desk(Cmd::Row(i)), on) && !pad {
                 pick = i;
             }
-            draw_item(ui, a + 59.5, b + 26., work, k);
+            draw_item(ui, a + 47.5, b + 26., work, k);
             if !pad {
                 let hot = homestead::HOT.iter().position(|&t| t == k).unwrap();
                 ui.label(a + 9., b + 4., 12., true, MUTED, &((hot + 1) % 10).to_string());
             }
-            centered(ui, a + 59.5, b + 48., 109., 15., LIGHT, item_name(work, k));
-            let equipped = work.open && k == work.tool;
+            centered(ui, a + 47.5, b + 48., 87., 15., LIGHT, item_name(work, k));
+            let equipped = work.open && k == work.held_tool();
             let state = if equipped {
                 "Equipped".into()
+            } else if k == homestead::HAMMER {
+                "Building".into()
             } else if k == 37 {
                 format!("{} seeds", work.bag.grass)
             } else if k == 38 {
@@ -400,9 +402,9 @@ impl Desk {
             };
             centered(
                 ui,
-                a + 59.5,
+                a + 47.5,
                 b + 73.,
-                105.,
+                86.,
                 13.,
                 if equipped { MINT } else { MUTED },
                 &state,

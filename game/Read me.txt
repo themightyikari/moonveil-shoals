@@ -1,6 +1,6 @@
 # Moonveil Shoals
 
-Shoals 45.2 for Windows
+Shoals 45.4 for Windows
 
 The game shortcuts start at Gullwatch Castle on seed 693417 on first launch. F5 saves. When you return, the game loads your last Shoals 45 world from %LOCALAPPDATA%\Moonveil Island\Worlds\Shoals 45. This version uses its own saves. You can still open the earlier builds with their own saves.
 

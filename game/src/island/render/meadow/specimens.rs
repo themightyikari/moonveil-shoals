@@ -3,6 +3,7 @@
 //! near patch into a camera-facing billboard at grazing angles.
 use super::*;
 mod bank;
+mod pasture;
 mod scrub;
 use std::f32::consts::TAU;
 pub(super) struct Geometry {
@@ -115,24 +116,20 @@ impl Geometry {
     }
 }
 fn blades(m: &mut Geometry, kind: usize, form: usize, lod: usize) {
+    if kind < 2 {
+        return pasture::blades(m, form, lod);
+    }
     let mut g = Rng::new(world::mix(0x4d4541444f57 + form as u64));
     let cultivar = form % 3;
     let count = match kind {
-        0 => [16, 10, 6][lod],
-        1 => [10, 7, 4][lod],
         2 => [9, 6, 4][lod],
         _ => [6, 4, 3][lod],
     };
-    let broad = kind >= 2;
     let thick = match kind {
-        0 => [0.028, 0.021, 0.032][cultivar],
-        1 => [0.018, 0.022, 0.027][cultivar],
         2 => [0.048, 0.033, 0.065][cultivar],
         _ => 0.063,
     } * [1., 1.39, 2.12][lod];
     let spread = match kind {
-        0 => [0.48, 0.32, 0.54][cultivar],
-        1 => [0.29, 0.43, 0.34][cultivar],
         2 => [0.37, 0.27, 0.51][cultivar],
         _ => 0.34,
     };
@@ -143,17 +140,8 @@ fn blades(m: &mut Geometry, kind: usize, form: usize, lod: usize) {
         let trim = if j == 0 { 1. } else { g.range(0.44, 1.03) };
         let openness = g.range(0.34, 1.08);
         let root = d * (0.058 * openness) - Y * 0.054;
-        let drift = if kind == 0 && cultivar == 1 {
-            Vec3::Z * 0.20
-        } else {
-            Vec3::Z * 0.035
-        };
-        let tall = match kind {
-            0 => 1.03,
-            1 => 0.68,
-            2 => 0.90,
-            _ => 0.41,
-        };
+        let drift = Vec3::Z * 0.035;
+        let tall = if kind == 2 { 0.90 } else { 0.41 };
         let tip = root
             + d * (spread * openness)
             + drift * trim
@@ -165,7 +153,7 @@ fn blades(m: &mut Geometry, kind: usize, form: usize, lod: usize) {
         let size = thick * g.range(0.84, 1.25);
         let wing = side * size + d * (g.sym() * size * 0.34);
         let gain = g.range(0.78, 1.21);
-        let mat = if kind > 2 || (broad && cultivar == 2) {
+        let mat = if kind > 2 || cultivar == 2 {
             BROAD
         } else {
             BLADE

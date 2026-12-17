@@ -12,7 +12,9 @@ pub struct Spec {
     pub relief: u32,
     pub revision: u32,
 }
-pub const DEFAULT: Spec = Spec {generator:12,revision:12,..V11};
+pub const DEFAULT: Spec = Spec {generator:14,revision:14,..V13};
+pub const V13: Spec = Spec {generator:13,revision:13,..V12};
+pub const V12: Spec = Spec {generator:12,revision:12,..V11};
 pub const V11: Spec = Spec {
     generator: 11,
     revision: 11,
@@ -182,7 +184,9 @@ impl Spec {
     }
 }
 pub fn command_spec() -> Option<Spec> {
-    let args: Vec<String> = std::env::args().collect();
+    spec_from(&std::env::args().collect::<Vec<_>>())
+}
+pub(super) fn spec_from(args: &[String]) -> Option<Spec> {
     let param = |flag: &str| {
         args.iter()
             .position(|a| a == flag)
@@ -212,6 +216,10 @@ pub fn command_spec() -> Option<Spec> {
             V5
         } else if args.iter().any(|s| s == "--v6") {
             V6
+        } else if args.iter().any(|s| s == "--v13") {
+            V13
+        } else if args.iter().any(|s| s == "--v12") {
+            V12
         } else if args.iter().any(|s|s=="--v11"){V11
         } else if args.iter().any(|s| s == "--v10") {
             V10

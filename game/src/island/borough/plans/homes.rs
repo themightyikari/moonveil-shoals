@@ -1,16 +1,17 @@
 use super::*;
+mod roofs;
 
 #[derive(Copy, Clone)]
-struct Style {
-    floor: usize,
-    wall: usize,
-    window: usize,
+pub(super) struct Style {
+    pub(super) floor: usize,
+    pub(super) wall: usize,
+    pub(super) window: usize,
     door: usize,
     shop: usize,
-    roof: usize,
+    pub(super) roof: usize,
 }
 impl Plan {
-    fn style(&self) -> Style {
+    pub(super) fn style(&self) -> Style {
         // Keep materials in families. A richer variant may change the joinery
         // and roof while staying recognisably the same local trade.
         let (floor, wall, window, door, shop, roofs) = match self.role {
@@ -59,13 +60,26 @@ impl Plan {
                 _ => {}
             }
         }
+        // Keep the shop's trade visible at street level. The surrounding
+        // joinery picks up the local materials, with some older houses left.
+        if self.choose(610, &[0, 1, 1, 1]) != 0 && !matches!(self.role, 5 | 7 | 15) {
+            let (wall, window, shop) = match self.district_style() {
+                0 => (436, 447, 454),
+                1 => (441, 450, 456),
+                2 => (437, 446, 455),
+                _ => (434, 444, 461),
+            };
+            if !matches!(self.role, 2 | 6) {
+                s.wall = wall;
+            }
+            s.window = window;
+            if self.role != 6 {
+                s.shop = shop;
+            }
+        }
         s
     }
-    pub(super) fn house(&mut self) {
-        let s = self.style();
-        // A two-bay domestic core with an optional west wing. Returning the
-        // street frontage, opening a work yard or adding a gallery changes
-        // the footprint without moving the daytime station or the bed.
+    pub(super) fn footprint(&self) -> (bool, bool, bool, bool, bool) {
         let tower = matches!(self.role, 5 | 7 | 15) || self.rich && self.role == 3;
         let wide = tower
             || self.rich
@@ -74,6 +88,14 @@ impl Plan {
         let garden = matches!(self.role, 1 | 4 | 9 | 10);
         let rear = wide && (tower || !garden || self.choose(3, &[0, 1]) == 1);
         let porch = wide && !tower && (garden || self.choose(4, &[0, 1]) == 0);
+        (tower, wide, garden, rear, porch)
+    }
+    pub(super) fn house(&mut self) {
+        let s = self.style();
+        // A two-bay domestic core with an optional west wing. Returning the
+        // street frontage, opening a work yard or adding a gallery changes
+        // the footprint without moving the daytime station or the bed.
+        let (tower, wide, garden, rear, porch) = self.footprint();
         for x in [0., BAY] {
             for z in [-1.6, 1.6] {
                 let inlay = self.rich && matches!(self.role, 3 | 7 | 8 | 10) && x == 0. && z > 0.;
@@ -132,7 +154,15 @@ impl Plan {
                     self.add(rail, -BAY, 0., 0.08, 2);
                     self.add(509, -BAY, EAVES, 1.6, 0);
                 }
+                let begin = self.parts.len();
                 self.common_room();
+                // This table group is a single transferable room. Keep the
+                // items in order, including all objects resting on the table.
+                if self.loft().is_some() {
+                    for part in &mut self.parts[begin..] {
+                        part.p += vec3(BAY, STOREY, 0.);
+                    }
+                }
             }
         }
         // Either a continuous street-facing eave or two front gables. The

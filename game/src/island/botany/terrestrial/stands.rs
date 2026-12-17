@@ -284,6 +284,7 @@ fn obstructs(m: &Mesh, first: usize, isle: atoll::Island) -> bool {
 pub(super) fn canopy(m: &mut Mesh, isle: atoll::Island) {
     use Kind::*;
     let first = m.vtx.len();
+    let districts = tree_terraces();
     let mut stems = Vec::<(Vec3, f32)>::new();
     let mut established = Vec::new();
     let mut instanced = 0;
@@ -420,7 +421,11 @@ pub(super) fn canopy(m: &mut Mesh, isle: atoll::Island) {
                 }
             }
         }
-        if obstructs(m, start, isle) {
+        // Only trees close enough to overhang a district need a mesh check.
+        // Reject before committing collision spheres and the logging record.
+        let reaches_town = over_terrace(&districts, p, 1.6 * h)
+            && m.vtx[start..].iter().any(|v| over_terrace(&districts, v.p.into(), 0.5));
+        if reaches_town || obstructs(m, start, isle) {
             m.vtx.truncate(start);
             m.idx.truncate(indices);
             m.blocks.truncate(blocks);

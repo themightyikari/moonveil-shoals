@@ -225,9 +225,10 @@ mod checks {
     use super::*;
     #[test]
     fn dressed_verges_keep_to_their_street_reservations() {
-        for (kind, (count, width, depth)) in [(10, 0.50, 0.50), (4, 1.54, 1.54), (8, 1.25, 2.20)]
-            .into_iter()
-            .enumerate()
+        for (kind, (count, width, depth)) in
+            [(10, 0.50f32, 0.50f32), (4, 1.54, 1.54), (8, 1.25, 2.20)]
+                .into_iter()
+                .enumerate()
         {
             for index in 0..count {
                 for seed in [0, 1, 512, u64::MAX] {
@@ -249,8 +250,15 @@ mod checks {
                             }
                         };
                         let (x, z) = if p.r % 2 == 0 { (w, d) } else { (d, w) };
+                        // Only the roof and tie beams project six centimetres beyond the stall.
+                        let eave = if kind == 1 && index == 1 && p.p.y > 2. {
+                            1.60f32
+                        } else {
+                            0.
+                        };
                         assert!(
-                            p.p.x.abs() + x <= width + 0.001 && p.p.z.abs() + z <= depth + 0.001,
+                            p.p.x.abs() + x <= width.max(eave) + 0.001
+                                && p.p.z.abs() + z <= depth.max(eave) + 0.001,
                             "{kind} {index}: {p:?}"
                         );
                     }

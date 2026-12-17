@@ -3,7 +3,7 @@
 use sha2::{Digest, Sha256};
 use std::sync::OnceLock;
 
-const SHA256: &str = "33a37bd7f48d5170483d892a6df758db73314ff622dadff6b20fb4c06bc56f01";
+const SHA256: &str = "8842853412cdeb9192f2c3d64150ce969a46716882e123271e8904e04412167c";
 const ENTRIES: &[(usize, usize)] = &[
     (9, 1292806),         // town0_1k.png
     (1292806, 2510048),   // town1_1k.png
@@ -44,6 +44,7 @@ const ENTRIES: &[(usize, usize)] = &[
     (31694258, 36008574), // town.bin
     (36008574, 39227942), // collection.bin
     (39227942, 40034334), // venom.mesh
+    (40034334, 40329354), // distant resident detail
 ];
 
 fn load() -> Result<Vec<u8>, String> {

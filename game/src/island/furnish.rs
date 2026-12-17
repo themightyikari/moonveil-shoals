@@ -340,11 +340,12 @@ pub(super) fn roof_at(p: Vec3) -> bool {
 }
 pub(super) fn covers(s: Site, p: Vec3) -> bool {
     let q = local(s, p);
-    if q.y > 0.1 || q.y < -4.9 {
+    if q.y > 0.1 || q.y < -9.5 || matches!(s.k, 513 | 523) {
         return false;
     }
     let a = spec(s.k);
-    matches!(a.mode, Roof | Floor) && q.x.abs() < a.dims.x && q.z.abs() < a.dims.z
+    // A hairline join at a roof ridge must also block rain.
+    matches!(a.mode, Roof | Floor) && q.x.abs() <= a.dims.x + 0.025 && q.z.abs() <= a.dims.z + 0.025
 }
 pub(super) fn trace(s: Site, c: Camera) -> Option<f32> {
     let d = extent(s);

@@ -117,7 +117,7 @@ pub(super) fn populate(m: &mut Mesh, isle: atoll::Island) {
                         }
                     || p.y > terrain::height(p.x, p.z) + 0.12
                     || temples::reserved(p)
-                    || garrison::sites::street(p)
+                    || garrison::sites::wild_grass_blocked(p)
                 {
                     continue;
                 }

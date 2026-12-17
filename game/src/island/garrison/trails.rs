@@ -4,6 +4,8 @@
 struct Trails {
     spans: Vec<Span>,
     bins: Vec<Vec<usize>>,
+    // Indices into the finished, smoothed spans from the strand to the port.
+    port: Vec<usize>,
 }
 #[derive(Clone, Copy)]
 struct Span {
@@ -67,20 +69,58 @@ impl Trails {
     }
     fn waymarks(&self, towns: &mut Towns, districts: &[terrain::District]) {
         let mut at = Vec::new();
-        for &Span { a, b, main } in &self.spans {
+        let mut mark = |a: Vec3, along: Vec3, main: bool, lamp: bool, setback: f32| {
             if at.iter().any(|&p: &Vec3| a.distance_squared(p) < 25. * 25.) {
-                continue;
+                return;
             }
-            let along = flat(b - a).normalize_or(Vec3::X);
             for side in [-1., 1.] {
-                let sign = seat(a + Y.cross(along) * side * if main { 2.1 } else { 1.8 });
+                let inward = -Y.cross(along) * side;
+                let sign = seat(a - inward * if main { 2.1 } else { 1.8 });
                 if self.wear(sign) < 1.
                     && grade_ok(sign, a.y, 0.41)
-                    && districts.iter().all(|d| d.distance(sign) > 2.4)
+                    && districts.iter().all(|d| d.distance(sign) > setback)
                 {
-                    towns.prop(59, sign - Y * 0.12, along, 1.43, 2.15, 1.12, 0.17);
+                    if lamp {
+                        towns.prop(65, sign - Y * 0.12, inward, 0.86, 3.16, 1.02, 0.19);
+                        // The iron post carries its glass on a projecting arm.
+                        towns.lights.push(sign + Y * 2.11 + inward * 0.30);
+                    } else {
+                        towns.prop(59, sign - Y * 0.12, along, 1.43, 2.15, 1.12, 0.17);
+                    }
                     at.push(sign);
                     break;
+                }
+            }
+        };
+        // Give forks the first pick of a clear verge. Otherwise a sign on a
+        // straight section can suppress the only marker at a nearby turn.
+        let mut degree = std::collections::HashMap::new();
+        let key = |p: Vec3| p.to_array().map(f32::to_bits);
+        for s in &self.spans {
+            for p in [s.a, s.b] {
+                *degree.entry(key(p)).or_insert(0) += 1;
+            }
+        }
+        if !self.port.is_empty() {
+            if let Some(d) = districts.iter().find(|d| d.kind == 1) {
+                let s = Square::district(*d);
+                mark(seat(s.junction() - s.axis * 0.8), s.axis, true, true, 0.);
+            }
+            for forks in [true, false] {
+                for &i in &self.port {
+                    let s = self.spans[i];
+                    for (a, b) in [(s.a, s.b), (s.b, s.a)] {
+                        if (degree[&key(a)] != 2) == forks {
+                            mark(a, flat(b - a).normalize_or(Vec3::X), true, true, 2.4);
+                        }
+                    }
+                }
+            }
+        }
+        for forks in [true, false] {
+            for &Span { a, b, main } in &self.spans {
+                if (degree[&key(a)] > 2) == forks {
+                    mark(a, flat(b - a).normalize_or(Vec3::X), main, false, 2.4);
                 }
             }
         }
@@ -198,7 +238,34 @@ impl Trails {
                 .copied()
                 .filter(|&i| component[i] == root)
                 .collect();
-            if let Some(i) = reachable()
+            let port = chart
+                .squares
+                .iter()
+                .find(|s| s.town == 1 && grade(seat(s.p), seat(s.junction())).is_some())
+                .map(|s| chart.index(s.junction()))
+                .filter(|&i| component[i] == root);
+            let landing = port.and_then(|gate| {
+                // Compare actual walking costs, including shared towns whose
+                // predecessor tree starts at a different district.
+                let mut choices: Vec<_> = reachable()
+                    .filter(|&i| i != gate && (0.16..=0.94).contains(&points[i].y))
+                    .map(|i| {
+                        let cost = path_to_gate(i, gate, &prev, &dist, |_| {});
+                        (cost + (points[i].y * 1000.) as u32, i)
+                    })
+                    .collect();
+                choices.sort_unstable();
+                choices
+                    .into_iter()
+                    .find_map(|(_, i)| port_mooring(chart.m, points[i]).map(|_| i))
+            });
+            let mut harbour = std::collections::HashSet::new();
+            if let (Some(i), Some(gate)) = (landing, port) {
+                path_to_gate(i, gate, &prev, &dist, |j| {
+                    harbour.insert(j);
+                });
+                goals.push(i);
+            } else if let Some(i) = reachable()
                 .filter(|&i| points[i].y < 0.65)
                 .min_by_key(|&i| (points[i].y * 6000.) as u32 + dist[i])
             {
@@ -286,7 +353,10 @@ impl Trails {
                         }
                     }
                 }
-                for pair in line.windows(2) {
+                for (pair, &id) in line.windows(2).zip(&ids) {
+                    if harbour.contains(&id) {
+                        self.port.push(self.spans.len());
+                    }
                     self.spans.push(Span {
                         a: pair[0],
                         b: pair[1],
@@ -296,6 +366,73 @@ impl Trails {
             }
         }
     }
+}
+
+// Visit each edge once, named by its child in the survey tree. The two
+// endpoint costs meet at their first common ancestor, which can precede
+// both the port and the beach when another town shares their island.
+fn path_to_gate(
+    mut i: usize,
+    mut j: usize,
+    prev: &[usize],
+    dist: &[u32],
+    mut visit: impl FnMut(usize),
+) -> u32 {
+    let total = dist[i] + dist[j];
+    while i != j {
+        if dist[i] < dist[j] {
+            std::mem::swap(&mut i, &mut j);
+        }
+        visit(i);
+        i = prev[i];
+    }
+    total - 2 * dist[i]
+}
+
+fn port_mooring(m: atoll::Island, shore: Vec3) -> Option<Vec3> {
+    use crate::island::voyage;
+    let outward = flat(shore - m.o).try_normalize()?;
+    if !camp_room(shore + Y * walking::EYE) {
+        return None;
+    }
+    // Look offshore around the island radius. A low inland pool may be a
+    // shorter walk but fails the open water and low-tide hull tests.
+    for skew in [0., -0.4, 0.4] {
+        let axis = (outward + Y.cross(outward) * skew).normalize();
+        let at = |distance: f32| shore + axis * distance;
+        let mut wet = false;
+        let mut previous = shore.y;
+        for half in 1..=82 {
+            let q = at(half as f32 * 0.5);
+            let h = terrain::rock_top(q.x, q.z);
+            // A swimmer must be able to stand and walk out. Reject lips
+            // and submerged ledges on the way to the first dry sample.
+            if h > 0.94
+                || wet && h > 0.
+                || half > 8 && !wet
+                || previous.max(h) >= -1.17 && (h - previous).abs() > 0.38
+                || h >= -1.17 && !camp_room(q.with_y(h + walking::EYE))
+            {
+                break;
+            }
+            previous = h;
+            wet |= h < 0.;
+            if !matches!(half, 22 | 30 | 38 | 46 | 56 | 68 | 82) || h >= -2.3 || h <= -114. {
+                continue;
+            }
+            // Sweep all the way to the outside of the island, and at
+            // least one hull length. This also rules out enclosed lagoons.
+            let mut run = 0.;
+            while voyage::landing_clear(q + axis * run, axis) {
+                let (u, v) = m.local(q + axis * run);
+                if run >= 8. && m.margin(u, v) <= 0. {
+                    return Some(q.with_y(0.));
+                }
+                run += 1.;
+            }
+        }
+    }
+    None
 }
 
 const MAX_GRADE: f32 = 0.58;
@@ -343,6 +480,21 @@ fn grade(a: Vec3, b: Vec3) -> Option<f32> {
 }
 
 #[test]
+fn port_branch_stops_at_the_shared_turn_instead_of_the_castle() {
+    // The castle is node 0. The gate and beach share a route only as far
+    // as node 1. Node 4 is a different, slightly lower beach.
+    let prev = [usize::MAX, 0, 1, 2, 0, 1];
+    let dist = [0, 700, 900, 1300, 100, 900];
+    let mut edges = vec![];
+    assert_eq!(path_to_gate(3, 5, &prev, &dist, |i| edges.push(i)), 800);
+    edges.sort_unstable();
+    assert_eq!(edges, [2, 3, 5]);
+    assert_eq!(path_to_gate(4, 5, &prev, &dist, |_| {}), 1000);
+    assert_eq!(path_to_gate(5, 1, &prev, &dist, |_| {}), 200);
+    assert_eq!(path_to_gate(3, 0, &prev, &dist, |_| {}), 1300);
+}
+
+#[test]
 fn country_path_bends_and_forks_share_one_surface() {
     let start = vec3(-6., 4., -4.);
     let fork = vec3(0., 4., 0.);
@@ -384,6 +536,7 @@ fn country_path_bends_and_forks_share_one_surface() {
 #[ignore = "generates three full terrain surveys, run serially"]
 fn country_paths_three_seeds() {
     let old = world::active();
+    let mut landings = 0;
     for seed in [693417, 405, 408] {
         world::activate(world::Spec {
             seed,
@@ -423,6 +576,43 @@ fn country_paths_three_seeds() {
                     .fold(f32::MAX, f32::min)
             };
             let districts = terrain::districts();
+            if !roads.port.is_empty() {
+                let port = *districts.iter().find(|d| d.kind == 1).unwrap();
+                let m = atoll::islands(seed)
+                    .into_iter()
+                    .find(|m| m.id == port.island)
+                    .unwrap();
+                let mut q = seat(Square::district(port).junction());
+                let mut remaining = roads.port.clone();
+                let mut towns = Towns::default();
+                roads.waymarks(&mut towns, &districts);
+                let mut length = 0.;
+                while !remaining.is_empty() {
+                    let pos = remaining
+                        .iter()
+                        .position(|&id| {
+                            let s = roads.spans[id];
+                            s.a == q || s.b == q
+                        })
+                        .expect("disconnected port branch");
+                    let span = roads.spans[remaining.swap_remove(pos)];
+                    assert!(span.main);
+                    for k in 0..=8 {
+                        let foot = span.a.lerp(span.b, k as f32 / 8.);
+                        assert!(!towns.blocks(foot, 0.235));
+                    }
+                    length += flat(span.b - span.a).length();
+                    q = if q == span.a { span.b } else { span.a };
+                }
+                let boat = port_mooring(m, q).expect("shore lost its approach");
+                eprintln!(
+                    "PORT seed={seed} beach={q:?} mooring={boat:?} lane={length:.1}m lanterns={}",
+                    towns.lights.len()
+                );
+                landings += 1;
+            } else {
+                eprintln!("PORT seed={seed} fallback to low ground");
+            }
             let mut linked = 0;
             for d in &districts {
                 let sq = Square::district(*d);
@@ -486,4 +676,5 @@ fn country_paths_three_seeds() {
         });
     }
     world::activate(old);
+    assert!(landings > 0);
 }

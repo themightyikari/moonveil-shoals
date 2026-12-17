@@ -521,18 +521,30 @@ fn hearth_volume(ray:vec3<f32>,limit:f32,background:vec3<f32>,grain:f32)->vec3<f
  if wet<.99 && g.hearth[0].w!=0.{
    c=mix(c,hearth_volume(dir,z/max(.08,dot(dir,g.gaze.xyz)),c,rot),1.-wet);
  }
- let frost=smoothstep(11.2,16.8,g.eye.y);
- if frost>.001 && wet<.1 {
-   let flakes=flurries(dir,z/max(.19,dot(dir,g.gaze.xyz)),t);
-   c=mix(c,vec3<f32>(.79,.9,1.)*(.38+.62*g.sun.w),frost*flakes*(.56+.39*storm));
+ // Clip the sightline at the eaves. A wall or floor inside that boundary
+ // is dry, while the visible strip of street beyond the doorway stays wet.
+ let reachAir=z/max(.19,dot(dir,g.gaze.xyz));
+ var exposed=1.;
+ if g.shelter.x>0. {
+   let span=select(g.shelter.zw,g.shelter.xy,dir.xz>=vec2<f32>(0.));
+   let exitAt=span/max(abs(dir.xz),vec2<f32>(.001));
+   let outside=reachAir-min(exitAt.x,exitAt.y);
+   exposed=smoothstep(.18,2.7,outside);
+ }else if g.shelter.x<0. {
+   exposed=smoothstep(13.,21.,reachAir);
  }
- if wet<.99 && storm>.001 {
+ let frost=smoothstep(11.2,16.8,g.eye.y);
+ if frost>.001 && wet<.1 && exposed>.001 {
+   let flakes=flurries(dir,z/max(.19,dot(dir,g.gaze.xyz)),t);
+   c=mix(c,vec3<f32>(.79,.9,1.)*(.38+.62*g.sun.w),exposed*(1.-g.lighting.y)*frost*flakes*(.56+.39*storm));
+ }
+ if wet<.99 && storm>.001 && exposed>.001 {
    let q=vec2<f32>(frag.x/ g.viewport.y-.21*uv.y,uv.y);
    let overhang=1.-smoothstep(2.,9.,length((g.eye.xz-vec2<f32>(52.,8.))*vec2<f32>(1.3,.84)));
    let sheltered=select(overhang,.13*g.squall.z,g.solar.w>.5);
    var streaks=0.;
    if(g.ocean.y>.5){streaks=shower(vec2<f32>(frag.x/g.viewport.y,uv.y),t);}else{streaks=rain(q,t);}
-   let drops=streaks*(1.-frost)*storm*(1.-wet)*(1.-sheltered)*smoothstep(.19,1.1,z);
+   let drops=exposed*streaks*(1.-frost)*storm*(1.-wet)*(1.-sheltered)*smoothstep(.19,1.1,z);
    let glowRain=mix(1.,.32+.69*g.sun.w+.36*sky_flash(),g.solar.w);
    c+=vec3<f32>(.38,.47,.52)*drops*glowRain;
  }

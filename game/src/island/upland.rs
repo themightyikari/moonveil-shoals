@@ -8,6 +8,8 @@ use super::*;
 use crate::util::{smoothstep as ramp, vnoise2};
 pub(super) use geography::{province, province_anchor, province_at, district, district_idx, Province};
 pub(super) use geography::{anchor, inland_view, zone, Biome, Kind, Zone, INLAND};
+pub(super) use geography::path_wear;
+pub(super) const GRASS_TREAD: f32 = 0.32;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Habitat {
     Grove,

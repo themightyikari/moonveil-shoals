@@ -162,7 +162,8 @@ const GARDEN: &[&str] = &[
     "Use a bandage",
     "Save planting seeds",
 ];
-const PACK: &[usize] = &[0, 1, 34, 35, 36, 37, 38, 41];
+const PACK: &[usize] = &[0, 1, 34, 35, 36, 37, 38, homestead::HAMMER, 41];
+const PACK_COLUMNS: usize = 5;
 const PANELS: [&str; 4] = ["Game", "Controller", "Graphics", "Field guide"];
 const PRESETS: [&str; 3] = ["Console 1", "Console 2", "Classic"];
 const HOME: [&str; 10] = [
@@ -345,7 +346,7 @@ impl Desk {
         let width = match self.sheet {
             Some(Sheet::Plans) => 2,
             Some(Sheet::Store | Sheet::Cargo) => 3,
-            Some(Sheet::Bag) if self.tab == 0 => 4,
+            Some(Sheet::Bag) if self.tab == 0 => PACK_COLUMNS as i32,
             _ => 1,
         };
         let i = self.focus as i32;
@@ -513,7 +514,7 @@ impl Pilot {
             Cmd::Inventory => self.open_bag(
                 0,
                 PACK.iter()
-                    .position(|&k| k == self.workshop.tool)
+                    .position(|&k| k == self.workshop.held_tool())
                     .unwrap_or(0),
             ),
             Cmd::Back if self.desk.variant.take().is_some() => {
@@ -747,6 +748,10 @@ impl Pilot {
         }
     }
     pub(super) fn desk_key(&mut self, k: K, w: &Window) {
+        if self.desk.sheet == Some(Sheet::Plans) && k == K::Digit0 {
+            self.build_action(Build::Tool(homestead::HAMMER));
+            return;
+        }
         if self.desk.sheet==Some(Sheet::Plans) && k==K::KeyP {
             self.desk_action(Cmd::Tab(BOOK_TAB),w);return
         }
@@ -802,12 +807,19 @@ fn equipment(ui: &mut Controls, x: f32, y: f32, k: usize) {
     let rim = 0x28190f;
     let metal = 0x90a7b0;
     let edge = 0xe5f4f0;
-    if matches!(k, 0 | 1 | 34..=36) {
+    if matches!(k, 0 | 1 | 34..=36 | homestead::HAMMER) {
         poly(rim, &[(-17, 13), (9, -17), (14, -12), (-12, 18)]);
         poly(0xbe7031, &[(-16, 13), (9, -16), (12, -13), (-12, 17)]);
         poly(0xf2bf71, &[(-15, 13), (9, -15), (10, -14), (-14, 14)]);
     }
     match k {
+        homestead::HAMMER => {
+            poly(rim, &[(-6, -14), (-4, -18), (7, -15), (19, -4), (11, 5), (0, -6)]);
+            poly(metal, &[(-5, -14), (-3, -16), (6, -14), (17, -4), (11, 3), (1, -7)]);
+            poly(0x536672, &[(1, -7), (5, -9), (14, 0), (11, 3)]);
+            poly(0xf0b75e, &[(2, -6), (9, -12), (11, -10), (4, -4)]);
+            poly(edge, &[(10, 2), (16, -5), (18, -3), (12, 4)]);
+        }
         0 => {
             poly(
                 rim,
@@ -1012,7 +1024,7 @@ fn equipment(ui: &mut Controls, x: f32, y: f32, k: usize) {
 }
 
 pub(super) fn glyph(ui: &mut Controls, x: f32, y: f32, k: usize, col: u32) {
-    if matches!(k, 0 | 1 | 34..=39 | 41) {
+    if matches!(k, 0 | 1 | 34..=39 | 41 | homestead::HAMMER) {
         equipment(ui, x, y, k);
         return;
     }
@@ -1600,7 +1612,7 @@ impl Desk {
                     ("","and controller preset."),
                     ("Screenshot","Backspace during play saves to"),
                     ("","Pictures / Moonveil. Attach it yourself."),
-                    ("Privacy","Review and submit on GitHub."),
+                    ("Privacy","Check details before posting publicly."),
                     ("","No files are attached automatically."),
                     ("",self.report_notice),
                 ],
@@ -1654,13 +1666,14 @@ impl Desk {
                     ("01   Timber", "Use Find a tree, then strike the trunk."),
                     ("", "Cut trunk, split logs, pick up wood."),
                     ("02   Soil", "Dig away plants or level a clear spot."),
-                    ("", "The shovel stops at rock and roots."),
-                    ("03   Floor", "Place a floor on the bank. Aim past"),
-                    ("", "its edge to extend a pier."),
-                    ("04   Walls", "Aim at a floor edge. Rotate to choose"),
-                    ("", "another side or pin a snap point."),
-                    ("05   Roof", "Aim at the floor to cover a bay."),
-                    ("06   Camp", "3 logs and 6 stone. Sit to save."),
+                    ("03   Hammer", "In Plans, press 0 or Y to equip."),
+                    ("04   Floor", "Spend 3 logs on a full floor or pier."),
+                    ("05   Workbench", "Choose Camp in Plans. Place the"),
+                    ("", "workbench on your floor for 4 logs."),
+                    ("", "Build within 16 m of a workbench."),
+                    ("06   Walls", "Aim at a floor edge. Rotate to turn."),
+                    ("07   Roof", "Aim at the floor to cover a bay."),
+                    ("08   Campfire", "3 logs and 6 stone. Sit to save."),
                 ],
                 _ => &[
                     ("Controller", PRESETS[info]),
@@ -1670,7 +1683,7 @@ impl Desk {
                     ("Climb / dive", "Hold LB / LT    or    Ctrl / C"),
                     ("Run", b.sprint),
                     ("Jump / rise", b.jump),
-                    ("Building plans", b.plans),
+                    ("Building plans", if info == 2 { "A or Tab    then Y or 0 for hammer" } else { "B or Tab    then Y or 0 for hammer" }),
                     ("Place / remove", &tools),
                     ("Turn piece", b.rotate),
                     ("Stow", "View + X    or    B on keyboard"),
@@ -1858,8 +1871,10 @@ impl Desk {
                 "Enter   Equip      Esc   Back      R   Rotate"
             },
         );
-        ui.button(a+14.,b+514.,206.,30.,if pad{"X   Blueprints"}else{"P   Blueprints"},cmd(Cmd::Tab(BOOK_TAB)),false);
-        ui.button(a+225.,b+514.,108.,30.,"Back",cmd(Cmd::Back),false);
+        ui.button(a+14.,b+514.,127.,30.,if pad{"X   Blueprints"}else{"P   Blueprints"},cmd(Cmd::Tab(BOOK_TAB)),false);
+        ui.button(a+146.,b+514.,110.,30.,if pad{"Y   Hammer"}else{"0   Hammer"},
+            Action::Build(Build::Tool(homestead::HAMMER)), work.held_tool() == homestead::HAMMER);
+        ui.button(a+261.,b+514.,72.,30.,"Back",cmd(Cmd::Back),false);
         let x = ((a - 15.) * 0.5).max(10.);
         ui.p.rect(
             (w * 0.5 - 2.) * s,
@@ -1870,9 +1885,10 @@ impl Desk {
             rgba(LIGHT, 1.),
         );
         let msg = &work.hint;
-        let t = ui.p.measure(14. * s, true, msg) / s;
+        let width = ui.p.measure(14. * s, true, msg) / s;
+        let t = width.min((a - 52.).max(1.));
         ui.panel(x - t * 0.5 - 15., h - 63., t + 30., 37.);
-        ui.label(x - t * 0.5, h - 54., 14., true, LIGHT, msg)
+        ui.label(x - t * 0.5, h - 54., 14. * t / width.max(1.), true, LIGHT, msg)
     }
     fn store(&self, ui: &mut Controls, x: f32, y: f32, w: &workshop::Workshop, pad: bool) {
         let Some((id, k)) = w.camp.chest else { return };

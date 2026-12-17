@@ -2,35 +2,49 @@ use super::*;
 
 // A chain of overlapping spheres below the chine covers forward/reverse
 // movement and the sweep of the stern. The float on the canoe sits higher.
-pub(super) fn navigable(b: Boat, draft: f32, surface: f32) -> bool {
+fn hull_clear(b: Boat, draft: f32, surface: f32, clear: impl Fn(Vec3, f32) -> bool) -> bool {
     if b.p.abs().max_element() > world::bound() - b.length() {
         return false;
     }
     let f = b.forward();
     let r = rig(b.k);
     let radius = r.beam * 0.45;
-    let clear = |q: Vec3, rad: f32, d: f32| {
-        let hull = q.with_y(surface + rad - d);
-        !harbor::solid(q, rad)
-            && terrain::sphere_clear(hull, rad)
-            && clearance::swimmable(hull, rad)
-            && routes::room(hull, rad)
-    };
+    let probe = |q: Vec3, rad: f32, d: f32| clear(q.with_y(surface + rad - d), rad);
     for u in [-0.435f32, -0.29, -0.145, 0., 0.145, 0.29, 0.435] {
         let rad = radius * (1. - 0.38 * (u / 0.435).powi(4));
         let q = b.p + f * (r.length * u);
-        if !clear(q, rad, draft * (1. - 0.26 * (u / 0.435).powi(4))) {
+        if !probe(q, rad, draft * (1. - 0.26 * (u / 0.435).powi(4))) {
             return false;
         }
     }
     if b.k == 261 {
         for u in [-1., 0., 1.] {
-            if !clear(b.p + f * u - b.right() * 1.23, 0.19, 0.11) {
+            if !probe(b.p + f * u - b.right() * 1.23, 0.19, 0.11) {
                 return false;
             }
         }
     }
     true
+}
+
+pub(super) fn navigable(b: Boat, draft: f32, surface: f32) -> bool {
+    hull_clear(b, draft, surface, |hull, rad| {
+        !harbor::solid(hull.with_y(b.p.y), rad)
+            && terrain::sphere_clear(hull, rad)
+            && clearance::swimmable(hull, rad)
+            && routes::room(hull, rad)
+    })
+}
+
+// The street survey runs before the vegetation and player structures load.
+// Use the passage review's loaded hull at low tide against terrain alone.
+pub(in crate::island) fn landing_clear(p: Vec3, axis: Vec3) -> bool {
+    hull_clear(
+        Boat::new(265, p, yaw(axis)),
+        0.68,
+        -0.115,
+        terrain::sphere_clear,
+    )
 }
 
 fn blend(dt: f32, rate: f32) -> f32 {

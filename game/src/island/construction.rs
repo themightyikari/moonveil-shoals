@@ -740,18 +740,29 @@ fn ray_hit(b: Piece, eye: Vec3, dir: Vec3) -> Option<f32> {
     }
 }
 
+// Under a vault, the top of the island can be several metres above the
+// builder. Use the same layer for aiming, platform clearance and all posts.
+fn deck_ground(eye: Vec3, x: f32, z: f32) -> f32 {
+    let column = vec3(x, eye.y, z);
+    if terrain::soffit(column).is_some_and(|bottom| bottom > eye.y) {
+        terrain::walking_height(column)
+    } else {
+        terrain::height(x, z)
+    }
+}
+
 fn ground_target(eye: Vec3, dir: Vec3) -> Vec3 {
     let mut prev = 0.;
     let mut hit = 8.;
     for i in 1..=24 {
         let t = i as f32 / 3.;
         let p = eye + dir * t;
-        if terrain::height(p.x, p.z).max(0.) >= p.y {
+        if deck_ground(eye, p.x, p.z).max(0.) >= p.y {
             hit = t;
             for _ in 0..4 {
                 let mid = (prev + hit) * 0.5;
                 let p = eye + dir * mid;
-                if terrain::height(p.x, p.z).max(0.) >= p.y {
+                if deck_ground(eye, p.x, p.z).max(0.) >= p.y {
                     hit = mid
                 } else {
                     prev = mid
@@ -891,14 +902,14 @@ fn layout(
                 if !b.contains(vec3(x, b.p.y, z), 0.05) {
                     continue;
                 }
-                let y = terrain::height(x, z);
+                let y = deck_ground(eye, x, z);
                 hi = hi.max(y);
                 low = low.min(y);
             }
         }
         for (i, offset) in POSTS.iter().enumerate() {
             let q = b.p + b.pile(*offset);
-            let y = terrain::height(q.x, q.z);
+            let y = deck_ground(eye, q.x, q.z);
             b.legs[i] = y;
             hi = hi.max(y);
             low = low.min(y);
@@ -1196,9 +1207,21 @@ pub(super) fn comfort(p:Vec3)->u32 {
     pieces().iter().filter(|b|(b.p+b.offset-p).length()<7.).fold(0,|flags,b|flags|match b.kind{18=>16,19|23=>4,21=>1,22|94..=101=>32,11|67..=68=>64,_=>0})
 }
 pub(super) fn bench(p: Vec3) -> bool {
-    borough::near(26, p, 4.3) || pieces().iter().any(|b| {
-        matches!(b.kind, 22 | 94..=101) && (b.p + b.offset + Vec3::Y * 0.76).distance(p) < 4.3
-    })
+    borough::near(26, p, 4.3) || local_benches(&pieces())
+        .any(|at| (at + Vec3::Y * 0.76).distance(p) < 4.3)
+}
+fn local_benches(site: &[Piece]) -> impl Iterator<Item = Vec3> + '_ {
+    site.iter().filter(|b| matches!(b.kind, 22 | 94..=101)).map(|b| b.p + b.offset)
+}
+// Building uses the player's position, regardless of where the cursor or
+// third-person camera is. Keep the much shorter crafting reach unchanged.
+pub(super) fn bench_distance(eye: Vec3, search: f32) -> Option<f32> {
+    let p = eye - Vec3::Y * super::walking::EYE;
+    let town = borough::nearest_bench(p, search);
+    let nearest = local_benches(&pieces())
+        .map(|at| at.distance_squared(p))
+        .fold(town.unwrap_or(search).powi(2), f32::min);
+    (nearest < search * search).then(|| nearest.sqrt())
 }
 pub(super) fn plot(p: Vec3, r: f32) -> bool {
     super::routes::protects(p, r) || super::harbor::protects(p,r) || timber_plot(p, r)
@@ -1255,7 +1278,34 @@ pub(super) fn roof_at(p: Vec3) -> bool {
     if borough::roof_at(p) || super::furnish::roof_at(p){return true}
     pieces()
         .iter()
-        .any(|v| v.roof() && v.kind != 17 && v.xy(p) < HALF && (p.y - v.p.y).abs() < 1.8)
+        .any(|v| {
+            v.roof() && v.kind != 17 && v.xy(p) <= HALF + 0.025
+                && (-6.5..=HIGH + 0.02).contains(&(p.y - v.p.y))
+        })
+}
+// Town roofs run along the world axes. Estimate the four eaves from the
+// actual surviving panels, including removable and player-built roofs.
+// An opening beyond a short eave can show rain on the far side of the door.
+pub(super) fn dry_span(eye: Vec3, player_covered: bool) -> [f32; 4] {
+    if !roof_at(eye) {
+        // Third-person camera outside a sheltered player's room, or a tent.
+        return if player_covered { [-1.; 4] } else { [0.; 4] };
+    }
+    [Vec3::X, Vec3::Z, -Vec3::X, -Vec3::Z].map(|axis| {
+        let mut inner = 0.;
+        for i in 1..=20 {
+            let mut outer = i as f32 * 0.6;
+            if !roof_at(eye + axis * outer) {
+                for _ in 0..3 {
+                    let mid = (inner + outer) * 0.5;
+                    if roof_at(eye + axis * mid) { inner = mid } else { outer = mid }
+                }
+                return outer;
+            }
+            inner = outer;
+        }
+        48.
+    })
 }
 pub(super) fn occupied(p: Vec3, r: f32) -> bool {
     borough::occupied(p, r) || timber_occupied(p, r)

@@ -3,13 +3,17 @@
 //! the public workstation faces west into that aisle. All y values are in
 //! metres above the finished walking surface.
 use super::*;
+mod courts;
 mod homes;
+mod kit;
 mod landmarks;
 mod outskirts;
+mod precinct;
 mod rooms;
 mod squares;
 #[cfg(test)]
 mod tests;
+mod wings;
 
 const BAY: f32 = 3.2;
 const STOREY: f32 = 2.66;
@@ -45,12 +49,71 @@ const WORK: [usize; 16] = [
 
 /// Public spaces use the same foundation datum as buildings. Local front is
 /// +Z at the port. Hamlet beds turn to face the lane on alternating sides.
-pub(super) fn square(kind: usize, index: usize, seed: u64) -> Vec<Part> {
+#[cfg(test)]
+fn square(kind: usize, index: usize, seed: u64) -> Vec<Part> {
+    plaza(kind, index, seed, (seed % 4) as usize)
+}
+
+// Outer plots face the cart lane. Each rail, trough, crate and plant is a
+// separate player item. The middle strip is open to the street on both plots.
+pub(super) fn farmyard(stock: bool, seed: u64) -> Vec<Part> {
+    let mut parts = Vec::new();
+    let mut add = |k, x, z, r| parts.push(Part::new(k, x, -0.178, z, r));
+    for hand in [-1., 1.] {
+        for z in [-3.2, 0., 3.2] {
+            add(534, hand * 3.18, z, if hand > 0. { 1 } else { 3 });
+        }
+        add(534, hand * 1.6, -4.74, 2);
+        if stock {
+            add(534, hand * 1.6, 1.14, 0);
+        }
+    }
+    if stock {
+        add(347, -1.92, -2.9, 1);
+        add(347, 1.92, -2.9, 1);
+        add(387, 2.31, 1.96, 0);
+        add(387, 1.57, 2.12, 2);
+        add(42, -2.01, 2.49, 0);
+        add(47, 2.15, 3.54, 2);
+        add(155, 0., -3.81, 0);
+    } else {
+        let crops = [151, 152, 153, 157, 158, 160, 161];
+        for (i, x) in [-2.32, -1.14, 1.14, 2.32].into_iter().enumerate() {
+            let veg = crops[world::mix(seed ^ i as u64) as usize % crops.len()];
+            for j in 0..5 {
+                add(veg, x, -1.96 + j as f32 * 1.43, ((i + j) % 4) as u8);
+            }
+        }
+        add(154, -1.82, -3.76, 0);
+        add(155, 1.82, -3.76, 0);
+    }
+    parts
+}
+
+// Public gardens are numbered separately from the old verge decorations.
+pub(super) fn court(index: usize, seed: u64, district: usize, compact: bool) -> Vec<Part> {
+    let mut p = Plan {
+        parts: Vec::with_capacity(24),
+        role: 21,
+        rich: false,
+        seed,
+        district,
+    };
+    if compact {
+        p.seating_garden(index);
+    } else {
+        p.gathering_place(index);
+    }
+    p.parts
+}
+
+pub(super) fn plaza(kind: usize, index: usize, seed: u64, district: usize) -> Vec<Part> {
     let mut p = Plan {
         parts: Vec::with_capacity(8),
         role: 21 + kind.min(3),
         rich: kind == 1,
         seed,
+        district,
     };
     match kind {
         0 => p.courtyard(index),
@@ -58,12 +121,18 @@ pub(super) fn square(kind: usize, index: usize, seed: u64) -> Vec<Part> {
         2 => p.roadside(index),
         _ => return Vec::new(),
     }
+    p.square_finish(kind, index);
     p.parts
 }
 
+#[cfg(test)]
 pub(super) fn layout(role: usize, rich: bool, seed: u64) -> Vec<Part> {
+    house_plan(role, rich, seed, (seed % 4) as usize)
+}
+
+pub(super) fn house_plan(role: usize, rich: bool, seed: u64, district: usize) -> Vec<Part> {
     if role == 24 {
-        return lapidary(rich, seed);
+        return lapidary(rich, seed, district);
     }
     if role >= NAMES.len() && role != PLAYER {
         return Vec::new();
@@ -73,6 +142,7 @@ pub(super) fn layout(role: usize, rich: bool, seed: u64) -> Vec<Part> {
         role,
         rich,
         seed,
+        district,
     };
     match role {
         0..=10 | 15 => p.house(),
@@ -97,17 +167,23 @@ pub(super) fn layout(role: usize, rich: bool, seed: u64) -> Vec<Part> {
         };
         p.add(k, -BAY, 0., 2.21, 2);
     }
+    match role {
+        0..=10 | 15..=18 | PLAYER => p.sections(),
+        11..=14 | 19 | 20 => p.fort_sections(),
+        _ => (),
+    }
+    p.precinct_finish();
     p.parts
 }
 // Adapt the same shopfront that occupied this plot. Replace furnishings in
 // place so original piece indices and the route between bed and shop survive.
-fn lapidary(rich: bool, seed: u64) -> Vec<Part> {
-    let mut parts = layout(8, rich, seed);
+fn lapidary(rich: bool, seed: u64, district: usize) -> Vec<Part> {
+    let mut parts = house_plan(8, rich, seed, district);
     for part in &mut parts {
         if !part.text.is_empty() {
             part.text = "Tidecut Gems".into()
         }
-        if part.p.x < 0. {
+        if part.p.x < 0. || part.p.y >= STOREY {
             continue;
         }
         match part.k {
@@ -132,8 +208,12 @@ struct Plan {
     role: usize,
     rich: bool,
     seed: u64,
+    district: usize,
 }
 impl Plan {
+    fn district_style(&self) -> usize {
+        self.district
+    }
     // Independent streams let a new decorative choice leave the house shape
     // and resident route unchanged on existing islands.
     fn choose(&self, salt: u64, options: &[usize]) -> usize {
@@ -227,4 +307,23 @@ impl Plan {
             _ => (),
         }
     }
+}
+// Bearing and tile count for the visible courses around a round roof or bed.
+// The source plans have two radial rows of tiles or four stacked rows of logs.
+pub(in crate::island) fn round_course(kind: usize) -> (usize, f32) {
+    let (id, unit, rows) = match kind {
+        509 => ("26_tar_round_top", "darkwood_roof_ocorner", 2),
+        519 => ("45_round_top", "darkwood_roof_ocorner_45", 2),
+        39 => ("deathring", "wood_wall_log", 4),
+        _ => ("little_wood_ring", "wood_wall_quarter", 1),
+    };
+    let s = kit::section(id);
+    (s.count(unit) / rows, s.seat.radians)
+}
+pub(in crate::island) fn stair_courses() -> usize {
+    let s = kit::section("stone_stairs");
+    let (offset, _) = s.attach('W', s, 'E').unwrap();
+    let run = s.seat.project(offset, Vec3::ZERO, 0, 1.);
+    debug_assert!((run.z - 2. * run.y).abs() < 0.01);
+    s.count("stone_stair")
 }

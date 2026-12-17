@@ -382,6 +382,7 @@ impl Workshop {
         if self.bag.sitting.is_some() || self.sea.fleet.helm.is_some() {
             return Err("Stand on land to build".into());
         }
+        self.build_check(super::BOOK, c.eye)?;
         let plan = self
             .blueprints
             .plans
